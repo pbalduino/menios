@@ -388,7 +388,13 @@ static bool nodes_are_contiguous(heap_node_p left, heap_node_p right) {
   }
 
   uintptr_t expected = (uintptr_t)left + HEAP_HEADER_SIZE + left->size;
-  return expected == (uintptr_t)right;
+  if(expected != (uintptr_t)right) {
+    return false;
+  }
+
+  // Adjacent mappings retain separate ownership and must be releasable alone.
+  heap_region_t* region = heap_region_from_node(left);
+  return region != NULL && (uintptr_t)right < (uintptr_t)region->base + region->size_bytes;
 }
 
 static size_t heap_calculate_free_bytes(void) {

@@ -116,8 +116,40 @@ void test_descriptor_exhaustion_releases_frames_once_and_reuses_span(void) {
   TEST_ASSERT_EQUAL_UINT(allocated_pages, released_pages);
 }
 
+void test_free_does_not_merge_across_region_boundaries(void) {
+  uint8_t* live = kmalloc(64);
+  memset(live, 0x5a, 64);
+  void* managed = kmalloc(PAGE_SIZE - HEAP_HEADER_SIZE);
+  TEST_ASSERT_NOT_NULL(managed);
+  TEST_ASSERT_EQUAL_UINT(2, heap_get_stats().region_count);
+  kfree(managed);
+  TEST_ASSERT_EQUAL_UINT(1, heap_get_stats().region_count);
+  TEST_ASSERT_EQUAL_UINT(1, released_pages);
+  for(size_t i = 0; i < 64; i++) {
+    TEST_ASSERT_EQUAL_HEX8(0x5a, live[i]);
+  }
+  kfree(live);
+  TEST_ASSERT_EQUAL_UINT(PAGE_SIZE - HEAP_HEADER_SIZE, heap->size);
+}
+
+void test_compactor_preserves_region_boundaries(void) {
+  TEST_ASSERT_TRUE(heap_grow(PAGE_SIZE));
+  heap_freed = true;
+  heap_compactor();
+  TEST_ASSERT_NOT_NULL(heap->next);
+  if(heap->next == NULL) {
+    return;
+  }
+  TEST_ASSERT_EQUAL_UINT(PAGE_SIZE - HEAP_HEADER_SIZE, heap->size);
+  TEST_ASSERT_EQUAL_UINT(PAGE_SIZE - HEAP_HEADER_SIZE, heap->next->size);
+  heap_release_region_if_unused(heap->next);
+  TEST_ASSERT_EQUAL_UINT(allocated_pages, released_pages);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_descriptor_exhaustion_releases_frames_once_and_reuses_span);
+  RUN_TEST(test_free_does_not_merge_across_region_boundaries);
+  RUN_TEST(test_compactor_preserves_region_boundaries);
   return UNITY_END();
 }

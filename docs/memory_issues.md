@@ -9,13 +9,6 @@ preserved where applicable. New findings use the `N` prefix.
 
 ## Confirmed corrections
 
-### N2. Coalescing crosses independently tracked heap regions
-
-`nodes_are_contiguous()` checks addresses only. A free tail in one region can
-merge with a block from the next region. The resulting node no longer matches
-either descriptor, so `heap_release_region_if_unused()` cannot return the empty
-region. Preserve region boundaries during coalescing and test adjacent regions.
-
 ### N3. Kernel allocation sizes can wrap before allocation
 
 `kmalloc()` rounds sizes and adds header bytes without overflow checks;
