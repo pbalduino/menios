@@ -49,3 +49,18 @@ clones stdout with `dup`, and streams data from the parent to the forked child.
 
 This subsystem unlocks richer IPC primitives and sets the stage for higher
 level facilities (sockets, stdio, shell) built atop the same descriptor API.
+
+## Null/zero devices and streaming cat
+
+`/dev/null` and `/dev/zero` accept read, write and read/write opens. Each handle
+retains its requested access mode: device capabilities do not grant extra rights
+to an individual descriptor. Positive-length zero reads fill the requested buffer
+and return its length; zero-length reads return zero. Null reads return EOF and
+writes to either device discard their bytes.
+
+`cat` retries interrupted reads/writes and completes partial writes before
+reading the next buffer. Read and write failures identify the failing operation;
+a zero-byte write is treated as an I/O error instead of spinning. Regression
+coverage in `test_devfs_io.c` exercises the syscall/VFS path, various sizes,
+buffer guards, access modes and the `/dev` mount taking precedence over `/`.
+`test_cat.c` injects interruptions and short/error writes (#202).

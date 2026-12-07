@@ -319,7 +319,7 @@ static int devfs_open(void* fs_ctx, const char* path, int flags, file_t** out_fi
     return -ENOMEM;
   }
 
-  file->mode = device->access_mode;
+  file->mode = requested;
   file->private_data = device;
   *out_file = file;
   return 0;
@@ -633,7 +633,7 @@ static int devfs_serial_open(char_device_t* device, int flags, file_t** out_file
 
 static char_device_t null_device = {
   .name = "null",
-  .access_mode = FILE_MODE_WRITE,
+  .access_mode = FILE_MODE_READ | FILE_MODE_WRITE,
   .open = devfs_null_open,
   .driver_data = NULL,
   .dev = MKDEV(1, 3),
@@ -642,7 +642,7 @@ static char_device_t null_device = {
 
 static char_device_t zero_device = {
   .name = "zero",
-  .access_mode = FILE_MODE_READ,
+  .access_mode = FILE_MODE_READ | FILE_MODE_WRITE,
   .open = devfs_zero_open,
   .driver_data = NULL,
   .dev = MKDEV(1, 5),

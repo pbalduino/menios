@@ -1,21 +1,41 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 
-static int copy_fd(int fd) {
+static int copy_error(const char* operation, const char* path) {
+  fprintf(stderr, "cat: %s error on %s: %s\n", operation, path, strerror(errno));
+  return -1;
+}
+
+static int copy_fd(int fd, const char* path) {
   char buffer[512];
   while(1) {
     ssize_t rc = read(fd, buffer, sizeof(buffer));
     if(rc < 0) {
-      return -1;
+      if(errno == EINTR) {
+        continue;
+      }
+      return copy_error("read", path);
     }
     if(rc == 0) {
       break;
     }
-    ssize_t written = write(STDOUT_FILENO, buffer, (size_t)rc);
-    if(written < rc) {
-      return -1;
+    size_t offset = 0;
+    while(offset < (size_t)rc) {
+      ssize_t written = write(STDOUT_FILENO, buffer + offset, (size_t)rc - offset);
+      if(written < 0) {
+        if(errno == EINTR) {
+          continue;
+        }
+        return copy_error("write", "standard output");
+      }
+      if(written == 0) {
+        errno = EIO;
+        return copy_error("write", "standard output");
+      }
+      offset += (size_t)written;
     }
   }
   return 0;
@@ -23,7 +43,7 @@ static int copy_fd(int fd) {
 
 int main(int argc, char** argv) {
   if(argc <= 1) {
-    return (copy_fd(STDIN_FILENO) < 0) ? 1 : 0;
+    return (copy_fd(STDIN_FILENO, "standard input") < 0) ? 1 : 0;
   }
 
   int exit_code = 0;
@@ -39,8 +59,7 @@ int main(int argc, char** argv) {
       exit_code = 1;
       continue;
     }
-    if(copy_fd(fd) < 0) {
-      fprintf(stderr, "cat: read error on %s\n", path);
+    if(copy_fd(fd, path) < 0) {
       exit_code = 1;
     }
     if(fd > STDERR_FILENO) {

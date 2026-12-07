@@ -1369,8 +1369,10 @@ $(BINUTILS_NATIVE_BUILD_DIR)/Makefile: sdk
 HOST_TEST_SRCS = \
 	test/test_ansi.c \
 	test/test_atomic.c \
+	test/test_cat.c \
 	test/test_char_device_registry.c \
 	test/test_context_switch.c \
+	test/test_devfs_io.c \
 	test/test_fat32_lfn.c \
 	test/test_gpf_error.c \
 	test/test_init_supervision.c \
