@@ -291,8 +291,27 @@ static void test_variable_expansion_long_unbraced_literal(void) {
   TEST_ASSERT_EQUAL_STRING(input, output);
 }
 
+void test_bounded_append_accepts_exact_fit(void) {
+  char buffer[5] = "ab";
+  TEST_ASSERT_TRUE(str_append_checked(buffer, sizeof(buffer), "cd"));
+  TEST_ASSERT_EQUAL_STRING("abcd", buffer);
+  TEST_ASSERT_TRUE(str_append_checked(buffer, sizeof(buffer), ""));
+}
+
+void test_bounded_append_rejects_overflow_without_mutation(void) {
+  char buffer[5] = "ab";
+  TEST_ASSERT_FALSE(str_append_checked(buffer, sizeof(buffer), "cde"));
+  TEST_ASSERT_EQUAL_STRING("ab", buffer);
+  TEST_ASSERT_FALSE(str_append_checked(buffer, 0, "c"));
+  char unterminated[2] = {'a', 'b'};
+  TEST_ASSERT_FALSE(str_append_checked(unterminated, sizeof(unterminated), "c"));
+  TEST_ASSERT_EQUAL_MEMORY("ab", unterminated, sizeof(unterminated));
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_bounded_append_accepts_exact_fit);
+  RUN_TEST(test_bounded_append_rejects_overflow_without_mutation);
 
   RUN_TEST(test_backspace_redraws_with_carriage_return);
   RUN_TEST(test_delete_at_cursor_updates_buffer);

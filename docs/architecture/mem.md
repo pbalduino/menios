@@ -48,6 +48,27 @@ Other points:
 * A userland heap shim (`brk`/`sbrk`) has been implemented via `src/libc/brk.c`. It maintains a locked arena backed by `mmap(MAP_ANONYMOUS)`, providing POSIX-compatible dynamic memory allocation without kernel syscalls. Native kernel-side heap regions remain planned for future work.
 * User-mode page faults are intercepted by `vm_region_handle_page_fault()`. Faults inside growable regions allocate zeroed pages on demand; illegal or permission-violating faults still fall back to the diagnostic handler.
 
+## User Copy Concurrency (Reviewed 2026-12-07)
+
+`proc_user_copy_in()` and `proc_user_copy_out()` prepare mappings with
+`proc_user_touch_range()` and then copy bytes. They do not pin pages or provide a
+general fault-recovery mechanism for a concurrent unmap.
+
+The current user API does not create threads sharing one address space:
+`include/menios/syscall.h` has no clone/thread-creation syscall, and
+`proc_fork()` allocates a new page-table root before `vm_clone()` copies the
+private regions. `kmunmap()` acts on `current`, not on another process. Shared
+memory shares backing pages through separate per-process mappings; detaching
+one process does not remove another process's page-table entries. Signal sending
+queues delivery rather than synchronously destroying the target's mappings.
+
+Consequently, the code-review scenario of a second user thread unmapping the
+same address space during `listdir` is not available through the current API.
+This closes that specific hypothesis, not every possible user-pointer fault.
+Before adding shared-address-space threads, concurrent address-space teardown,
+or SMP execution of such threads, define synchronization/page pinning and
+recoverable copy faults, and add concurrent unmap/copy regression tests.
+
 ## User Address Spaces (Planned Enhancements)
 
 Work remaining after issue #28 (also expanded in `docs/architecture/per_process_vm.md`):

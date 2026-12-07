@@ -2,6 +2,12 @@
 
 This document outlines the work needed to evolve Menios from a single-user prototype into a kernel and userland that supports proper user identities, permissions, and session management. Each stage lists prerequisites, deliverables, and risks so we can plan incremental milestones without destabilising the rest of the system.
 
+## Priority Decision — 2026-12-07
+
+Multi-user support is a nice-to-have feature, deferred with no target date. The current priority is fixing confirmed memory safety, data integrity, and stability bugs in the single-user system. The phases below are retained as future planning material, not active implementation commitments.
+
+Resume this initiative only after an explicit decision to prioritize multi-user support. Do not introduce credentials, authentication, or user-based permission enforcement solely to address individual review findings now. In particular, ownership checks for `kill()` ([code review item 2.4](../code_review_report.md#24-adiado--permissões-de-kill-dependem-do-suporte-a-múltiplos-usuários)) are deferred until the identity and signal authorization model is defined. Special protection for essential processes such as `init` is a separate decision.
+
 ## Goals & Non-Goals
 
 - Provide per-process credentials (uid, gid, effective ids) that inform kernel permission checks.
@@ -149,7 +155,9 @@ Each milestone should land with dedicated tests, doc updates, and a stabilizatio
 - Strategy for migrating legacy disk images (scripted conversion vs. rebuild).
 - How to expose administrative tasks (shell commands vs. config files vs. GUI later).
 
-## Next Immediate Steps
+## Candidate Steps After Reprioritization
+
+These steps are deferred and have no scheduled start. Completed foundation work is retained below for reference.
 
 1. Audit `src/` and `include/` to document current task structures and syscall table.
 2. Draft RFC detailing credential struct changes and enforcement policies; review with kernel maintainers.
@@ -161,7 +169,7 @@ Each milestone should land with dedicated tests, doc updates, and a stabilizatio
 8. ✅ **Add pseudo-fs metadata support** (#366) - **DONE!**
 9. **Add permission enforcement** to existing syscalls that already have metadata infrastructure
 
-Capturing answers to the open questions before implementation will reduce churn and keep the multi-user initiative on schedule.
+If this initiative is reprioritized, resolve the open questions before implementation to reduce churn.
 
 ## Related Issues & Current Work
 
@@ -180,7 +188,7 @@ Capturing answers to the open questions before implementation will reduce churn 
 - ✅ **#366** - Pseudo-fs metadata support (devfs/procfs consistency)
   - `/dev`, `/proc`, and pipes now report stable metadata (type, perms, timestamps)
 
-### Planned Multi-User Work
+### Deferred Multi-User Work
 - 📋 **#232** - Implement chmod and chown syscalls (comprehensive plan exists)
   - Builds on #365 (chmod infrastructure now available)
   - Adds chown/fchown/lchown for ownership changes
@@ -205,6 +213,6 @@ Capturing answers to the open questions before implementation will reduce churn 
 
 ---
 
-**Last Updated:** 2025-10-30
-**Status:** ✅ #365/#366/#367/#317 complete! Metadata foundation finished.
-**Timeline:** Move on to permission enforcement & credential work; multi-user remains a 6-12 month effort
+**Last Updated:** 2026-12-07
+**Status:** Deferred, nice to have. Previously completed metadata foundation work (#365/#366/#367/#317) is retained.
+**Timeline:** No target date. Credential and permission enforcement work requires explicit reprioritization.
