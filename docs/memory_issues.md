@@ -26,8 +26,7 @@ The conditional improvements and deferred features below are not claimed as fixe
   other memory consumers. Define and enforce resource limits in the kernel if
   this becomes a requirement; do not introduce an arbitrary arena count here.
 - **17 — NUMA:** requires topology discovery and NUMA-aware physical allocation.
-- **18 — Slab caches:** assess fragmentation and allocation profiles before adding
-  another allocator layer.
+
 
 Multi-user support remains a nice-to-have, deferred without a target date.
 

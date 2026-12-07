@@ -162,6 +162,80 @@ void test_partially_used_arena_stays_mapped_until_last_free(void) {
   free(other_arena);
 }
 
+#ifndef MENIOS_DISABLE_SLAB
+void test_small_allocations_use_dense_slabs_and_release_excess(void) {
+  uint8_t* objects[1024];
+  for(size_t i = 0; i < 1024; i++) {
+    objects[i] = malloc(16);
+    TEST_ASSERT_NOT_NULL(objects[i]);
+    TEST_ASSERT_EQUAL_UINT(0, (uintptr_t)objects[i] % 16);
+    TEST_ASSERT_EQUAL_UINT(16, malloc_usable_size(objects[i]));
+    memset(objects[i], (uint8_t)i, 16);
+  }
+  menios_malloc_stats_t stats;
+  menios_malloc_stats(&stats);
+  TEST_ASSERT_EQUAL_UINT(1024, stats.slab_live_objects);
+  // Buddy alone needs at least 1024 * 128 bytes. Include slab metadata here.
+  TEST_ASSERT_LESS_THAN_UINT(32768, stats.slab_reserved_bytes);
+  for(size_t i = 0; i < 1024; i++) {
+    for(size_t byte = 0; byte < 16; byte++) {
+      TEST_ASSERT_EQUAL_HEX8((uint8_t)i, objects[i][byte]);
+    }
+    free(objects[i]);
+  }
+  menios_malloc_stats(&stats);
+  TEST_ASSERT_EQUAL_UINT(0, stats.slab_live_objects);
+  TEST_ASSERT_EQUAL_UINT(1, stats.slab_count);
+  TEST_ASSERT_EQUAL_UINT(4096, stats.slab_reserved_bytes);
+}
+
+void test_slab_classes_realloc_and_calloc_preserve_data(void) {
+  const size_t sizes[] = {1, 16, 17, 32, 33, 64, 65, 128, 129, 256, 257, 512, 513, 1024};
+  for(size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+    uint8_t* ptr = calloc(sizes[i], 1);
+    TEST_ASSERT_NOT_NULL(ptr);
+    TEST_ASSERT_TRUE(malloc_usable_size(ptr) >= sizes[i]);
+    for(size_t byte = 0; byte < sizes[i]; byte++) {
+      TEST_ASSERT_EQUAL_HEX8(0, ptr[byte]);
+      ptr[byte] = 0x5a;
+    }
+    uint8_t* grown = realloc(ptr, 2048);
+    TEST_ASSERT_NOT_NULL(grown);
+    for(size_t byte = 0; byte < sizes[i]; byte++) {
+      TEST_ASSERT_EQUAL_HEX8(0x5a, grown[byte]);
+    }
+    TEST_ASSERT_EQUAL_PTR(grown, realloc(grown, 1));
+    free(grown);
+  }
+  menios_malloc_stats_t stats;
+  menios_malloc_stats(&stats);
+  TEST_ASSERT_EQUAL_UINT(0, stats.slab_live_objects);
+  TEST_ASSERT_EQUAL_UINT(7, stats.slab_count);
+}
+
+void test_slab_invalid_and_duplicate_free_do_not_release_live_neighbor(void) {
+  uint8_t* first = malloc(32);
+  uint8_t* second = malloc(32);
+  memset(second, 0x5a, 32);
+  menios_malloc_stats_t before, after;
+  menios_malloc_stats(&before);
+  free(first + 1);
+  TEST_ASSERT_EQUAL_INT(EINVAL, errno);
+  TEST_ASSERT_EQUAL_UINT(32, malloc_usable_size(first));
+  free(first);
+  __menios_buddy_debug_abort_on_double_free(false);
+  free(first);
+  __menios_buddy_debug_abort_on_double_free(true);
+  menios_malloc_stats(&after);
+  TEST_ASSERT_EQUAL_UINT(before.double_free_attempts + 1, after.double_free_attempts);
+  TEST_ASSERT_EQUAL_UINT(before.invalid_free_attempts + 1, after.invalid_free_attempts);
+  for(size_t i = 0; i < 32; i++) {
+    TEST_ASSERT_EQUAL_HEX8(0x5a, second[i]);
+  }
+  free(second);
+}
+#endif
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_retirement_releases_oldest_arena_and_keeps_live_payload);
@@ -169,5 +243,10 @@ int main(void) {
   RUN_TEST(test_unmap_failure_keeps_arena_available_for_reuse);
   RUN_TEST(test_repeated_growth_recovers_after_mapping_exhaustion);
   RUN_TEST(test_partially_used_arena_stays_mapped_until_last_free);
+#ifndef MENIOS_DISABLE_SLAB
+  RUN_TEST(test_small_allocations_use_dense_slabs_and_release_excess);
+  RUN_TEST(test_slab_classes_realloc_and_calloc_preserve_data);
+  RUN_TEST(test_slab_invalid_and_duplicate_free_do_not_release_live_neighbor);
+#endif
   return UNITY_END();
 }

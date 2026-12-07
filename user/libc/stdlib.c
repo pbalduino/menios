@@ -274,6 +274,7 @@ static size_t direct_total_bytes = 0;
 static size_t double_free_attempts = 0;
 
 static int grow_heap(size_t size);
+static void slab_reset(void);
 
 static inline bool buddy_order_valid(uint32_t order) {
   return order >= BUDDY_MIN_ORDER && order <= BUDDY_MAX_ORDER;
@@ -501,6 +502,7 @@ static block_header_t* buddy_coalesce_block(block_header_t* block) {
 
 void __menios_allocator_reset(void) {
   allocator_lock_guard();
+  slab_reset();
 #if !defined(__linux__)
   arena_header_t* arena = arena_list_head;
   while(arena != NULL) {
@@ -827,6 +829,8 @@ static void buddy_release_block(block_header_t* block) {
   allocator_unlock_guard();
 }
 
+#include "slab.h"
+
 static int grow_heap(size_t size) {
   (void)size;
 
@@ -1043,6 +1047,13 @@ void* malloc(size_t size) {
     return allocate_direct(aligned, DEFAULT_ALIGNMENT);
   }
 
+  if(aligned <= 1024) {
+    void* small = slab_allocate(aligned);
+    if(small != NULL) {
+      return small;
+    }
+  }
+
   block_header_t* block = buddy_allocate_block(aligned);
   if(block == NULL) {
     return NULL;
@@ -1073,7 +1084,7 @@ void* malloc(size_t size) {
 }
 
 void free(void* ptr) {
-  if(ptr == NULL) {
+  if(ptr == NULL || slab_release(ptr)) {
     return;
   }
 
@@ -1126,37 +1137,19 @@ void* realloc(void* ptr, size_t size) {
     return NULL;
   }
 
-  block_header_t* block = payload_to_block(ptr);
-  size_t aligned = align_up(size, DEFAULT_ALIGNMENT);
-  if(aligned < size) {
-    errno = ENOMEM;
+  size_t old_size = malloc_usable_size(ptr);
+  if(old_size == 0) {
+    errno = EINVAL;
     return NULL;
   }
-
-  if(block_is_direct(block)) {
-    if(block->size >= aligned) {
-      return ptr;
-    }
-  } else if(block->buddy_flags == BUDDY_FLAG_USED && block->size >= aligned) {
+  if(size <= old_size) {
     return ptr;
   }
-
-  size_t total = aligned + sizeof(block_header_t);
-  void* replacement;
-  if(total > buddy_block_size(BUDDY_MAX_ORDER) || block_is_direct(block)) {
-    replacement = allocate_direct(aligned, DEFAULT_ALIGNMENT);
-  } else {
-    block_header_t* new_block = buddy_allocate_block(aligned);
-    replacement = new_block ? block_payload(new_block) : NULL;
-  }
-
+  void* replacement = malloc(size);
   if(replacement == NULL) {
-    errno = ENOMEM;
     return NULL;
   }
-
-  size_t copy = block->size < size ? block->size : size;
-  memcpy(replacement, ptr, copy);
+  memcpy(replacement, ptr, old_size);
   free(ptr);
   return replacement;
 }
@@ -1179,6 +1172,10 @@ void* reallocarray(void* ptr, size_t nmemb, size_t size) {
 size_t malloc_usable_size(void* ptr) {
   if(ptr == NULL) {
     return 0;
+  }
+  size_t size;
+  if(slab_usable_size(ptr, &size)) {
+    return size;
   }
 
   block_header_t* block = payload_to_block(ptr);
@@ -1209,6 +1206,15 @@ int menios_malloc_stats(menios_malloc_stats_t* stats) {
   snapshot.direct_allocations = direct_allocation_count;
   snapshot.direct_bytes = direct_total_bytes;
   snapshot.double_free_attempts = double_free_attempts;
+  snapshot.invalid_free_attempts = invalid_free_attempts;
+  snapshot.slab_count = slab_count;
+  snapshot.slab_reserved_bytes = slab_count * SLAB_BYTES;
+  snapshot.slab_live_objects = slab_live_objects;
+  for(size_t index = 0; index < SLAB_CLASSES; index++) {
+    for(slab_t* slab = slab_available[index]; slab; slab = slab->available_next) {
+      snapshot.slab_free_payload_bytes += (slab->capacity - slab->live) * slab_sizes[index];
+    }
+  }
 
   *stats = snapshot;
   allocator_unlock_guard();

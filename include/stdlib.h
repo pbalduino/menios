@@ -40,6 +40,11 @@ typedef struct {
   size_t direct_allocations;
   size_t direct_bytes;
   size_t double_free_attempts;
+  size_t invalid_free_attempts;
+  size_t slab_count;
+  size_t slab_reserved_bytes;
+  size_t slab_live_objects;
+  size_t slab_free_payload_bytes;
 } menios_malloc_stats_t;
 
 int   posix_memalign(void** memptr, size_t alignment, size_t size);
