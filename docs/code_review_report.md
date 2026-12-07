@@ -6,7 +6,7 @@ Este documento lista pendências atuais. Itens já resolvidos e alegações que 
 
 **Prioridade:** memória, integridade de dados e estabilidade. Suporte a múltiplos usuários permanece opcional, adiado e sem prazo.
 
-As hipóteses ainda não reproduzidas estão identificadas como investigação. Evidências e validação dos itens retirados ficam registradas nos respectivos commits e testes de regressão.
+Evidências e validação dos itens retirados ficam registradas nos respectivos commits e testes de regressão. A análise de concorrência da cópia para usuário foi registrada em [memória e espaços de endereçamento](architecture/mem.md#user-copy-concurrency-reviewed-2026-12-07).
 
 ## Melhorias condicionais, sem urgência
 
@@ -28,3 +28,7 @@ Processos do usuário podem sinalizar outros processos do usuário sem checagem 
 ## Situação da rodada
 
 Não restam correções confirmadas e acionáveis desta revisão na fila atual. As oportunidades acima dependem de demanda de desempenho ou de alterações futuras nos respectivos trechos. O item 2.4 continua adiado.
+
+**Validação final:** `make test` concluiu com sucesso, incluindo 8 testes de DMA AHCI, 18 de FAT32 e 33 de edição de linha do shell. A imagem compilou no Docker. No QEMU, o disco SATA foi reconhecido, a raiz FAT32 foi montada e a execução chegou ao primeiro despacho de processos; a chegada ao shell não foi confirmada. Falhas físicas de DMA foram simuladas nos testes, não reproduzidas em hardware real.
+
+**Comportamento em falhas AHCI:** a porta deixa de aceitar transferências após falha de comando. Se não for possível confirmar a parada dos motores de DMA, os buffers permanecem alocados para evitar acesso a memória reutilizada. Não foi implementada recuperação automática do controlador.
