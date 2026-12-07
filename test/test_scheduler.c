@@ -11,6 +11,142 @@ static unsigned irq_restores;
 static proc_info_p expected_ready;
 static proc_info_t first;
 static proc_info_t second;
+static unsigned live_allocations;
+static unsigned closed_files;
+static unsigned unmapped_pages;
+static unsigned freed_roots;
+static unsigned freed_frames;
+static unsigned released_framebuffer;
+static uint32_t framebuffer_owner;
+static phys_addr_t active_root;
+static void* active_stack;
+static proc_info_p switching_from;
+static bool switched;
+static bool mapped[2];
+
+#define TEST_ROOT 0x2000
+#define TEST_BASE 0x400000
+#define TEST_FRAME 0x10000
+
+void* kmalloc(size_t size) {
+  void* ptr = malloc(size);
+  TEST_ASSERT_NOT_NULL(ptr);
+  live_allocations++;
+  return ptr;
+}
+
+void kfree(void* ptr) {
+  if(ptr == NULL) {
+    return;
+  }
+  TEST_ASSERT_NOT_EQUAL(active_stack, ptr);
+  TEST_ASSERT_GREATER_THAN_UINT(0, live_allocations);
+  live_allocations--;
+  free(ptr);
+}
+
+phys_addr_t pmm_get_kernel_cr3(void) { return 0x1000; }
+phys_addr_t read_cr3(void) { return active_root; }
+void write_cr3(phys_addr_t root) { active_root = root; }
+
+void pmm_free_pages(phys_addr_t phys, size_t pages) {
+  TEST_ASSERT_NOT_EQUAL(pmm_get_kernel_cr3(), phys);
+  if(phys == TEST_ROOT) {
+    TEST_ASSERT_EQUAL_UINT(1, pages);
+    TEST_ASSERT_NOT_EQUAL(active_root, phys);
+    TEST_ASSERT_FALSE(mapped[0]);
+    TEST_ASSERT_FALSE(mapped[1]);
+    freed_roots++;
+  } else {
+    TEST_ASSERT_TRUE(phys == TEST_FRAME || phys == TEST_FRAME + PAGE_SIZE);
+    freed_frames += pages;
+  }
+}
+
+bool pmm_get_mapping(phys_addr_t root, virt_addr_t addr, phys_addr_t* phys,
+                     bool* writable, bool* user) {
+  (void)writable;
+  (void)user;
+  TEST_ASSERT_EQUAL_HEX64(TEST_ROOT, root);
+  size_t page = (addr - TEST_BASE) / PAGE_SIZE;
+  if(page >= 2 || !mapped[page]) {
+    return false;
+  }
+  *phys = TEST_FRAME + page * PAGE_SIZE;
+  return true;
+}
+
+bool pmm_unmap_page_in_root(phys_addr_t root, virt_addr_t addr) {
+  TEST_ASSERT_EQUAL_HEX64(TEST_ROOT, root);
+  size_t page = (addr - TEST_BASE) / PAGE_SIZE;
+  TEST_ASSERT_LESS_THAN_UINT(2, page);
+  TEST_ASSERT_TRUE(mapped[page]);
+  mapped[page] = false;
+  unmapped_pages++;
+  // Model PMM ownership: unmapping releases the frame, not the scheduler.
+  pmm_free_pages(TEST_FRAME + page * PAGE_SIZE, 1);
+  return true;
+}
+
+bool fb_is_owner(uint32_t pid) { return framebuffer_owner == pid; }
+bool fb_release_owner(uint32_t pid) {
+  TEST_ASSERT_EQUAL_UINT(framebuffer_owner, pid);
+  framebuffer_owner = 0;
+  released_framebuffer++;
+  return true;
+}
+
+void shm_region_decrement_attachments(shm_region_t* region) { (void)region; }
+void shm_region_unref(shm_region_t* region) { (void)region; }
+useconds_t unix_time_us(void) { return 10000; }
+int proc_signal_send(proc_info_p proc, int signo) { (void)proc; (void)signo; return 0; }
+proc_signal_delivery_t proc_signal_handle_pending(proc_info_p proc, cpu_state_p frame) {
+  (void)proc;
+  (void)frame;
+  return PROC_SIGNAL_DELIVERY_NONE;
+}
+void tss_update_kernel_stack(uint64_t stack) { (void)stack; }
+void syscall_set_kernel_stack(uint64_t stack) { (void)stack; }
+void halt(void) { abort(); }
+
+void context_switch(uint64_t* prev_rsp, uint64_t next_rsp) {
+  TEST_ASSERT_NOT_NULL(switching_from);
+  TEST_ASSERT_EQUAL_PTR(&switching_from->kernel_rsp, prev_rsp);
+  TEST_ASSERT_EQUAL_UINT(0, freed_roots);
+  TEST_ASSERT_EQUAL_UINT(0, closed_files);
+  TEST_ASSERT_NOT_NULL(active_stack);
+  TEST_ASSERT_EQUAL_HEX64(current->kernel_rsp, next_rsp);
+  TEST_ASSERT_EQUAL_HEX64(pmm_get_kernel_cr3(), active_root);
+  *prev_rsp = 0x1234;
+  active_stack = NULL;
+  switched = true;
+}
+
+static int close_file(file_t* file) {
+  (void)file;
+  closed_files++;
+  return 0;
+}
+
+static const file_ops_t test_file_ops = { .close = close_file };
+
+static proc_info_p make_process(bool user_memory) {
+  proc_info_p proc = kmalloc(sizeof(*proc));
+  memset(proc, 0, sizeof(*proc));
+  proc->pid = 42;
+  proc->priority = PROC_PRIO_NORMAL;
+  proc->stack_pointer = kmalloc(PROC_STACK_SIZE);
+  proc->stack_base = proc->stack_pointer;
+  proc->address_space_root = user_memory ? TEST_ROOT : pmm_get_kernel_cr3();
+  proc->files[0].file = file_create(&test_file_ops, NULL, FILE_MODE_WRITE);
+  proc_table_insert(proc);
+  if(user_memory) {
+    TEST_ASSERT_TRUE(vm_region_add(proc, TEST_BASE, 3 * PAGE_SIZE, VM_REGION_MMAP, VM_REGION_FLAG_USER));
+    TEST_ASSERT_TRUE(proc_register_user_segment(proc, TEST_FRAME, 2));
+    mapped[0] = mapped[1] = true;
+  }
+  return proc;
+}
 
 uint64_t interrupts_save_disable(void) {
   uint64_t flags = irq_enabled ? (1ull << 9) : 0;
@@ -42,10 +178,23 @@ void setUp(void) {
   irq_enabled = true;
   irq_saves = irq_restores = 0;
   expected_ready = NULL;
+  retired_processes = NULL;
+  memset(procs, 0, sizeof(procs));
+  procs[0] = &kernel_process_info;
+  current = &kernel_process_info;
+  live_allocations = closed_files = unmapped_pages = 0;
+  freed_roots = freed_frames = released_framebuffer = 0;
+  framebuffer_owner = 0;
+  active_root = pmm_get_kernel_cr3();
+  active_stack = NULL;
+  switching_from = NULL;
+  switched = false;
+  mapped[0] = mapped[1] = false;
 }
 
 void tearDown(void) {
   TEST_ASSERT_EQUAL_UINT(irq_saves, irq_restores);
+  TEST_ASSERT_EQUAL_UINT(0, live_allocations);
 }
 
 static void enqueue_pair(bool enabled) {
@@ -91,11 +240,100 @@ void test_terminated_task_is_not_woken(void) {
   TEST_ASSERT_NULL(ready_queues[PROC_PRIO_NORMAL].head);
 }
 
+void test_waitpid_releases_files_mappings_and_framebuffer(void) {
+  proc_info_p child = make_process(true);
+  framebuffer_owner = child->pid;
+  proc_link_child(&first, child);
+  child->state = PROC_STATE_ZOMBIE;
+  child->exit_code = 7 << 8;
+  int status = 0;
+  TEST_ASSERT_EQUAL_INT(42, proc_waitpid(&first, -1, 0, &status));
+  TEST_ASSERT_EQUAL_INT(7 << 8, status);
+  TEST_ASSERT_NULL(first.first_child);
+  TEST_ASSERT_EQUAL_UINT(0, first.children_count);
+  TEST_ASSERT_NULL(proc_find_by_pid(42));
+  TEST_ASSERT_EQUAL_UINT(1, closed_files);
+  TEST_ASSERT_EQUAL_UINT(2, unmapped_pages);
+  TEST_ASSERT_EQUAL_UINT(2, freed_frames);
+  TEST_ASSERT_EQUAL_UINT(1, freed_roots);
+  TEST_ASSERT_EQUAL_UINT(1, released_framebuffer);
+  TEST_ASSERT_EQUAL_INT(-ECHILD, proc_waitpid(&first, -1, 0, &status));
+}
+
+void test_cleanup_preserves_shared_files_and_kernel_page_table(void) {
+  proc_info_p proc = make_process(false);
+  file_t* shared = proc->files[0].file;
+  file_ref(shared); // descriptor held by another process
+  proc->files[1].file = shared;
+  file_ref(shared); // dup in the dying process
+  scheduler_cleanup_process(proc);
+  TEST_ASSERT_EQUAL_UINT(0, closed_files);
+  TEST_ASSERT_EQUAL_INT64(1, shared->refcount);
+  TEST_ASSERT_EQUAL_UINT(0, freed_roots);
+  file_unref(shared);
+  TEST_ASSERT_EQUAL_UINT(1, closed_files);
+  scheduler_cleanup_process(&kernel_process_info);
+  TEST_ASSERT_EQUAL_PTR(&kernel_process_info, procs[0]);
+}
+
+void test_cleanup_unlinks_ready_and_sleeping_processes(void) {
+  proc_info_p proc = make_process(false);
+  ready_queue_push(proc);
+  ready_queue_push(&first);
+  scheduler_cleanup_process(proc);
+  TEST_ASSERT_EQUAL_PTR(&first, ready_queues[PROC_PRIO_NORMAL].head);
+  TEST_ASSERT_EQUAL_PTR(&first, ready_queues[PROC_PRIO_NORMAL].tail);
+  proc = make_process(false);
+  scheduler_sleep_enqueue(proc);
+  scheduler_cleanup_process(proc);
+  TEST_ASSERT_NULL(sleep_queue_head);
+}
+
+void test_switch_keeps_active_stack_and_address_space_until_switched(void) {
+  proc_info_p proc = make_process(true);
+  proc->state = PROC_STATE_TERMINATED;
+  current = proc;
+  switching_from = proc;
+  active_stack = proc->stack_pointer;
+  active_root = proc->address_space_root;
+  first.address_space_root = pmm_get_kernel_cr3();
+  cpu_state_t frame = {0};
+  uint64_t return_slot = 0;
+  first.cpu_state = &frame;
+  first.kernel_rsp = (uint64_t)&return_slot;
+  first.state = PROC_STATE_READY;
+  ready_queue_push(&first);
+  proc_switch(NULL);
+  TEST_ASSERT_TRUE(switched);
+  TEST_ASSERT_NULL(retired_processes);
+  TEST_ASSERT_EQUAL_UINT(1, closed_files);
+  TEST_ASSERT_EQUAL_UINT(1, freed_roots);
+  TEST_ASSERT_EQUAL_UINT(2, unmapped_pages);
+}
+
+void test_repeated_reaping_does_not_accumulate_resources(void) {
+  for(unsigned i = 0; i < 32; i++) {
+    proc_info_p child = make_process(true);
+    proc_link_child(&first, child);
+    child->state = PROC_STATE_ZOMBIE;
+    TEST_ASSERT_EQUAL_INT(42, proc_waitpid(&first, -1, 0, NULL));
+    TEST_ASSERT_EQUAL_UINT(0, live_allocations);
+  }
+  TEST_ASSERT_EQUAL_UINT(32, closed_files);
+  TEST_ASSERT_EQUAL_UINT(32, freed_roots);
+  TEST_ASSERT_EQUAL_UINT(64, freed_frames);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_execute_restores_enabled_interrupts);
   RUN_TEST(test_execute_preserves_disabled_interrupts);
   RUN_TEST(test_wakeup_removes_sleeping_task_and_does_not_enqueue_twice);
   RUN_TEST(test_terminated_task_is_not_woken);
+  RUN_TEST(test_waitpid_releases_files_mappings_and_framebuffer);
+  RUN_TEST(test_cleanup_preserves_shared_files_and_kernel_page_table);
+  RUN_TEST(test_cleanup_unlinks_ready_and_sleeping_processes);
+  RUN_TEST(test_switch_keeps_active_stack_and_address_space_until_switched);
+  RUN_TEST(test_repeated_reaping_does_not_accumulate_resources);
   return UNITY_END();
 }

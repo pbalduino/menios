@@ -1412,7 +1412,8 @@ test-scheduler:
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(BUILD_DIR)/test
 	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
-		-ffunction-sections -fdata-sections test/test_scheduler.c test/unity.c -Wl,--gc-sections \
+		-ffunction-sections -fdata-sections test/test_scheduler.c test/unity.c \
+		src/kernel/user/vm.c src/kernel/user/vm_region.c src/kernel/fs/core/file.c -Wl,--gc-sections \
 		-o $(BUILD_DIR)/test/test_scheduler
 	$(BUILD_DIR)/test/test_scheduler
 else

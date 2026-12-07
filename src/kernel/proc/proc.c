@@ -37,6 +37,7 @@ static uint64_t last_exec = 0;
 
 static void __attribute__((noreturn)) proc_first_entry(void);
 static void proc_prepare_switch_frame(proc_info_p proc);
+static void scheduler_reap_deferred(void);
 
 extern void proc_enter_userspace(syscall_frame_t* frame) __attribute__((noreturn));
 
@@ -81,6 +82,7 @@ typedef struct scheduler_queue_t {
 
 static scheduler_queue_t ready_queues[PROC_PRIORITY_COUNT];
 static proc_info_p sleep_queue_head = NULL;
+static proc_info_p retired_processes = NULL;
 static uint32_t scheduler_actions = 0;
 
 static void proc_table_insert(proc_info_p proc) {
@@ -139,6 +141,8 @@ static void proc_prepare_switch_frame(proc_info_p proc) {
 }
 
 static void __attribute__((noreturn)) proc_first_entry(void) {
+  // A newly started task does not return through proc_switch.
+  scheduler_reap_deferred();
   proc_info_p proc = current;
   if(proc == NULL) {
     halt();
@@ -279,7 +283,7 @@ static void proc_release_user_memory(proc_info_p proc) {
 }
 
 static void proc_free_resources(proc_info_p proc) {
-  if(proc == NULL) {
+  if(proc == NULL || proc == &kernel_process_info) {
     return;
   }
 
@@ -294,7 +298,7 @@ static void proc_free_resources(proc_info_p proc) {
   proc_release_user_memory(proc);
   proc_file_table_cleanup(proc);
 
-  if(proc->address_space_root) {
+  if(proc->address_space_root && proc->address_space_root != pmm_get_kernel_cr3()) {
     pmm_free_pages(proc->address_space_root, 1);
     proc->address_space_root = 0;
   }
@@ -471,29 +475,30 @@ static void scheduler_cleanup_process(proc_info_p proc) {
     return;
   }
 
+  ready_queue_remove(proc);
+  sleep_queue_remove(proc);
+  proc_free_resources(proc);
+}
+
+static void scheduler_retire_process(proc_info_p proc) {
+  if(proc == NULL || proc == &kernel_process_info) {
+    return;
+  }
+  ready_queue_remove(proc);
+  sleep_queue_remove(proc);
   proc_table_remove(proc);
+  proc->next = retired_processes;
+  retired_processes = proc;
+}
 
-  proc_shm_detach_all(proc);
-  if(proc->stack_pointer) {
-    kfree(proc->stack_pointer);
-    proc->stack_pointer = NULL;
+static void scheduler_reap_deferred(void) {
+  // Called with interrupts disabled, after changing both CR3 and the stack.
+  while(retired_processes != NULL) {
+    proc_info_p proc = retired_processes;
+    retired_processes = proc->next;
+    proc->next = NULL;
+    scheduler_cleanup_process(proc);
   }
-
-  for(size_t seg = 0; seg < proc->user_segment_count; seg++) {
-    if(proc->user_segments[seg].phys) {
-      pmm_free_pages(proc->user_segments[seg].phys, proc->user_segments[seg].pages);
-    }
-  }
-  proc->user_segment_count = 0;
-
-  if(proc->address_space_root && proc->address_space_root != pmm_get_kernel_cr3()) {
-    pmm_free_pages(proc->address_space_root, 1);
-    proc->address_space_root = 0;
-  }
-
-  proc->cpu_state = NULL;
-
-  kfree(proc);
 }
 
 void proc_debug(cpu_state_p state) {
@@ -602,8 +607,8 @@ cpu_state_p proc_switch(cpu_state_p frame) {
     } else if(previous->state == PROC_STATE_ZOMBIE) {
       // keep zombie around for waitpid
     } else if(previous->state == PROC_STATE_TERMINATED) {
-      scheduler_cleanup_process(previous);
-      previous = NULL;
+      // Keep the stack and kernel_rsp slot alive until context_switch finishes.
+      scheduler_retire_process(previous);
     } else if(previous->state == PROC_STATE_RUNNING) {
       if(previous != &kernel_process_info) {
         previous->state = PROC_STATE_READY;
@@ -717,6 +722,7 @@ cpu_state_p proc_switch(cpu_state_p frame) {
     }
   }
   context_switch(prev_slot, next_rsp);
+  scheduler_reap_deferred();
   return next_frame;
 }
 
