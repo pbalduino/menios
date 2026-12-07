@@ -91,7 +91,7 @@ static MENIOS_FLOAT_PARSER_ATTR strto_parse_result_t parse_hex_number(const char
                                              int sign);
 static MENIOS_FLOAT_PARSER_ATTR strto_parse_result_t parse_floating_number(const char* nptr);
 
-#ifndef MENIOS_HOST_TEST
+#if defined(MENIOS_ENABLE_MALLOC_LOGS) && !defined(MENIOS_HOST_TEST)
 static size_t debug_append_str(char* buffer, size_t pos, size_t capacity, const char* text) {
   while(text != NULL && *text != '\0' && pos < capacity) {
     buffer[pos++] = *text++;
@@ -193,6 +193,9 @@ static inline long __menios_syscall3(long number, long arg1, long arg2, long arg
 #define BUDDY_MIN_ORDER     7u           /* 128 bytes */
 #define BUDDY_MAX_ORDER     27u          /* 128 MiB */
 #define BUDDY_ORDER_COUNT   (BUDDY_MAX_ORDER - BUDDY_MIN_ORDER + 1u)
+
+_Static_assert(BUDDY_MIN_ORDER <= BUDDY_MAX_ORDER, "buddy order range must be valid");
+_Static_assert(BUDDY_MAX_ORDER < sizeof(size_t) * CHAR_BIT, "buddy sizes must fit in size_t");
 
 #ifdef MENIOS_HOST_TEST
 #define DIRECT_ALLOCATION_THRESHOLD_BYTES (16u * 1024u * 1024u)
@@ -825,7 +828,7 @@ static int grow_heap(size_t size) {
   }
   arena_list_head = arena;
 
-#ifndef MENIOS_HOST_TEST
+#if defined(MENIOS_ENABLE_MALLOC_LOGS) && !defined(MENIOS_HOST_TEST)
   {
     char logbuf[160];
     size_t pos = 0u;

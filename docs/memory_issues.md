@@ -9,13 +9,6 @@ preserved where applicable. New findings use the `N` prefix.
 
 ## Confirmed corrections
 
-### 14. Arena growth logs unconditionally in production
-
-`grow_heap()` uses a stack buffer and `write()`, so the original claim about
-`fprintf()` recursion is obsolete. Successful growth still writes to stderr on
-every arena creation. Gate this trace with the existing `MENIOS_ENABLE_MALLOC_LOGS`
-option, like the other allocation traces.
-
 ### 16. Completely free user arenas remain mapped
 
 `buddy_release_block()` coalesces an arena but never returns its mapping.
@@ -26,9 +19,6 @@ still contain live allocations.
 
 ## Conditional work, not current defects
 
-- **4 — Buddy order bounds:** production callers use orders between 7 and 27;
-  no valid allocation path producing the alleged oversized shift was found.
-  Compile-time assertions can preserve these bounds if configuration changes.
 - **6 — Invalid-free diagnostics:** the magic check exists and rejects mismatches;
   logging instead of panicking is not a bypass. Stronger diagnostics may be
   useful when debugging an actual invalid free. Arbitrary invalid pointers are
