@@ -43,7 +43,11 @@ build flags, record limits, and the distinction from top/htop process statistics
   and allocation-origin records in their generated output.
 - Default and profiling-enabled images build in Docker. QEMU mounts the FAT32
   root and reaches the first context switch for both, matching the earlier smoke
-  tests. Reaching the shell remains unconfirmed.
+  tests. Shell entry was not confirmed in that allocator validation run.
+- Subsequent issue #428 validation reached an interactive shell with the default
+  image in four QEMU boots (two each with one/two configured CPUs), including
+  repeated commands and a pipeline. The profiling-enabled image was not rerun
+  during that boot fix. See [scheduler architecture](architecture/scheduler.md).
 - Build artifacts were restored to the default configuration. Profiling tables
   are absent when disabled; strict pointer-list validation is also opt-in.
 

@@ -15,6 +15,8 @@ static proc_info_t waiter;
 static cpu_state_t waiter_cpu_state;
 
 static void signal_hook(void) {
+    TEST_ASSERT_EQUAL_UINT64(USER_CODE_SEGMENT, waiter_cpu_state.cs);
+    TEST_ASSERT_EQUAL_UINT64(USER_DATA_SEGMENT, waiter_cpu_state.ss);
     kcondvar_signal(&test_condvar);
     test_proc_request_yield_hook = NULL;
 }

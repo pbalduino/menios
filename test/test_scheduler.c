@@ -108,18 +108,26 @@ proc_signal_delivery_t proc_signal_handle_pending(proc_info_p proc, cpu_state_p 
 void tss_update_kernel_stack(uint64_t stack) { (void)stack; }
 void syscall_set_kernel_stack(uint64_t stack) { (void)stack; }
 void halt(void) { abort(); }
+void enable_interrupts(void) { irq_enabled = true; }
+void proc_enter_userspace(syscall_frame_t* frame) { (void)frame; abort(); }
 
 void context_switch(uint64_t* prev_rsp, uint64_t next_rsp) {
   TEST_ASSERT_NOT_NULL(switching_from);
   TEST_ASSERT_EQUAL_PTR(&switching_from->kernel_rsp, prev_rsp);
   TEST_ASSERT_EQUAL_UINT(0, freed_roots);
   TEST_ASSERT_EQUAL_UINT(0, closed_files);
-  TEST_ASSERT_NOT_NULL(active_stack);
+  if(switching_from->state == PROC_STATE_TERMINATED) {
+    TEST_ASSERT_NOT_NULL(active_stack);
+  }
   TEST_ASSERT_EQUAL_HEX64(current->kernel_rsp, next_rsp);
   TEST_ASSERT_EQUAL_HEX64(pmm_get_kernel_cr3(), active_root);
   *prev_rsp = 0x1234;
   active_stack = NULL;
   switched = true;
+  if(switching_from->state != PROC_STATE_TERMINATED) {
+    // Model returning only after the original process is scheduled again.
+    current = switching_from;
+  }
 }
 
 static int close_file(file_t* file) {
@@ -324,8 +332,63 @@ void test_repeated_reaping_does_not_accumulate_resources(void) {
   TEST_ASSERT_EQUAL_UINT(64, freed_frames);
 }
 
+void test_switch_to_same_process_preserves_kernel_interrupt_and_user_frame(void) {
+  cpu_state_t saved_user = { .cs = USER_CODE_SEGMENT, .ss = USER_DATA_SEGMENT, .rax = 0x1234 };
+  cpu_state_t original = saved_user;
+  cpu_state_t kernel_irq = { .cs = KERNEL_CODE_SEGMENT, .ss = KERNEL_DATA_SEGMENT, .rax = 0x5678 };
+  first.cpu_state = &saved_user;
+  first.state = PROC_STATE_RUNNING;
+  first.address_space_root = pmm_get_kernel_cr3();
+  // A self-switch must never try to resume this stale saved stack.
+  first.kernel_rsp = 1;
+  current = &first;
+  scheduler_actions = SCHED_ACTION_FORCE;
+  TEST_ASSERT_EQUAL_PTR(&kernel_irq, proc_switch(&kernel_irq));
+  TEST_ASSERT_EQUAL_MEMORY(&original, &saved_user, sizeof(original));
+  TEST_ASSERT_FALSE(switched);
+  TEST_ASSERT_EQUAL_PTR(&first, current);
+}
+
+void test_resumed_switch_returns_its_callers_frame_without_repairing_saved_registers(void) {
+  cpu_state_t user_frame = { .cs = USER_CODE_SEGMENT, .ss = USER_DATA_SEGMENT, .rax = 0x1234 };
+  cpu_state_t other_frame = { .cs = KERNEL_CODE_SEGMENT };
+  cpu_state_t irq_frame = { .cs = KERNEL_CODE_SEGMENT, .rax = 0x5678 };
+  uint64_t saved_r15 = 0x12345678;
+  first.cpu_state = &user_frame;
+  first.state = PROC_STATE_WAITING;
+  first.address_space_root = pmm_get_kernel_cr3();
+  second.cpu_state = &other_frame;
+  second.kernel_rsp = (uint64_t)&saved_r15;
+  second.state = PROC_STATE_READY;
+  second.address_space_root = pmm_get_kernel_cr3();
+  current = switching_from = &first;
+  ready_queue_push(&second);
+  scheduler_actions = SCHED_ACTION_FORCE;
+  TEST_ASSERT_EQUAL_PTR(&irq_frame, proc_switch(&irq_frame));
+  TEST_ASSERT_TRUE(switched);
+  TEST_ASSERT_EQUAL_PTR(&first, current);
+  TEST_ASSERT_EQUAL_HEX64(0x1234, user_frame.rax);
+  TEST_ASSERT_EQUAL_HEX64(0x12345678, saved_r15);
+}
+
+void test_initial_switch_frame_matches_assembly_and_c_stack_alignment(void) {
+  proc_info_p proc = make_process(false);
+  proc_prepare_switch_frame(proc);
+  uint64_t* slots = (uint64_t*)proc->kernel_rsp;
+  for(unsigned i = 0; i < 6; ++i) {
+    TEST_ASSERT_EQUAL_UINT64(0, slots[i]);
+  }
+  TEST_ASSERT_EQUAL_HEX64((uint64_t)proc_first_entry, slots[6]);
+  TEST_ASSERT_EQUAL_UINT64(8, ((uintptr_t)&slots[7]) % 16);
+  TEST_ASSERT_TRUE((uintptr_t)&slots[8] <= (uintptr_t)proc->cpu_state);
+  scheduler_cleanup_process(proc);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_initial_switch_frame_matches_assembly_and_c_stack_alignment);
+  RUN_TEST(test_switch_to_same_process_preserves_kernel_interrupt_and_user_frame);
+  RUN_TEST(test_resumed_switch_returns_its_callers_frame_without_repairing_saved_registers);
   RUN_TEST(test_execute_restores_enabled_interrupts);
   RUN_TEST(test_execute_preserves_disabled_interrupts);
   RUN_TEST(test_wakeup_removes_sleeping_task_and_does_not_enqueue_twice);

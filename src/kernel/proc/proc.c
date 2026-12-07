@@ -135,8 +135,14 @@ static void proc_prepare_switch_frame(proc_info_p proc) {
   proc->cpu_state = (cpu_state_t*)top;
   memset(proc->cpu_state, 0, sizeof(cpu_state_t));
 
+  // context_switch restores six callee-saved registers before returning.
+  // Leave the first C entry with RSP == 8 mod 16, as required by SysV.
+  top -= sizeof(uint64_t);
+  *((uint64_t*)top) = 0;
   top -= sizeof(uint64_t);
   *((uint64_t*)top) = (uint64_t)proc_first_entry;
+  top -= 6 * sizeof(uint64_t);
+  memset(top, 0, 6 * sizeof(uint64_t));
   proc->kernel_rsp = (uint64_t)top;
 }
 
@@ -146,13 +152,6 @@ static void __attribute__((noreturn)) proc_first_entry(void) {
   proc_info_p proc = current;
   if(proc == NULL) {
     halt();
-  }
-
-  if(!proc->user_mode) {
-    uint64_t kernel_sp = (uint64_t)((uint8_t*)proc->stack_base + PROC_STACK_SIZE);
-    kernel_sp -= 8; // SysV ABI: align before call so callee sees 16-byte alignment
-    __asm__ volatile("mov %0, %%rsp" :: "r"(kernel_sp) : "rsp");
-    proc = current;
   }
 
   enable_interrupts();
@@ -528,13 +527,17 @@ cpu_state_p proc_switch(cpu_state_p frame) {
       SCHED_TRACE("proc_switch: save pid=%u prev_rax=%lx frame->rax=%lx\n",
                   current->pid,
                   current->cpu_state ? current->cpu_state->rax : 0xffffffffffffffffull,
-                  ((cpu_state_t*)frame)->rax);
+                  frame ? frame->rax : 0);
     }
-    proc_signal_handle_pending(current, frame);
+    if(frame != NULL && (frame->cs & 3u) == 3u) {
+      proc_signal_handle_pending(current, frame);
+    }
   }
 
   if(current && current->cpu_state) {
-    if(frame != NULL && frame != current->cpu_state) {
+    // Kernel interrupt frames stay on their suspended kernel stacks. Copying
+    // them here would overwrite the saved user/syscall return frame.
+    if(frame != NULL && (frame->cs & 3u) == 3u && frame != current->cpu_state) {
       uintptr_t frame_addr = (uintptr_t)frame;
       const uintptr_t kernel_floor = 0xffff800000000000ull;
       if(frame_addr < kernel_floor) {
@@ -698,6 +701,10 @@ cpu_state_p proc_switch(cpu_state_p frame) {
     syscall_set_kernel_stack(kernel_stack);
   }
 
+  if(current == previous) {
+    return frame;
+  }
+
   cpu_state_p next_frame = current->cpu_state;
   uint64_t next_rsp = current->kernel_rsp;
   if(next_rsp == 0) {
@@ -708,22 +715,10 @@ cpu_state_p proc_switch(cpu_state_p frame) {
               (void*)prev_slot,
               previous ? (unsigned long)*prev_slot : (unsigned long)next_rsp,
               (unsigned long)next_rsp);
-  if(next_rsp != 0) {
-    uint64_t* slot = (uint64_t*)next_rsp;
-    uint64_t ret = *slot;
-    uint64_t hi = ret & 0xFFFF000000000000ull;
-    if(ret != 0 && hi != 0xFFFF000000000000ull) {
-      uint64_t corrected = 0xFFFFFFFF00000000ull | (ret & 0x00000000FFFFFFFFull);
-      SCHED_TRACE("proc_switch: repaired kernel ret pid=%u old=%lx corrected=%lx\n",
-                  current->pid,
-                  ret,
-                  corrected);
-      *slot = corrected;
-    }
-  }
   context_switch(prev_slot, next_rsp);
   scheduler_reap_deferred();
-  return next_frame;
+  // The original caller resumes here when its own stack is selected again.
+  return frame;
 }
 
 void proc_create(proc_info_p proc, const char* name, void (*entrypoint)(void *), void* arg) {

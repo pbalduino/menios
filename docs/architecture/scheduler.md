@@ -56,6 +56,39 @@ higher-priority task becomes ready.
   allowing callers to sleep while the worker thread runs and wake immediately
   on completion.
 
+## Timer Acknowledgement and Stack Ownership
+
+The timer handler sends its LAPIC EOI before invoking callbacks. A scheduling
+callback can suspend the interrupt-handler stack until that process runs again;
+deferring the EOI until callback return can leave vector 32 in service forever
+while the workqueue waits for another scheduling tick (issue #428).
+
+`context_switch()` saves and restores the SysV callee-saved registers: RBP, RBX,
+and R12–R15. The initial switch frame reserves those six slots, a return address
+and padding so `proc_first_entry()` enters C with RSP congruent to 8 modulo 16.
+It continues on that stack without changing RSP inside a C function.
+
+Kernel interrupt frames remain on their suspended kernel stacks. They must not
+overwrite a process's saved user/syscall return frame, and condition-variable
+waits must not change that frame's segment selectors. Selecting the currently
+running process does not perform a stack switch. When a suspended
+`proc_switch()` invocation resumes, it returns its own caller's interrupt frame.
+
+Deferred teardown still runs after changing stacks/address spaces, including
+the first entry into a new task. The context fixes preserve the resource-release
+and interrupt-guard invariants covered by the scheduler cleanup tests.
+
+The keyboard interrupt entry also preserves all general-purpose registers before
+calling C and clears DF. Saving only RAX/RCX allowed keyboard input to corrupt
+code interrupted while the scheduler and shell were running.
+
+Host regression coverage includes timer EOI ordering, a real assembly stack
+switch, initial stack alignment, self-selection, preservation of saved user
+state, return-frame ownership, and keyboard interrupt register preservation.
+Host tests do not replace a native boot test: verify the Mosh prompt, repeated commands and a pipeline in QEMU, and inspect
+the LAPIC when diagnosing a stall. A second configured virtual CPU does not
+imply that the kernel supports SMP.
+
 ## Statistics & Future Work
 
 * Per-process accounting captures cumulative CPU time and dispatch counts. These

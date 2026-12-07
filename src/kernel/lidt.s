@@ -210,19 +210,43 @@ idt_period_timer_isr_asm_handler:
   iretq
 
 ps2kb_isr_handler:
-  pushfq                     ; Push the flags register (RFLAGS)
-  push rax                   ; Push the accumulator register (RAX)
-  push rcx                   ; Push a general-purpose register (RCX) for backup
+  ; An interrupt can arrive with every register live, regardless of the C ABI.
+  push rax
+  push rbx
+  push rcx
+  push rdx
+  push rbp
+  push rsi
+  push rdi
+  push r8
+  push r9
+  push r10
+  push r11
+  push r12
+  push r13
+  push r14
+  push r15
 
-  ; sub rsp, 8                 ; Align stack to 16 bytes
+  cld
   call ps2kb_handler
 
-  ; add rsp, 8                 ; Restore stack alignment
-  pop rcx                    ; Restore the backup of RCX
-  pop rax                    ; Restore RAX
-  popfq                      ; Restore RFLAGS
+  pop r15
+  pop r14
+  pop r13
+  pop r12
+  pop r11
+  pop r10
+  pop r9
+  pop r8
+  pop rdi
+  pop rsi
+  pop rbp
+  pop rdx
+  pop rcx
+  pop rbx
+  pop rax
 
-  iretq                      ; Return from the interrupt
+  iretq
 
 ahci_isr_handler:
   push rax

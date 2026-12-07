@@ -29,12 +29,14 @@ int last_callback = 0;
 
 void timer_handler(void* arg) {
   tick++;
+  // Scheduling callbacks can switch stacks before returning. Acknowledge now
+  // so the next process can receive timer interrupts and be preempted.
+  timer_eoi();
   for(int i = 0; i < last_callback; i++) {
     if(callback[i] != NULL) {
       callback[i](arg);
     }
   }
-  timer_eoi();
 }
 
 void register_timer_callback(void (*cb)(void*)) {

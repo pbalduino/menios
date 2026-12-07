@@ -884,7 +884,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-heap-lifecycle test-arena-retirement
+	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-irq-entry test-heap-lifecycle test-arena-retirement
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -1370,6 +1370,7 @@ HOST_TEST_SRCS = \
 	test/test_ansi.c \
 	test/test_atomic.c \
 	test/test_char_device_registry.c \
+	test/test_context_switch.c \
 	test/test_fat32_lfn.c \
 	test/test_gpf_error.c \
 	test/test_init_supervision.c \
@@ -1399,6 +1400,7 @@ HOST_TEST_SRCS = \
 	test/test_syscall_shm.c \
 	test/test_syscall_shutdown.c \
 	test/test_time_conv.c \
+	test/test_timer_dispatch.c \
 	test/test_tmpfs.c \
 	test/test_tsc.c \
 	test/test_vfs_open_create.c \
@@ -1454,4 +1456,17 @@ ifeq ($(OS_NAME),linux)
 	$(BUILD_DIR)/test/test_without_slabs
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-arena-retirement"
+endif
+
+.PHONY: test-irq-entry
+test-irq-entry:
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	nasm -f elf64 test/test_irq_entry.asm -o $(BUILD_DIR)/test/test_irq_entry.o
+	gcc $(GCOV_FLAGS) -std=gnu11 -DUNITY_EXCLUDE_SETJMP_H -I./include -no-pie \
+		test/test_irq_entry.c test/unity.c $(BUILD_DIR)/test/test_irq_entry.o \
+		-Wl,-z,noexecstack -o $(BUILD_DIR)/test/test_irq_entry
+	$(BUILD_DIR)/test/test_irq_entry
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-irq-entry"
 endif
