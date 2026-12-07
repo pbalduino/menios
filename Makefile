@@ -1106,6 +1106,14 @@ src/libc/errno.c \
 	rm test/test_brk_sbrk.c.bin ; \
 	if [ $$rc -ne 0 ]; then exit $$rc; fi;
 
+	# Exercise contiguous growth independently of the host's mmap layout.
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		-Dmmap=test_arena_map -Dmunmap=test_arena_unmap -Dbrk=test_brk -Dsbrk=test_sbrk \
+		test/test_brk_growth.c test/unity.c src/libc/brk.c src/libc/errno.c \
+		-o test/test_brk_growth.c.bin
+	test/test_brk_growth.c.bin
+	rm test/test_brk_growth.c.bin
+
 	# Kernel heap virtual range accounting tests need kmalloc.
 	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
 		test/test_heap_virtual.c \

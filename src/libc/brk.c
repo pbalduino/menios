@@ -243,7 +243,7 @@ void* sbrk(intptr_t increment) {
     }
     target = current + inc;
   } else {
-    uintptr_t dec = (uintptr_t)(-increment);
+    uintptr_t dec = (uintptr_t)0 - (uintptr_t)increment;
     uintptr_t current_offset = (uintptr_t)(current - base);
     if(dec > current_offset) {
       errno = EINVAL;

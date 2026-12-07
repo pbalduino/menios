@@ -80,6 +80,15 @@ void test_sbrk_rejects_negative_past_base(void) {
   TEST_ASSERT_EQUAL_PTR(initial_break, sbrk(0));
 }
 
+void test_sbrk_rejects_minimum_increment(void) {
+  TEST_ASSERT_EQUAL_PTR(initial_break, sbrk(1));
+  void* previous = sbrk(0);
+  errno = 0;
+  TEST_ASSERT_EQUAL_PTR((void*)-1, sbrk(-INTPTR_MAX - 1));
+  TEST_ASSERT_EQUAL_INT(EINVAL, errno);
+  TEST_ASSERT_EQUAL_PTR(previous, sbrk(0));
+}
+
 void test_sbrk_rejects_excessive_growth(void) {
   errno = 0;
   void* result = sbrk(INTPTR_MAX / 2);
@@ -121,6 +130,7 @@ int main(void) {
   RUN_TEST(test_sbrk_positive_increment_updates_break);
   RUN_TEST(test_sbrk_negative_increment_shrinks_within_bounds);
   RUN_TEST(test_sbrk_rejects_negative_past_base);
+  RUN_TEST(test_sbrk_rejects_minimum_increment);
   RUN_TEST(test_sbrk_rejects_excessive_growth);
   RUN_TEST(test_brk_rejects_address_before_base);
   RUN_TEST(test_large_growth_allocates_when_supported);
