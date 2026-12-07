@@ -759,6 +759,42 @@ static block_header_t* buddy_allocate_block(size_t payload_size) {
   return block;
 }
 
+static void arena_try_retire(block_header_t* root) {
+  if(root == NULL || root->buddy_order != BUDDY_MAX_ORDER || root->buddy_offset != 0) {
+    return;
+  }
+
+  arena_header_t* arena = root->arena;
+  arena_header_t* prev = arena->prev;
+  arena_header_t* next = arena->next;
+  if(prev == NULL && next == NULL) {
+    return; // Keep the last arena for subsequent allocations.
+  }
+
+  buddy_freelist_remove(arena, root);
+  if(prev != NULL) {
+    prev->next = next;
+  } else {
+    arena_list_head = next;
+  }
+  if(next != NULL) {
+    next->prev = prev;
+  }
+
+  // No arena metadata may be read after a successful unmap.
+  if(munmap(arena->mapping_base, arena->size) != 0) {
+    if(prev != NULL) {
+      prev->next = arena;
+    } else {
+      arena_list_head = arena;
+    }
+    if(next != NULL) {
+      next->prev = arena;
+    }
+    buddy_freelist_push(arena, root);
+  }
+}
+
 static void buddy_release_block(block_header_t* block) {
   allocator_lock_guard();
   if(block == NULL || block->arena == NULL) {
@@ -787,7 +823,7 @@ static void buddy_release_block(block_header_t* block) {
   block->buddy_next = NULL;
   block->buddy_prev = NULL;
   block->size = buddy_payload_capacity(block->buddy_order);
-  buddy_coalesce_block(block);
+  arena_try_retire(buddy_coalesce_block(block));
   allocator_unlock_guard();
 }
 

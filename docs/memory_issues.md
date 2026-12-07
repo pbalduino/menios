@@ -9,13 +9,13 @@ preserved where applicable. New findings use the `N` prefix.
 
 ## Confirmed corrections
 
-### 16. Completely free user arenas remain mapped
+### N4. Heap locking does not prevent interrupt reentry
 
-`buddy_release_block()` coalesces an arena but never returns its mapping.
-Retire fully free excess arenas, remove all global order-list references, and
-retain a reusable arena. Handle `munmap()` failure without losing the arena.
-This does not require merging distinct arenas and cannot reclaim arenas that
-still contain live allocations.
+Kernel threads call the heap with interrupts enabled, while the scheduler can
+allocate or release memory during a timer interrupt. A timer arriving while the
+interrupted thread holds `heap_lock` can therefore spin forever on that same
+lock. Disable interrupts before taking the heap lock and restore the caller's
+interrupt state after releasing it, including failure paths.
 
 ## Conditional work, not current defects
 

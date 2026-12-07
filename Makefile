@@ -884,7 +884,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-heap-lifecycle
+	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-heap-lifecycle test-arena-retirement
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -1430,4 +1430,16 @@ ifeq ($(OS_NAME),linux)
 	$(BUILD_DIR)/test/test_heap_lifecycle
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-heap-lifecycle"
+endif
+
+.PHONY: test-arena-retirement
+test-arena-retirement:
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		-ffunction-sections -fdata-sections test/test_arena_retirement.c test/unity.c -Wl,--gc-sections \
+		-o $(BUILD_DIR)/test/test_arena_retirement
+	$(BUILD_DIR)/test/test_arena_retirement
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-arena-retirement"
 endif
