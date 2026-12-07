@@ -868,7 +868,6 @@ void heap_compactor() {
   while(node) {
     if(node->status == HEAP_FREE) {
       heap_merge_forward(node);
-      memzero(node->data, node->size);
       serial_printf("heap_compactor: Compacted @ %p.\n", node);
     }
 

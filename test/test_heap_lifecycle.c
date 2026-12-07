@@ -172,6 +172,23 @@ void test_failed_realloc_preserves_original_allocation(void) {
   kfree(ptr);
 }
 
+void test_calloc_clears_reused_memory_after_compaction(void) {
+  uint8_t* dirty = kmalloc(64);
+  uint8_t* live = kmalloc(64);
+  memset(dirty, 0xaa, 64);
+  memset(live, 0xbb, 64);
+  kfree(dirty);
+  heap_compactor();
+  uint8_t* zeroed = kcalloc(8, 8);
+  TEST_ASSERT_EQUAL_PTR(dirty, zeroed);
+  for(size_t i = 0; i < 64; i++) {
+    TEST_ASSERT_EQUAL_HEX8(0, zeroed[i]);
+    TEST_ASSERT_EQUAL_HEX8(0xbb, live[i]);
+  }
+  kfree(zeroed);
+  kfree(live);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_descriptor_exhaustion_releases_frames_once_and_reuses_span);
@@ -179,5 +196,6 @@ int main(void) {
   RUN_TEST(test_compactor_preserves_region_boundaries);
   RUN_TEST(test_oversized_allocations_fail_without_changing_heap);
   RUN_TEST(test_failed_realloc_preserves_original_allocation);
+  RUN_TEST(test_calloc_clears_reused_memory_after_compaction);
   return UNITY_END();
 }

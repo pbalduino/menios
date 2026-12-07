@@ -16,13 +16,6 @@ preserved where applicable. New findings use the `N` prefix.
 every arena creation. Gate this trace with the existing `MENIOS_ENABLE_MALLOC_LOGS`
 option, like the other allocation traces.
 
-### 15. The heap compactor scrubs every free payload under its lock
-
-`heap_compactor()` zeroes all free bytes during its sweep. This is not a reliable
-zero-on-allocation guarantee: blocks can be reused before the next sweep.
-`kcalloc()` already zeroes its requested allocation. Remove the unconditional
-scrubbing work while preserving coalescing and live allocations.
-
 ### 16. Completely free user arenas remain mapped
 
 `buddy_release_block()` coalesces an arena but never returns its mapping.
