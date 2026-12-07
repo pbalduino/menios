@@ -3647,6 +3647,125 @@ static bool completion_requires_directory(const line_state_t* state, size_t toke
   return token_start >= cmd_end;
 }
 
+// FAT32 reports ordinary files as 0644, including /bin executables. Match the
+// executable format accepted by exec instead of relying on synthetic mode bits.
+static bool completion_is_executable(const char* directory, const char* name) {
+  char path[MOSH_MAX_PATH];
+  if(!normalize_path(directory, name, path, sizeof(path))) {
+    return false;
+  }
+  int fd = open(path, O_RDONLY);
+  if(fd < 0) {
+    return false;
+  }
+  unsigned char header[64];
+  size_t have = 0;
+  while(have < sizeof(header)) {
+    ssize_t rc = read(fd, header + have, sizeof(header) - have);
+    if(rc < 0 && errno == EINTR) {
+      continue;
+    }
+    if(rc <= 0) {
+      break;
+    }
+    have += (size_t)rc;
+  }
+  close(fd);
+  return have == sizeof(header) && memcmp(header, "\177ELF", 4) == 0 &&
+         header[4] == 2 && header[5] == 1 && header[16] == 2 && header[17] == 0 &&
+         header[18] == 62 && header[19] == 0;
+}
+
+static bool completion_command_position(const line_state_t* state, size_t start) {
+  while(start > 0 && (state->buffer[start - 1] == ' ' || state->buffer[start - 1] == '\t')) {
+    start--;
+  }
+  return start == 0 || state->buffer[start - 1] == '|' ||
+         state->buffer[start - 1] == '&' || state->buffer[start - 1] == ';';
+}
+
+static void completion_collect(const char* directory, const char* prefix,
+                               bool directories_only, bool executables_only, size_t* count) {
+  char listing[4096];
+  long rc = syscall3(SYS_LISTDIR, (long)directory, (long)listing, (long)(sizeof(listing) - 1));
+  if(rc <= 0) {
+    return;
+  }
+  size_t length = (size_t)rc < sizeof(listing) ? (size_t)rc : sizeof(listing) - 1;
+  listing[length] = '\0';
+  size_t prefix_length = str_len(prefix);
+  for(size_t pos = 0; pos < length && *count < MOSH_MAX_COMPLETIONS;) {
+    char* entry = listing + pos;
+    size_t len = 0;
+    while(pos + len < length && entry[len] != '\n') {
+      len++;
+    }
+    entry[len] = '\0';
+    pos += len + 1;
+    bool is_dir = len > 0 && entry[len - 1] == '/';
+    if(is_dir) {
+      entry[--len] = '\0';
+    }
+    if(len == 0 || len >= MOSH_MAX_PATH || prefix_length > len ||
+       (directories_only && !is_dir) || (executables_only && is_dir)) {
+      continue;
+    }
+    bool matches = true;
+    for(size_t i = 0; i < prefix_length; i++) {
+      char a = entry[i], b = prefix[i];
+      // FAT short names are listed in uppercase. Keep their actual spelling.
+      if(executables_only) {
+        if(a >= 'A' && a <= 'Z') { a += 'a' - 'A'; }
+        if(b >= 'A' && b <= 'Z') { b += 'a' - 'A'; }
+      }
+      if(a != b) {
+        matches = false;
+        break;
+      }
+    }
+    if(!matches || (executables_only && !completion_is_executable(directory, entry))) {
+      continue;
+    }
+    bool duplicate = false;
+    for(size_t i = 0; i < *count; i++) {
+      if(str_eq(completion_ctx.matches[i], entry)) {
+        duplicate = true;
+        break;
+      }
+    }
+    if(!duplicate) {
+      str_copy(completion_ctx.matches[*count], MOSH_MAX_PATH, entry);
+      completion_ctx.match_is_dir[*count] = is_dir;
+      (*count)++;
+    }
+  }
+}
+
+static void completion_collect_path(const char* prefix, size_t* count) {
+  const char* path = env_get("PATH");
+  if(path == NULL || path[0] == '\0') {
+    path = DEFAULT_PATH; // Same fallback as command execution.
+  }
+  for(;;) {
+    const char* end = path;
+    while(*end != '\0' && *end != ':') { end++; }
+    size_t len = (size_t)(end - path);
+    char component[MOSH_MAX_PATH];
+    char directory[MOSH_MAX_PATH];
+    if(len < sizeof(component)) {
+      memcpy(component, path, len);
+      component[len] = '\0';
+      if(normalize_path(current_directory, len ? component : ".", directory, sizeof(directory))) {
+        completion_collect(directory, prefix, false, true, count);
+      }
+    }
+    if(*end == '\0' || *count == MOSH_MAX_COMPLETIONS) {
+      break;
+    }
+    path = end + 1;
+  }
+}
+
 static bool line_attempt_completion(line_state_t* state) {
   if(state == NULL || state->cursor > state->length) {
     return false;
@@ -3727,55 +3846,16 @@ static bool line_attempt_completion(line_state_t* state) {
     str_copy(search_dir, sizeof(search_dir), current_directory);
   }
 
-  char listing[4096];
-  long rc = syscall3(SYS_LISTDIR, (long)search_dir, (long)listing, (long)(sizeof(listing) - 1));
-  if(rc < 0) {
-    return false;
-  }
-
-  size_t list_len = (size_t)rc;
-  if(list_len >= sizeof(listing)) {
-    list_len = sizeof(listing) - 1;
-  }
-  listing[list_len] = '\0';
-
   char (*matches)[MOSH_MAX_PATH] = completion_ctx.matches;
   bool* match_is_dir = completion_ctx.match_is_dir;
   size_t match_count = 0;
-  bool require_directory = completion_requires_directory(state, token_start);
-
-  size_t pos = 0;
-  while(pos < list_len) {
-    char* entry = &listing[pos];
-    size_t len = 0;
-    while((pos + len) < list_len && listing[pos + len] != '\n') {
-      len++;
-    }
-    listing[pos + len] = '\0';
-    pos += len + 1;
-
-    if(len == 0 || prefix_len > len) {
-      continue;
-    }
-    if(str_ncmp(entry, prefix, prefix_len) != 0) {
-      continue;
-    }
-    if(match_count < MOSH_MAX_COMPLETIONS) {
-      bool is_dir = (len > 0 && entry[len - 1] == '/');
-      if(require_directory && !is_dir) {
-        continue;
-      }
-      if(is_dir) {
-        len--;
-      }
-      if(len >= sizeof(matches[match_count])) {
-        len = sizeof(matches[match_count]) - 1;
-      }
-      memcpy(matches[match_count], entry, len);
-      matches[match_count][len] = '\0';
-      match_is_dir[match_count] = is_dir;
-      match_count++;
-    }
+  bool from_path = !has_slash && completion_command_position(state, token_start);
+  if(from_path) {
+    completion_collect_path(prefix, &match_count);
+    from_path = match_count != 0;
+  }
+  if(!from_path) {
+    completion_collect(search_dir, prefix, completion_requires_directory(state, token_start), false, &match_count);
   }
 
   if(match_count == 0) {
@@ -3799,7 +3879,7 @@ static bool line_attempt_completion(line_state_t* state) {
   char effective_prefix[MOSH_MAX_PATH];
   if(dir_prefix[0] != '\0') {
     str_copy(effective_prefix, sizeof(effective_prefix), dir_prefix);
-  } else if(search_dir[0] == '/' && search_dir[1] == '\0') {
+  } else if(!from_path && search_dir[0] == '/' && search_dir[1] == '\0') {
     str_copy(effective_prefix, sizeof(effective_prefix), "/");
   } else {
     effective_prefix[0] = '\0';
@@ -3807,7 +3887,7 @@ static bool line_attempt_completion(line_state_t* state) {
 
   completion_ctx.token_start = token_start;
   completion_ctx.match_count = match_count;
-  completion_ctx.current_index = match_count; // ensures next cycle starts at first entry
+  completion_ctx.current_index = match_count - 1; // next cycle starts at first entry
   str_copy(completion_ctx.dir_prefix, sizeof(completion_ctx.dir_prefix), effective_prefix);
 
   char new_token[MOSH_MAX_PATH];
@@ -3849,7 +3929,7 @@ static bool line_attempt_completion(line_state_t* state) {
     }
     completion_ctx.inserted_length = str_len(new_token);
     completion_ctx.active = true;
-    completion_ctx.current_index = match_count; // next tab starts at first entry
+    completion_ctx.current_index = match_count - 1; // next tab starts at first entry
     line_redraw(state);
     return true;
   }

@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <signal.h>
+#include <unistd.h>
 
 #include <unity.h>
 
@@ -81,7 +82,44 @@ void mosh_test_write_bytes(int fd, const char* data, size_t length) {
   g_capture_length += length;
 }
 
+static const char* path_directories[4];
+static const char* path_listings[4];
+static const char* executable_paths[8];
+static size_t executable_offset;
+
+static int completion_open(const char* path, int flags, ...) {
+  (void)flags;
+  for(size_t i = 0; i < 8; i++) {
+    if(executable_paths[i] && strcmp(path, executable_paths[i]) == 0) {
+      executable_offset = 0;
+      return 1234;
+    }
+  }
+  return -1;
+}
+
+static ssize_t completion_read(int fd, void* buffer, size_t length) {
+  static const unsigned char elf[64] = {
+    0x7f, 'E', 'L', 'F', 2, 1, [16] = 2, [18] = 62
+  };
+  if(fd != 1234 || executable_offset >= sizeof(elf)) {
+    return 0;
+  }
+  size_t left = sizeof(elf) - executable_offset;
+  if(length > left) { length = left; }
+  memcpy(buffer, elf + executable_offset, length);
+  executable_offset += length;
+  return (ssize_t)length;
+}
+
+static int completion_close(int fd) { (void)fd; return 0; }
+#define open completion_open
+#define read completion_read
+#define close completion_close
 #include "../app/mosh/mosh.c"
+#undef open
+#undef read
+#undef close
 
 static void feed_input(const char* data, size_t length) {
   memcpy(pending_input, data, length);
@@ -118,6 +156,17 @@ long mosh_test_syscall2(long number, long arg1, long arg2) {
 
 long mosh_test_syscall3(long number, long arg1, long arg2, long arg3) {
   if(number == SYS_LISTDIR) {
+    for(size_t i = 0; i < 4; i++) {
+      if(path_directories[i] && strcmp((const char*)arg1, path_directories[i]) == 0) {
+        size_t length = strlen(path_listings[i]);
+        if(length > (size_t)arg3) { length = (size_t)arg3; }
+        memcpy((void*)arg2, path_listings[i], length);
+        return (long)length;
+      }
+    }
+    if(strcmp((const char*)arg1, "/bin") == 0) {
+      return 0;
+    }
     if(g_listdir_error != 0) {
       return g_listdir_error;
     }
@@ -165,6 +214,9 @@ static int capture_contains(const char* text) {
 
 void setUp(void) {
   reset_capture();
+  memset(path_directories, 0, sizeof(path_directories));
+  memset(path_listings, 0, sizeof(path_listings));
+  memset(executable_paths, 0, sizeof(executable_paths));
   mosh_test_set_env(NULL);
   set_listdir_response(NULL);
   str_copy(current_directory, sizeof(current_directory), "/");
@@ -308,8 +360,98 @@ void test_bounded_append_rejects_overflow_without_mutation(void) {
   TEST_ASSERT_EQUAL_MEMORY("ab", unterminated, sizeof(unterminated));
 }
 
+
+static void path_fixture(void) {
+  static char* env[] = { "PATH=/missing:/bin:/tools:/bin", NULL };
+  mosh_test_set_env(env);
+  path_directories[0] = "/bin";
+  path_listings[0] = "malloc_stress\nmanual.txt\nmap/\nECHO\n";
+  path_directories[1] = "/tools";
+  path_listings[1] = "malloc_stats\nmalloc_stress\n";
+  path_directories[2] = "/missing";
+  path_listings[2] = "";
+  executable_paths[0] = "/bin/malloc_stress";
+  executable_paths[1] = "/tools/malloc_stats";
+  executable_paths[2] = "/tools/malloc_stress";
+  executable_paths[3] = "/bin/ECHO";
+}
+
+void test_command_completion_searches_all_path_entries_and_deduplicates(void) {
+  path_fixture();
+  char buffer[128];
+  line_state_t state;
+  line_state_init(&state, MOSH_PROMPT, buffer, sizeof(buffer));
+  line_replace_range(&state, 0, 0, "ma");
+  TEST_ASSERT_TRUE(line_attempt_completion(&state));
+  TEST_ASSERT_EQUAL_STRING("malloc_st", buffer);
+  TEST_ASSERT_EQUAL_UINT(2, completion_ctx.match_count);
+  TEST_ASSERT_TRUE(line_attempt_completion(&state));
+  TEST_ASSERT_EQUAL_STRING("malloc_stats", buffer);
+  TEST_ASSERT_TRUE(line_attempt_completion(&state));
+  TEST_ASSERT_EQUAL_STRING("malloc_stress", buffer);
+}
+
+void test_command_completion_after_operators_preserves_prefix(void) {
+  path_fixture();
+  const char* prefixes[] = { "", "  ", "echo x | ", "false || ", "true && ", "pwd; " };
+  for(size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
+    char buffer[128], expected[128];
+    line_state_t state;
+    line_state_init(&state, MOSH_PROMPT, buffer, sizeof(buffer));
+    str_copy(expected, sizeof(expected), prefixes[i]);
+    str_append_checked(expected, sizeof(expected), "ec");
+    line_replace_range(&state, 0, 0, expected);
+    TEST_ASSERT_TRUE(line_attempt_completion(&state));
+    str_copy(expected, sizeof(expected), prefixes[i]);
+    str_append_checked(expected, sizeof(expected), "ECHO");
+    TEST_ASSERT_EQUAL_STRING(expected, buffer);
+  }
+}
+
+void test_path_completion_keeps_arguments_and_explicit_paths_local(void) {
+  path_fixture();
+  set_listdir_response("malloc_local\n");
+  const char* inputs[] = { "cat mal", "./mal", "echo x > mal" };
+  const char* expected[] = { "cat /malloc_local", "./malloc_local", "echo x > /malloc_local" };
+  for(size_t i = 0; i < 3; i++) {
+    char buffer[128];
+    line_state_t state;
+    line_state_init(&state, MOSH_PROMPT, buffer, sizeof(buffer));
+    line_replace_range(&state, 0, 0, inputs[i]);
+    TEST_ASSERT_TRUE(line_attempt_completion(&state));
+    TEST_ASSERT_EQUAL_STRING(expected[i], buffer);
+  }
+}
+
+void test_path_completion_handles_relative_empty_and_long_components(void) {
+  static char path[512];
+  static char* env[] = { path, NULL };
+  memset(path, 'x', sizeof(path));
+  memcpy(path, "PATH=", 5);
+  strcpy(path + 350, ":tools:");
+  mosh_test_set_env(env);
+  str_copy(current_directory, sizeof(current_directory), "/home");
+  path_directories[0] = "/home/tools";
+  path_listings[0] = "run_one\n";
+  path_directories[1] = "/home";
+  path_listings[1] = "run_two\n";
+  executable_paths[0] = "/home/tools/run_one";
+  executable_paths[1] = "/home/run_two";
+  char buffer[128];
+  line_state_t state;
+  line_state_init(&state, MOSH_PROMPT, buffer, sizeof(buffer));
+  line_replace_range(&state, 0, 0, "run");
+  TEST_ASSERT_TRUE(line_attempt_completion(&state));
+  TEST_ASSERT_EQUAL_STRING("run_", buffer);
+  TEST_ASSERT_EQUAL_UINT(2, completion_ctx.match_count);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_command_completion_searches_all_path_entries_and_deduplicates);
+  RUN_TEST(test_command_completion_after_operators_preserves_prefix);
+  RUN_TEST(test_path_completion_keeps_arguments_and_explicit_paths_local);
+  RUN_TEST(test_path_completion_handles_relative_empty_and_long_components);
   RUN_TEST(test_bounded_append_accepts_exact_fit);
   RUN_TEST(test_bounded_append_rejects_overflow_without_mutation);
 
