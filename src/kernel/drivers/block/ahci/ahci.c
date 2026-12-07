@@ -144,7 +144,8 @@ typedef struct ahci_command_table {
 typedef enum {
   AHCI_PORT_STATE_EMPTY = 0,
   AHCI_PORT_STATE_ATTACHED,
-  AHCI_PORT_STATE_ONLINE
+  AHCI_PORT_STATE_ONLINE,
+  AHCI_PORT_STATE_FAILED
 } ahci_port_state_t;
 
 typedef struct ahci_transfer_context {
@@ -170,6 +171,7 @@ struct ahci_port_t {
   block_device_t          device;
   kmutex_t                lock;
   bool                    registered;
+  bool                    dma_configured;
 };
 
 typedef struct ahci_port_t ahci_port_t;
@@ -197,7 +199,7 @@ static bool ahci_port_configure_dma(ahci_port_t* port);
 static void ahci_port_shutdown_dma(ahci_port_t* port);
 static bool ahci_port_device_present(ahci_port_t* port);
 static bool ahci_port_start(ahci_port_t* port);
-static void ahci_port_stop(ahci_port_t* port);
+static bool ahci_port_stop(ahci_port_t* port);
 static bool ahci_port_identify(ahci_port_t* port);
 static bool ahci_port_read(block_device_t* device, uint64_t lba, void* buffer, size_t block_count);
 static bool ahci_port_write(block_device_t* device, uint64_t lba, const void* buffer, size_t block_count);
@@ -413,7 +415,6 @@ static void ahci_port_initialize(ahci_port_t* port, ahci_controller_t* controlle
   }
 
   if(!ahci_port_identify(port)) {
-    ahci_port_stop(port);
     ahci_port_shutdown_dma(port);
     return;
   }
@@ -504,7 +505,7 @@ static bool ahci_port_wait_link_active(ahci_port_t* port, uint64_t timeout_ns) {
   }
 }
 
-static void ahci_port_stop(ahci_port_t* port) {
+static bool ahci_port_stop(ahci_port_t* port) {
   volatile ahci_hba_port_t* regs = port->regs;
 
   uint32_t cmd = regs->cmd;
@@ -512,7 +513,8 @@ static void ahci_port_stop(ahci_port_t* port) {
   regs->cmd = cmd;
 
   if(!ahci_wait_cmd_clear(port, HBA_PxCMD_CR, AHCI_READY_TIMEOUT_NS, "CR")) {
-    return;
+    port->state = AHCI_PORT_STATE_FAILED;
+    return false;
   }
 
   cmd = regs->cmd;
@@ -520,11 +522,17 @@ static void ahci_port_stop(ahci_port_t* port) {
   regs->cmd = cmd;
 
   if(!ahci_wait_cmd_clear(port, HBA_PxCMD_FR, AHCI_READY_TIMEOUT_NS, "FR")) {
-    return;
+    port->state = AHCI_PORT_STATE_FAILED;
+    return false;
   }
+  return true;
 }
 
 static bool ahci_port_configure_dma(ahci_port_t* port) {
+  if(!ahci_port_stop(port)) {
+    return false;
+  }
+
   if(!dma_alloc_default(&port->cmd_list, sizeof(ahci_command_header_t) * 32)) {
     serial_printf("ahci: ctrl %02x:%02x.%u port %u failed to allocate command list\n",
                   port->controller->bus,
@@ -569,12 +577,11 @@ static bool ahci_port_configure_dma(ahci_port_t* port) {
 
   volatile ahci_hba_port_t* regs = port->regs;
 
-  ahci_port_stop(port);
-
   regs->clb  = (uint32_t)(port->cmd_list.phys & 0xFFFFFFFFull);
   regs->clbu = (uint32_t)(port->cmd_list.phys >> 32);
   regs->fb   = (uint32_t)(port->fis.phys & 0xFFFFFFFFull);
   regs->fbu  = (uint32_t)(port->fis.phys >> 32);
+  port->dma_configured = true;
 
   memset((void*)port->cmd_list.virt, 0, port->cmd_list.size);
   memset((void*)port->fis.virt, 0, port->fis.size);
@@ -588,6 +595,19 @@ static bool ahci_port_configure_dma(ahci_port_t* port) {
 }
 
 static void ahci_port_shutdown_dma(ahci_port_t* port) {
+  if(port->dma_configured) {
+    if(!ahci_port_stop(port)) {
+      // Keep all DMA memory pinned until the controller can be safely stopped.
+      serial_printf("ahci: port %u retaining DMA buffers after stop timeout\n", port->index);
+      return;
+    }
+    port->regs->ie = 0;
+    port->regs->clb = 0;
+    port->regs->clbu = 0;
+    port->regs->fb = 0;
+    port->regs->fbu = 0;
+    port->dma_configured = false;
+  }
   if(port->cmd_tables.virt) {
     dma_buffer_free(&port->cmd_tables);
   }
@@ -603,6 +623,9 @@ static void ahci_port_shutdown_dma(ahci_port_t* port) {
 }
 
 static bool ahci_port_start(ahci_port_t* port) {
+  if(port->state == AHCI_PORT_STATE_FAILED) {
+    return false;
+  }
   volatile ahci_hba_port_t* regs = port->regs;
   uint32_t cmd = regs->cmd;
 
@@ -687,7 +710,11 @@ static void ahci_fill_fis_command(ahci_command_table_t* table,
 static bool ahci_port_issue_command(ahci_port_t* port,
                                     const ahci_transfer_context_t* ctx,
                                     uint8_t command) {
+  if(port->state == AHCI_PORT_STATE_FAILED) {
+    return false;
+  }
   if(!ahci_port_wait_ready(port, AHCI_READY_TIMEOUT_NS)) {
+    port->state = AHCI_PORT_STATE_FAILED;
     serial_printf("ahci: ctrl %02x:%02x.%u port %u timeout waiting for device ready\n",
                   port->controller->bus,
                   port->controller->device,
@@ -739,6 +766,8 @@ static bool ahci_port_issue_command(ahci_port_t* port,
   bool completed = ahci_port_wait_complete(port, AHCI_CMD_SLOT_MASK, AHCI_COMMAND_TIMEOUT_NS, &fatal_error);
 
   if(!completed || fatal_error) {
+    // A timed-out command may still own the descriptors and bounce buffer.
+    port->state = AHCI_PORT_STATE_FAILED;
     serial_printf("ahci: ctrl %02x:%02x.%u port %u command 0x%02x failed (ci=0x%08x is=0x%08x tfd=0x%08x)\n",
                   port->controller->bus,
                   port->controller->device,
@@ -813,32 +842,26 @@ static bool ahci_port_wait_complete(ahci_port_t* port,
 }
 
 static bool ahci_port_identify(ahci_port_t* port) {
-  dma_buffer_t identify_buffer;
-  if(!dma_alloc_default(&identify_buffer, AHCI_SECTOR_SIZE)) {
-    serial_printf("ahci: ctrl %02x:%02x.%u port %u failed to allocate identify buffer\n",
-                  port->controller->bus,
-                  port->controller->device,
-                  port->controller->function,
-                  port->index);
+  // Use port-owned memory so failed commands cannot outlive a local DMA buffer.
+  if(port->bounce.virt == NULL || port->bounce.size < AHCI_SECTOR_SIZE) {
     return false;
   }
 
   ahci_transfer_context_t ctx = {
     .lba = 0,
     .sector_count = 1,
-    .buffer = identify_buffer.virt,
+    .buffer = port->bounce.virt,
     .byte_count = AHCI_SECTOR_SIZE,
     .write = false,
-    .dma_phys = identify_buffer.phys,
+    .dma_phys = port->bounce.phys,
   };
 
   bool ok = ahci_port_issue_command(port, &ctx, ATA_CMD_IDENTIFY);
   if(!ok) {
-    dma_buffer_free(&identify_buffer);
     return false;
   }
 
-  uint16_t* identify = (uint16_t*)identify_buffer.virt;
+  uint16_t* identify = (uint16_t*)port->bounce.virt;
   uint64_t sectors_48 = ((uint64_t)identify[103] << 48) |
                         ((uint64_t)identify[102] << 32) |
                         ((uint64_t)identify[101] << 16) |
@@ -852,7 +875,6 @@ static bool ahci_port_identify(ahci_port_t* port) {
   port->block_size = AHCI_SECTOR_SIZE;
   port->block_count = sectors_48;
 
-  dma_buffer_free(&identify_buffer);
   return port->block_count != 0;
 }
 
@@ -907,7 +929,7 @@ static void ahci_port_register_device(ahci_port_t* port, uint32_t device_index) 
 }
 
 static bool ahci_port_transfer(ahci_port_t* port, uint64_t lba, void* buffer, size_t block_count, bool write) {
-  if(block_count == 0 || buffer == NULL || port->bounce.virt == NULL) {
+  if(port->state == AHCI_PORT_STATE_FAILED || block_count == 0 || buffer == NULL || port->bounce.virt == NULL) {
     return false;
   }
 

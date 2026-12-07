@@ -1,33 +1,12 @@
 # Relatório de Revisão de Código — meniOS
 
-Atualizado em 2026-12-07, após conferência dos itens do relatório original contra o código em `646099fa`.
+Atualizado em 2026-12-07 durante o ciclo de correção e validação das pendências.
 
 Este documento lista pendências atuais. Itens já resolvidos e alegações que não se sustentaram na leitura do código foram removidos; o histórico está disponível no Git. Os identificadores antigos foram preservados nas pendências para manter as referências. Achados novos usam o prefixo **N** e não representam o problema original ainda aberto.
 
 **Prioridade:** memória, integridade de dados e estabilidade. Suporte a múltiplos usuários permanece opcional, adiado e sem prazo.
 
-A verificação desta atualização foi estática. Não foram executados novos testes nem reproduzidas falhas de hardware; hipóteses dependentes de concorrência ou de casos de borda estão identificadas como investigação.
-
-## Pendência prioritária confirmada no código
-
-### N1. AHCI — reconfiguração e liberação de DMA sem confirmar a parada do controlador
-
-**Origem:** achado novo durante a reverificação do antigo item 2.1. Os loops citados naquele item já possuem timeout; a pendência atual é o tratamento do erro após o timeout.
-
-**Arquivo:** `src/kernel/drivers/block/ahci/ahci.c`.
-
-**Evidências:**
-
-- `ahci_port_stop()` (linha 507) retorna `void`. Se a espera por `CR` ou `FR` falhar, retorna sem informar ao chamador que a parada não foi confirmada.
-- `ahci_port_configure_dma()` (linha 572) chama essa função e continua escrevendo os endereços de command list e FIS nos registradores, independentemente do resultado da parada.
-- `ahci_port_initialize()` (linhas 415–417) chama a parada após falha de identificação e libera os buffers de DMA em seguida, mesmo se a parada tiver expirado.
-- `ahci_port_identify()` (linhas 835–838) também libera seu buffer ao receber falha do comando, antes da tentativa de parada feita pelo chamador. O comando pode ter falhado por timeout enquanto ainda estava pendente.
-
-**Impacto potencial:** o controlador pode continuar acessando buffers liberados ou receber novos endereços enquanto ainda está ativo, causando corrupção de memória e instabilidade. O fluxo inseguro está presente no código; sua manifestação depende do estado do hardware e ainda não foi reproduzida.
-
-**Correção proposta:** propagar o resultado da parada, impedir reconfiguração enquanto o controlador estiver ativo e garantir que todos os buffers envolvidos permaneçam válidos até a parada ou recuperação segura. A limpeza do buffer de identificação também deve respeitar essa condição.
-
-**Validação necessária:** simular timeout de `CR`, de `FR` e do comando de identificação; verificar que os endereços não são reprogramados e os buffers não são liberados prematuramente. Cobrir também parada bem-sucedida e falhas de alocação anteriores à ativação do DMA.
+As hipóteses ainda não reproduzidas estão identificadas como investigação. Evidências e validação dos itens retirados ficam registradas nos respectivos commits e testes de regressão.
 
 ## Pontos a investigar — não classificados como bugs confirmados
 
@@ -82,7 +61,6 @@ Processos do usuário podem sinalizar outros processos do usuário sem checagem 
 
 ## Ordem de trabalho
 
-1. Corrigir e testar **N1**, o tratamento de falhas de DMA no AHCI.
-2. Validar as hipóteses **N2** e **2.5** antes de classificá-las como bugs e implementar mudanças.
-3. Medir o custo de colisões FAT32 (**3.4**); tratar **2.6** e as demais melhorias de manutenção de forma incremental.
-4. Manter **2.4** fora da fila atual, junto com o suporte a múltiplos usuários.
+1. Validar as hipóteses **N2** e **2.5** antes de classificá-las como bugs e implementar mudanças.
+2. Medir o custo de colisões FAT32 (**3.4**); tratar **2.6** e as demais melhorias de manutenção de forma incremental.
+3. Manter **2.4** fora da fila atual, junto com o suporte a múltiplos usuários.
