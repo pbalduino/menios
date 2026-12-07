@@ -33,6 +33,7 @@ static bool            heap_freed = false;
 static heap_node_p     heap;
 static heap_node_p     heap_tail;
 static spinlock_t      heap_lock;
+static heap_diagnostics_t heap_diagnostics;
 static heap_region_t*  heap_regions_head;
 static heap_region_t*  heap_regions_tail;
 static heap_region_t   heap_region_entries[HEAP_REGION_CAP];
@@ -50,6 +51,7 @@ static bool            heap_vrange_used[HEAP_REGION_CAP];
 static heap_vrange_t*  heap_vrange_head;
 
 static void heap_virtual_reset(void);
+static void heap_set_errno(int err);
 static heap_vrange_t* heap_vrange_alloc(void);
 static void heap_vrange_free(heap_vrange_t* entry);
 static bool heap_virtual_acquire(size_t bytes, virt_addr_t* out, bool* used_free);
@@ -410,6 +412,52 @@ static bool nodes_are_contiguous(heap_node_p left, heap_node_p right) {
   return region != NULL && (uintptr_t)right < (uintptr_t)region->base + region->size_bytes;
 }
 
+// Validate the mapped range before reading a caller-supplied header address.
+// Full membership checks are optional because they traverse the allocation list.
+static heap_node_p heap_validate_pointer(void* ptr) {
+  uintptr_t address = (uintptr_t)ptr;
+  if(address < HEAP_HEADER_SIZE || address % HEAP_ALIGNMENT != 0) {
+    return NULL;
+  }
+  heap_node_p node = (heap_node_p)(address - HEAP_HEADER_SIZE);
+  heap_region_t* region = heap_region_from_node(node);
+  if(region == NULL || address > (uintptr_t)region->base + region->size_bytes) {
+    return NULL;
+  }
+#ifdef MENIOS_HEAP_VERIFY_POINTERS
+  heap_node_p entry = heap;
+  while(entry != NULL && entry != node) {
+    entry = entry->next;
+  }
+  if(entry == NULL) {
+    return NULL;
+  }
+#endif
+  if(node->magic != HEAP_MAGIC || (node->status != HEAP_USED && node->status != HEAP_FREE)) {
+    return NULL;
+  }
+  if(node->size > (uintptr_t)region->base + region->size_bytes - address) {
+    return NULL;
+  }
+  return node;
+}
+
+static void heap_report_invalid(heap_diagnostic_kind_t kind, void* ptr, uintptr_t caller) {
+  uint64_t* counter = kind == HEAP_DIAG_DOUBLE_FREE ? &heap_diagnostics.double_frees :
+                      kind == HEAP_DIAG_INVALID_REALLOC ? &heap_diagnostics.invalid_reallocs :
+                      &heap_diagnostics.invalid_frees;
+  ++*counter;
+  heap_diagnostics.last_pointer = (uintptr_t)ptr;
+  heap_diagnostics.last_caller = caller;
+  heap_diagnostics.last_kind = kind;
+  // Log attempts 1, 2, 4, 8, ...; repeated misuse must not flood the serial port.
+  if((*counter & (*counter - 1)) == 0) {
+    serial_printf("heap: rejected operation=%u ptr=%p caller=%lx count=%llu\n",
+                  (unsigned)kind, ptr, (unsigned long)caller, (unsigned long long)*counter);
+  }
+  heap_set_errno(EINVAL);
+}
+
 static size_t heap_calculate_free_bytes(void) {
   size_t free_bytes = 0;
   heap_node_p cursor = heap;
@@ -626,6 +674,7 @@ static void heap_set_errno(int err) {
 
 void heap_initialize(void* addr, size_t size) {
   heap_reset_lock();
+  memset(&heap_diagnostics, 0, sizeof(heap_diagnostics));
   heap_freed = false;
   heap = NULL;
   heap_tail = NULL;
@@ -773,13 +822,14 @@ void* krealloc(void* ptr, size_t size) {
     return NULL;
   }
 
-  heap_node_p node = (heap_node_p)((uintptr_t)ptr - HEAP_HEADER_SIZE);
+  heap_node_p node;
   size_t old_size = 0;
 
   uint64_t irq_flags = heap_lock_acquire();
 
-  if(node->magic != HEAP_MAGIC) {
-    serial_printf("krealloc: invalid pointer %p\n", ptr);
+  node = heap_validate_pointer(ptr);
+  if(node == NULL || node->status != HEAP_USED) {
+    heap_report_invalid(HEAP_DIAG_INVALID_REALLOC, ptr, (uintptr_t)__builtin_return_address(0));
     heap_lock_release(irq_flags);
     heap_set_errno(EINVAL);
     return NULL;
@@ -824,18 +874,17 @@ void kfree(void* ptr) {
     return;
   }
 
-  heap_node_p node = (heap_node_p)((uintptr_t)ptr - HEAP_HEADER_SIZE);
-
   uint64_t irq_flags = heap_lock_acquire();
+  heap_node_p node = heap_validate_pointer(ptr);
 
-  if(node->magic != HEAP_MAGIC) {
-    serial_printf("kfree: invalid pointer %p\n", ptr);
+  if(node == NULL) {
+    heap_report_invalid(HEAP_DIAG_INVALID_FREE, ptr, (uintptr_t)__builtin_return_address(0));
     heap_lock_release(irq_flags);
     return;
   }
 
   if(node->status == HEAP_FREE) {
-    serial_printf("kfree: double free detected at %p\n", ptr);
+    heap_report_invalid(HEAP_DIAG_DOUBLE_FREE, ptr, (uintptr_t)__builtin_return_address(0));
     heap_lock_release(irq_flags);
     return;
   }
@@ -890,6 +939,13 @@ void heap_compactor() {
   heap_freed = false;
   heap_lock_release(irq_flags);
   serial_printf("heap_compactor: leaving.\n");
+}
+
+heap_diagnostics_t heap_get_diagnostics(void) {
+  uint64_t flags = heap_lock_acquire();
+  heap_diagnostics_t result = heap_diagnostics;
+  heap_lock_release(flags);
+  return result;
 }
 
 heap_stats_t heap_get_stats(void) {

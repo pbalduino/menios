@@ -43,6 +43,22 @@ typedef struct heap_stats_t {
   size_t region_count;
 } heap_stats_t;
 
+typedef enum {
+  HEAP_DIAG_NONE,
+  HEAP_DIAG_INVALID_FREE,
+  HEAP_DIAG_DOUBLE_FREE,
+  HEAP_DIAG_INVALID_REALLOC
+} heap_diagnostic_kind_t;
+
+typedef struct {
+  uint64_t invalid_frees;
+  uint64_t double_frees;
+  uint64_t invalid_reallocs;
+  uintptr_t last_pointer;
+  uintptr_t last_caller;
+  heap_diagnostic_kind_t last_kind;
+} heap_diagnostics_t;
+
 HEAP_INSPECT_RESULT inspect_heap(uint32_t node_index, heap_node_p* node);
 
 void heap_initialize(void* addr, size_t size);
@@ -54,6 +70,7 @@ void kfree(void* ptr);
 // void* kmem_align(uint64_t size);
 
 heap_stats_t heap_get_stats(void);
+heap_diagnostics_t heap_get_diagnostics(void);
 
 void dump_heap(heap_node_p heap, size_t size);
 

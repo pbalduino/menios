@@ -14,10 +14,6 @@ The conditional improvements and deferred features below are not claimed as fixe
 
 ## Conditional work, not current defects
 
-- **6 — Invalid-free diagnostics:** the magic check exists and rejects mismatches;
-  logging instead of panicking is not a bypass. Stronger diagnostics may be
-  useful when debugging an actual invalid free. Arbitrary invalid pointers are
-  not valid allocator inputs, and a magic word is not an authentication boundary.
 - **11 — Descriptor capacity:** the pool contains 8192 entries, not 64, and the
   virtual heap window is 256 MiB, not 64 MiB. Dynamic descriptors should follow
   evidence of legitimate capacity pressure.

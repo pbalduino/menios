@@ -247,6 +247,44 @@ void test_heap_locks_preserve_interrupt_state_on_success_and_failure(void) {
   TEST_ASSERT_GREATER_THAN_UINT(0, irq_saves);
 }
 
+void test_invalid_free_diagnostics_preserve_heap_and_record_origin(void) {
+  void* valid = kmalloc(64);
+  heap_stats_t before = heap_get_stats();
+  for(unsigned i = 0; i < 10; i++) {
+    kfree((void*)0x10);
+  }
+  kfree((uint8_t*)valid + 1);
+  heap_diagnostics_t diagnostics = heap_get_diagnostics();
+  TEST_ASSERT_EQUAL_UINT64(11, diagnostics.invalid_frees);
+  TEST_ASSERT_EQUAL_HEX64((uintptr_t)valid + 1, diagnostics.last_pointer);
+  TEST_ASSERT_NOT_EQUAL(0, diagnostics.last_caller);
+  TEST_ASSERT_EQUAL_INT(HEAP_DIAG_INVALID_FREE, diagnostics.last_kind);
+  TEST_ASSERT_EQUAL_UINT64(before.used_bytes, heap_get_stats().used_bytes);
+  TEST_ASSERT_EQUAL_INT(EINVAL, current->err_no);
+  kfree(valid);
+  kfree(valid);
+  TEST_ASSERT_NULL(krealloc(valid, 128));
+  diagnostics = heap_get_diagnostics();
+  TEST_ASSERT_EQUAL_UINT64(1, diagnostics.double_frees);
+  TEST_ASSERT_EQUAL_UINT64(1, diagnostics.invalid_reallocs);
+  TEST_ASSERT_EQUAL_INT(HEAP_DIAG_INVALID_REALLOC, diagnostics.last_kind);
+}
+
+#ifdef MENIOS_HEAP_VERIFY_POINTERS
+void test_debug_validation_rejects_forged_interior_header(void) {
+  uint8_t* allocation = kmalloc(256);
+  heap_node_p forged = (heap_node_p)(allocation + 16);
+  memset(forged, 0, HEAP_HEADER_SIZE);
+  forged->magic = HEAP_MAGIC;
+  forged->status = HEAP_USED;
+  forged->size = 16;
+  kfree(forged->data);
+  TEST_ASSERT_EQUAL_UINT64(1, heap_get_diagnostics().invalid_frees);
+  TEST_ASSERT_EQUAL_INT(HEAP_USED, ((heap_node_p)(allocation - HEAP_HEADER_SIZE))->status);
+  kfree(allocation);
+}
+#endif
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_descriptor_exhaustion_releases_frames_once_and_reuses_span);
@@ -256,5 +294,9 @@ int main(void) {
   RUN_TEST(test_failed_realloc_preserves_original_allocation);
   RUN_TEST(test_calloc_clears_reused_memory_after_compaction);
   RUN_TEST(test_heap_locks_preserve_interrupt_state_on_success_and_failure);
+  RUN_TEST(test_invalid_free_diagnostics_preserve_heap_and_record_origin);
+#ifdef MENIOS_HEAP_VERIFY_POINTERS
+  RUN_TEST(test_debug_validation_rejects_forged_interior_header);
+#endif
   return UNITY_END();
 }
