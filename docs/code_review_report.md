@@ -10,14 +10,6 @@ As hipóteses ainda não reproduzidas estão identificadas como investigação. 
 
 ## Melhorias de desempenho e manutenção
 
-### 3.4 FAT32 — custo elevado na resolução de colisões de nome curto
-
-**Arquivo:** `src/kernel/fs/fat32/fat32.c`, `fat32_generate_sfn()` (laço na linha 1027) e `fat32_directory_sfn_exists()` (linha 868).
-
-O gerador ainda permite até 1.000.000 de tentativas; cada candidato pode exigir uma nova varredura do diretório. Isso pode tornar a criação lenta em diretórios com muitas colisões. Não foi medido um travamento nesta revisão.
-
-**Próximo passo:** medir um caso com muitas colisões e definir uma estratégia ou limite justificável, com erro diagnosticável ao esgotar as tentativas. Reduzir arbitrariamente o limite pode rejeitar nomes que hoje seriam aceitos.
-
 ### 2.6 mosh — centralizar concatenação limitada no autocompletar
 
 **Arquivo:** `app/mosh/mosh.c`, linhas 3655, 3801, 3829 e 3844.
@@ -43,5 +35,5 @@ Processos do usuário podem sinalizar outros processos do usuário sem checagem 
 
 ## Ordem de trabalho
 
-1. Medir o custo de colisões FAT32 (**3.4**); tratar **2.6** e as demais melhorias de manutenção de forma incremental.
+1. Tratar **2.6**, a concatenação limitada no autocompletar.
 2. Manter **2.4** fora da fila atual, junto com o suporte a múltiplos usuários.

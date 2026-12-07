@@ -16,6 +16,8 @@ typedef struct fat32_test_disk_t {
   uint8_t* data;
   size_t   size;
   uint32_t block_size;
+  size_t read_calls;
+  bool fail_reads;
 } fat32_test_disk_t;
 
 static bool test_disk_read(block_device_t* device, uint64_t lba, void* buffer, size_t block_count);
@@ -44,6 +46,10 @@ static bool test_disk_read(block_device_t* device, uint64_t lba, void* buffer, s
     TEST_FAIL_MESSAGE("disk read overflow");
     return false;
   }
+  disk->read_calls++;
+  if(disk->fail_reads) {
+    return false;
+  }
   memcpy(buffer, disk->data + offset, bytes);
   return true;
 }
@@ -66,6 +72,7 @@ static bool test_disk_flush(block_device_t* device) {
 }
 
 static void fat32_test_env_init(fat32_test_env_t* env, uint32_t cluster_count) {
+  block_cache_initialize();
   memset(env, 0, sizeof(*env));
 
   env->disk.block_size = 512u;
@@ -107,6 +114,7 @@ static void fat32_test_env_init(fat32_test_env_t* env, uint32_t cluster_count) {
 }
 
 static void fat32_test_env_destroy(fat32_test_env_t* env) {
+  block_cache_shutdown();
   if(env->fs.fat_table) {
     kfree(env->fs.fat_table);
     env->fs.fat_table = NULL;
@@ -683,8 +691,89 @@ void test_maximum_lfn_crosses_three_clusters(void) {
   check_lfn_crosses_cluster(14, name);
 }
 
+static void check_short_name_collisions(unsigned occupied, unsigned hole, const char* expected, size_t max_reads) {
+  fat32_test_env_t env;
+  fat32_test_env_init(&env, FAT32_TEST_CLUSTER_COUNT);
+  uint32_t cluster = env.fs.root_cluster;
+  unsigned candidate = 0;
+  while(candidate < occupied) {
+    uint8_t buffer[512] = {0};
+    fat32_dir_entry_raw_t* entries = (fat32_dir_entry_raw_t*)buffer;
+    for(unsigned slot = 0; slot < 16 && candidate < occupied; slot++, candidate++) {
+      char base[9];
+      if(candidate == 0) {
+        strcpy(base, "SAMPLEFI");
+      } else {
+        unsigned digits = candidate < 10 ? 1 : (candidate < 100 ? 2 : 3);
+        snprintf(base, sizeof(base), "%.*s~%u", (int)(7 - digits), "SAMPLEFILE", candidate);
+      }
+      memset(entries[slot].name, ' ', 11);
+      memcpy(entries[slot].name, base, strlen(base));
+      memcpy(entries[slot].name + 8, "TXT", 3);
+      entries[slot].attr = 0x20;
+      if(candidate == hole) {
+        entries[slot].name[0] = 0xE5;
+      }
+    }
+    TEST_ASSERT_TRUE(fat32_write_cluster(&env.fs, cluster, buffer));
+    if(candidate < occupied) {
+      uint32_t next = fat32_allocate_cluster(&env.fs);
+      TEST_ASSERT_NOT_EQUAL(0, next);
+      fat32_set_fat_entry(&env.fs, cluster, next);
+      cluster = next;
+    }
+  }
+  env.disk.read_calls = 0;
+  uint8_t result[11];
+  bool lfn = false;
+  TEST_ASSERT_TRUE(fat32_generate_sfn(&env.fs, env.fs.root_cluster, "samplefile_extra.txt", result, &lfn));
+  TEST_ASSERT_EQUAL_MEMORY(expected, result, 11);
+  TEST_ASSERT_TRUE(lfn);
+  printf("SFN collision scan: %zu cluster reads for %u occupied aliases\n", env.disk.read_calls, occupied);
+  TEST_ASSERT_LESS_OR_EQUAL_size_t(max_reads, env.disk.read_calls);
+  fat32_test_env_destroy(&env);
+}
+
+void test_short_name_collision_scan_cost(void) {
+  check_short_name_collisions(96, 96, "SAMPL~96TXT", 6);
+}
+
+void test_short_name_collision_window_rollover(void) {
+  check_short_name_collisions(300, 300, "SAMP~300TXT", 38);
+}
+
+void test_short_name_collision_reuses_lowest_gap(void) {
+  check_short_name_collisions(96, 3, "SAMPLE~3TXT", 6);
+}
+
+void test_short_name_with_tilde_does_not_reuse_occupied_alias(void) {
+  fat32_test_env_t env;
+  fat32_test_env_init(&env, FAT32_TEST_CLUSTER_COUNT);
+  size_t index = 0;
+  write_directory_entry(&env, env.fs.root_cluster, &index, "ABCDEF~1.TXT", false, NULL);
+  uint8_t result[11];
+  TEST_ASSERT_TRUE(fat32_generate_sfn(&env.fs, env.fs.root_cluster, "ABCDEF~1.TXT", result, NULL));
+  TEST_ASSERT_EQUAL_MEMORY("ABCDEF~2TXT", result, 11);
+  fat32_test_env_destroy(&env);
+}
+
+void test_short_name_scan_stops_on_io_error(void) {
+  fat32_test_env_t env;
+  fat32_test_env_init(&env, FAT32_TEST_CLUSTER_COUNT);
+  env.disk.fail_reads = true;
+  uint8_t result[11];
+  TEST_ASSERT_FALSE(fat32_generate_sfn(&env.fs, env.fs.root_cluster, "samplefile.txt", result, NULL));
+  TEST_ASSERT_EQUAL_size_t(1, env.disk.read_calls);
+  fat32_test_env_destroy(&env);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_short_name_collision_scan_cost);
+  RUN_TEST(test_short_name_collision_window_rollover);
+  RUN_TEST(test_short_name_collision_reuses_lowest_gap);
+  RUN_TEST(test_short_name_with_tilde_does_not_reuse_occupied_alias);
+  RUN_TEST(test_short_name_scan_stops_on_io_error);
   RUN_TEST(test_lfn_segments_cross_cluster_boundary);
   RUN_TEST(test_lfn_short_entry_starts_next_cluster);
   RUN_TEST(test_maximum_lfn_crosses_three_clusters);

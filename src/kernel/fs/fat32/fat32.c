@@ -866,51 +866,6 @@ static char fat32_normalize_sfn_char(char ch, bool* replaced) {
   return ch;
 }
 
-static bool fat32_directory_sfn_exists(const fat32_fs_t* fs,
-                                       uint32_t start_cluster,
-                                       const uint8_t sfn[11]) {
-  uint8_t* buffer = kmalloc(fs->cluster_size_bytes);
-  if(buffer == NULL) {
-    return true;
-  }
-
-  uint32_t cluster = start_cluster;
-  while(cluster >= 2u && cluster < fs->max_cluster_index) {
-    if(!fat32_read_cluster(fs, cluster, buffer)) {
-      kfree(buffer);
-      return true;
-    }
-
-    const fat32_dir_entry_raw_t* entry = (const fat32_dir_entry_raw_t*)buffer;
-    size_t entries_per_cluster = fs->cluster_size_bytes / sizeof(fat32_dir_entry_raw_t);
-    for(size_t idx = 0; idx < entries_per_cluster; idx++, entry++) {
-      if(entry->name[0] == 0x00u) {
-        kfree(buffer);
-        return false;
-      }
-      if(entry->name[0] == 0xE5u) {
-        continue;
-      }
-      if(entry->attr == 0x0Fu) {
-        continue;
-      }
-      if(memcmp(entry->name, sfn, 11) == 0) {
-        kfree(buffer);
-        return true;
-      }
-    }
-
-    uint32_t next = fat32_get_fat_entry(fs, cluster);
-    if(next >= FAT32_EOC_MARK || next == FAT32_BAD_CLUSTER || next < 2u) {
-      break;
-    }
-    cluster = next;
-  }
-
-  kfree(buffer);
-  return false;
-}
-
 static size_t fat32_u32_to_string(uint32_t value, char* buffer, size_t capacity) {
   if(buffer == NULL || capacity == 0) {
     return 0;
@@ -932,6 +887,107 @@ static size_t fat32_u32_to_string(uint32_t value, char* buffer, size_t capacity)
   }
   buffer[len] = '\0';
   return len;
+}
+
+#define FAT32_SFN_ATTEMPTS 1000000u
+#define FAT32_SFN_WINDOW 256u
+
+static void fat32_sfn_candidate(const uint8_t base[11], size_t base_len,
+                                 uint32_t attempt, uint8_t out[11]) {
+  memcpy(out, base, 11);
+  if(attempt == 0) {
+    return;
+  }
+  char digits[8];
+  size_t digits_len = fat32_u32_to_string(attempt, digits, sizeof(digits));
+  size_t keep = base_len < 7u - digits_len ? base_len : 7u - digits_len;
+  memset(out, ' ', 8);
+  memcpy(out, base, keep);
+  out[keep] = '~';
+  memcpy(out + keep + 1, digits, digits_len);
+}
+
+static uint32_t fat32_sfn_suffix(const uint8_t name[11]) {
+  size_t suffix = 8;
+  for(size_t i = 0; i < 8; i++) {
+    if(name[i] == '~') {
+      suffix = i + 1;
+    }
+  }
+  uint32_t value = 0;
+  for(size_t i = suffix; i < 8 && name[i] != ' '; i++) {
+    if(name[i] < '0' || name[i] > '9') {
+      return 0;
+    }
+    value = value * 10u + (uint32_t)(name[i] - '0');
+  }
+  return value;
+}
+
+static bool fat32_choose_sfn(fat32_fs_t* fs, uint32_t start_cluster,
+                              uint8_t base[11], size_t base_len, uint32_t* chosen) {
+  uint8_t* buffer = kmalloc(fs->cluster_size_bytes);
+  if(buffer == NULL) {
+    return false;
+  }
+  // Scan once per 256 candidates with a bounded 32-byte bitmap, preserving
+  // the original candidate ordering and the full supported suffix range.
+  for(uint32_t first = 0; first < FAT32_SFN_ATTEMPTS; first += FAT32_SFN_WINDOW) {
+    uint8_t occupied[FAT32_SFN_WINDOW / 8u] = {0};
+    uint32_t cluster = start_cluster;
+    bool end = false;
+    while(!end && cluster >= 2u && cluster < fs->max_cluster_index) {
+      if(!fat32_read_cluster(fs, cluster, buffer)) {
+        serial_printf("fat32_choose_sfn: directory read failed cluster=%u\n", cluster);
+        kfree(buffer);
+        return false;
+      }
+      const fat32_dir_entry_raw_t* entries = (const fat32_dir_entry_raw_t*)buffer;
+      size_t count = fs->cluster_size_bytes / sizeof(*entries);
+      for(size_t i = 0; i < count; i++) {
+        const fat32_dir_entry_raw_t* entry = &entries[i];
+        if(entry->name[0] == 0) {
+          end = true;
+          break;
+        }
+        if(entry->name[0] == 0xE5u || entry->attr == 0x0Fu) {
+          continue;
+        }
+        if(first == 0 && memcmp(entry->name, base, 11) == 0) {
+          occupied[0] |= 1u;
+        }
+        uint32_t attempt = fat32_sfn_suffix(entry->name);
+        if(attempt == 0 || attempt < first || attempt >= first + FAT32_SFN_WINDOW ||
+           attempt >= FAT32_SFN_ATTEMPTS) {
+          continue;
+        }
+        uint8_t candidate[11];
+        fat32_sfn_candidate(base, base_len, attempt, candidate);
+        if(memcmp(entry->name, candidate, 11) == 0) {
+          uint32_t bit = attempt - first;
+          occupied[bit / 8u] |= (uint8_t)(1u << (bit % 8u));
+        }
+      }
+      uint32_t next = fat32_get_fat_entry(fs, cluster);
+      if(next >= FAT32_EOC_MARK || next == FAT32_BAD_CLUSTER || next < 2u) {
+        break;
+      }
+      cluster = next;
+    }
+    for(uint32_t bit = 0; bit < FAT32_SFN_WINDOW && first + bit < FAT32_SFN_ATTEMPTS; bit++) {
+      if((occupied[bit / 8u] & (1u << (bit % 8u))) == 0) {
+        uint8_t candidate[11];
+        *chosen = first + bit;
+        fat32_sfn_candidate(base, base_len, *chosen, candidate);
+        memcpy(base, candidate, 11);
+        kfree(buffer);
+        return true;
+      }
+    }
+  }
+  serial_printf("fat32_choose_sfn: exhausted short names in directory %u\n", start_cluster);
+  kfree(buffer);
+  return false;
 }
 
 static bool fat32_generate_sfn(fat32_fs_t* fs,
@@ -1024,44 +1080,14 @@ static bool fat32_generate_sfn(fat32_fs_t* fs,
     requires_lfn = true;
   }
 
-  uint8_t candidate[11];
-  for(uint32_t attempt = 0; attempt < 1000000u; attempt++) {
-    memcpy(candidate, out, sizeof(candidate));
-    if(attempt > 0) {
-      char digits[8];
-      size_t digits_len = fat32_u32_to_string(attempt, digits, sizeof(digits));
-      if(digits_len >= 7) {
-        return false;
-      }
-      size_t keep = (sanitized_base_len < 8) ? sanitized_base_len : 8;
-      if(keep > (8 - (digits_len + 1))) {
-        keep = 8 - (digits_len + 1);
-      }
-      if(keep == 0) {
-        keep = 1;
-      }
-      for(size_t i = 0; i < 8; i++) {
-        candidate[i] = ' ';
-      }
-      for(size_t i = 0; i < keep; i++) {
-        candidate[i] = sanitized_base_full[i];
-      }
-      candidate[keep] = '~';
-      for(size_t i = 0; i < digits_len && (keep + 1 + i) < 8; i++) {
-        candidate[keep + 1 + i] = digits[i];
-      }
-    }
-
-    if(!fat32_directory_sfn_exists(fs, dir_cluster, candidate)) {
-      memcpy(out, candidate, sizeof(candidate));
-      if(out_requires_lfn) {
-        *out_requires_lfn = requires_lfn || (attempt > 0);
-      }
-      return true;
-    }
+  uint32_t attempt;
+  if(!fat32_choose_sfn(fs, dir_cluster, out, sanitized_base_len, &attempt)) {
+    return false;
   }
-
-  return false;
+  if(out_requires_lfn) {
+    *out_requires_lfn = requires_lfn || attempt > 0;
+  }
+  return true;
 }
 
 static uint8_t fat32_compute_sfn_checksum(const uint8_t sfn[11]) {
