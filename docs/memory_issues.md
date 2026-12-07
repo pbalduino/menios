@@ -9,13 +9,6 @@ preserved where applicable. New findings use the `N` prefix.
 
 ## Confirmed corrections
 
-### N3. Kernel allocation sizes can wrap before allocation
-
-`kmalloc()` rounds sizes and adds header bytes without overflow checks;
-`heap_grow()` rounds again to pages. Requests near `SIZE_MAX` can become small
-allocations. Reject unrepresentable requests before rounding or allocating;
-verify that failed `krealloc()` preserves the original allocation.
-
 ### 14. Arena growth logs unconditionally in production
 
 `grow_heap()` uses a stack buffer and `write()`, so the original claim about

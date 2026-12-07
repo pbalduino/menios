@@ -267,7 +267,7 @@ static void heap_virtual_release(virt_addr_t base, size_t bytes) {
 }
 
 static bool heap_virtual_acquire(size_t bytes, virt_addr_t* out, bool* used_free) {
-  if(bytes == 0 || out == NULL || used_free == NULL) {
+  if(bytes == 0 || bytes > KHEAP_SIZE || out == NULL || used_free == NULL) {
     return false;
   }
 
@@ -296,7 +296,7 @@ static bool heap_virtual_acquire(size_t bytes, virt_addr_t* out, bool* used_free
     curr = curr->next;
   }
 
-  if(heap_next_vaddr + bytes > KHEAP_LIMIT) {
+  if(heap_next_vaddr > KHEAP_LIMIT || bytes > KHEAP_LIMIT - heap_next_vaddr) {
     return false;
   }
 
@@ -487,6 +487,9 @@ static void heap_release_region_if_unused(heap_node_p node) {
 }
 
 static bool heap_grow(size_t minimum_size) {
+  if(minimum_size > KHEAP_SIZE) {
+    return false;
+  }
   size_t requested = minimum_size ? minimum_size : PAGE_SIZE;
   requested = align_up(requested, PAGE_SIZE);
 
@@ -689,6 +692,11 @@ void* kmalloc(size_t size) {
     return NULL;
   }
 
+  // Bound the payload before either alignment or header addition can wrap.
+  if(size > KHEAP_SIZE - HEAP_HEADER_SIZE) {
+    heap_set_errno(ENOMEM);
+    return NULL;
+  }
   size = align_up(size, HEAP_ALIGNMENT);
 
   spinlock_lock(&heap_lock);

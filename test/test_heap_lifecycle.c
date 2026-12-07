@@ -146,10 +146,38 @@ void test_compactor_preserves_region_boundaries(void) {
   TEST_ASSERT_EQUAL_UINT(allocated_pages, released_pages);
 }
 
+void test_oversized_allocations_fail_without_changing_heap(void) {
+  const size_t sizes[] = { SIZE_MAX, SIZE_MAX - 15, SIZE_MAX - HEAP_HEADER_SIZE,
+                          KHEAP_SIZE, KHEAP_SIZE - HEAP_HEADER_SIZE + 1 };
+  heap_stats_t before = heap_get_stats();
+  for(size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+    current->err_no = 0;
+    TEST_ASSERT_NULL(kmalloc(sizes[i]));
+    TEST_ASSERT_EQUAL_INT(ENOMEM, current->err_no);
+  }
+  TEST_ASSERT_FALSE(heap_grow(SIZE_MAX));
+  TEST_ASSERT_EQUAL_UINT64(before.free_bytes, heap_get_stats().free_bytes);
+  TEST_ASSERT_EQUAL_UINT(0, allocated_pages);
+}
+
+void test_failed_realloc_preserves_original_allocation(void) {
+  uint8_t* ptr = kmalloc(64);
+  memset(ptr, 0xa5, 64);
+  TEST_ASSERT_NULL(krealloc(ptr, SIZE_MAX));
+  TEST_ASSERT_EQUAL_INT(ENOMEM, current->err_no);
+  for(size_t i = 0; i < 64; i++) {
+    TEST_ASSERT_EQUAL_HEX8(0xa5, ptr[i]);
+  }
+  TEST_ASSERT_EQUAL_INT(HEAP_USED, ((heap_node_p)(ptr - HEAP_HEADER_SIZE))->status);
+  kfree(ptr);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_descriptor_exhaustion_releases_frames_once_and_reuses_span);
   RUN_TEST(test_free_does_not_merge_across_region_boundaries);
   RUN_TEST(test_compactor_preserves_region_boundaries);
+  RUN_TEST(test_oversized_allocations_fail_without_changing_heap);
+  RUN_TEST(test_failed_realloc_preserves_original_allocation);
   return UNITY_END();
 }
