@@ -50,6 +50,18 @@ when changing flags; the build does not invalidate existing objects solely
 because a compiler flag changed. Profiling is disabled by default and the fixed
 record tables are absent from disabled builds.
 
+For example, inside the project build container, force recompilation of the two
+instrumented translation units and build a separate image:
+
+```sh
+make -B src/kernel/mem/kmalloc.o build/sdk/obj/user/libc/stdlib.o EXTRA_CFLAGS=-DMENIOS_ALLOC_PROFILE
+make IMAGE_NAME=build/test/allocator-profile EXTRA_CFLAGS=-DMENIOS_ALLOC_PROFILE build
+```
+
+To return to the default configuration, repeat both commands with empty
+`EXTRA_CFLAGS=` and the desired image name. Add `-DMENIOS_HEAP_VERIFY_POINTERS`
+to the flag list when strict kernel pointer validation is also wanted.
+
 `heap_profile_snapshot()` and `menios_malloc_profile()` accept a summary, an
 optional caller-provided record array, and its capacity. Passing NULL records
 with capacity zero obtains only the summary. They return the number of copied

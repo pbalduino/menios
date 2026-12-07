@@ -18,14 +18,12 @@ The conditional improvements and deferred features below are not claimed as fixe
   virtual heap window is 256 MiB, not 64 MiB. Dynamic descriptors should follow
   evidence of legitimate capacity pressure.
 
-
 ## Deferred features
 
 - **10 / 12 — Memory quotas:** a libc arena cap does not limit direct mappings or
   other memory consumers. Define and enforce resource limits in the kernel if
   this becomes a requirement; do not introduce an arbitrary arena count here.
 - **17 — NUMA:** requires topology discovery and NUMA-aware physical allocation.
-
 
 Multi-user support remains a nice-to-have, deferred without a target date.
 
@@ -37,6 +35,18 @@ build flags, record limits, and the distinction from top/htop process statistics
 
 ## Validation
 
-Targeted allocator tests cover profiling enabled/disabled, slabs enabled/disabled,
-strict pointer validation, table exhaustion, failed unmaps, and reallocations.
-Final full-suite and image-build results will be recorded after validation.
+- `make test` passes: 335 Unity PASS results plus the standalone tests.
+- Allocator tests exercise profiling enabled/disabled, slabs enabled/disabled,
+  strict pointer validation, record-table exhaustion, failed direct unmaps,
+  in-place and moving reallocations, and `malloc_stress --profile`.
+- VFS tests read `/proc/heapinfo` and `/proc/heap_profile` and verify diagnostics
+  and allocation-origin records in their generated output.
+- Default and profiling-enabled images build in Docker. QEMU mounts the FAT32
+  root and reaches the first context switch for both, matching the earlier smoke
+  tests. Reaching the shell remains unconfirmed.
+- Build artifacts were restored to the default configuration. Profiling tables
+  are absent when disabled; strict pointer-list validation is also opt-in.
+
+Host tests simulate mappings, physical-frame ownership, and interrupt state.
+They do not establish hardware or end-to-end scheduler correctness. Internal
+slab occupancy measurements are not measurements of per-process RSS.
