@@ -54,6 +54,7 @@ static bool     env_storage_active = false;
 static size_t str_len(const char* s);
 static bool   str_eq(const char* a, const char* b);
 static void   str_copy(char* dest, size_t capacity, const char* src);
+static bool   str_append_checked(char* dest, size_t capacity, const char* src);
 static bool   strip_background_marker(char* text);
 static void   debug_write_ptr(int fd, const void* ptr);
 static void   debug_log_expand_start(const char* input, char* output, size_t capacity);
@@ -2453,6 +2454,25 @@ static void str_copy(char* dest, size_t capacity, const char* src) {
   dest[idx] = '\0';
 }
 
+static bool str_append_checked(char* dest, size_t capacity, const char* src) {
+  if(dest == NULL || src == NULL) {
+    return false;
+  }
+  size_t length = 0;
+  while(length < capacity && dest[length] != '\0') {
+    length++;
+  }
+  if(length == capacity) {
+    return false;
+  }
+  size_t added = str_len(src);
+  if(added >= capacity - length) {
+    return false;
+  }
+  memcpy(dest + length, src, added + 1);
+  return true;
+}
+
 static bool strip_background_marker(char* text) {
   if(text == NULL) {
     return false;
@@ -3649,10 +3669,9 @@ static bool line_attempt_completion(line_state_t* state) {
 
     char new_token[MOSH_MAX_PATH];
     str_copy(new_token, sizeof(new_token), completion_ctx.dir_prefix);
-    if(str_len(new_token) + str_len(completion_ctx.matches[next_index]) >= sizeof(new_token)) {
+    if(!str_append_checked(new_token, sizeof(new_token), completion_ctx.matches[next_index])) {
       return false;
     }
-    strcat(new_token, completion_ctx.matches[next_index]);
 
     if(!line_replace_range(state,
                            completion_ctx.token_start,
@@ -3795,10 +3814,9 @@ static bool line_attempt_completion(line_state_t* state) {
 
   if(match_count == 1) {
     str_copy(new_token, sizeof(new_token), effective_prefix);
-    if(str_len(new_token) + str_len(matches[0]) >= sizeof(new_token)) {
+    if(!str_append_checked(new_token, sizeof(new_token), matches[0])) {
       return false;
     }
-    strcat(new_token, matches[0]);
     if(!line_replace_range(state, token_start, replace_end, new_token)) {
       return false;
     }
@@ -3823,10 +3841,9 @@ static bool line_attempt_completion(line_state_t* state) {
   str_copy(new_token, sizeof(new_token), effective_prefix);
 
   if(lcp_len > prefix_len) {
-    if(str_len(new_token) + lcp_len >= sizeof(new_token)) {
+    if(!str_append_checked(new_token, sizeof(new_token), lcp)) {
       return false;
     }
-    strcat(new_token, lcp);
     if(!line_replace_range(state, token_start, replace_end, new_token)) {
       return false;
     }
@@ -3838,10 +3855,9 @@ static bool line_attempt_completion(line_state_t* state) {
   }
 
   str_copy(new_token, sizeof(new_token), effective_prefix);
-  if(str_len(new_token) + str_len(matches[0]) >= sizeof(new_token)) {
+  if(!str_append_checked(new_token, sizeof(new_token), matches[0])) {
     return false;
   }
-  strcat(new_token, matches[0]);
   if(!line_replace_range(state, token_start, replace_end, new_token)) {
     return false;
   }
