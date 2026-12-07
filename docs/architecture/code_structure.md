@@ -28,7 +28,7 @@ All kernel code lives under `src/kernel/` and is split by responsibility:
 | Directory | Purpose |
 |-----------|---------|
 | `core/` | Early boot, halt/panic paths, service bootstrap |
-| `arch/x86_64/` | Architecture-specific support (APIC, GDT, IDT, LAPIC timers, syscall entry stubs) |
+| `arch/x86_64/` | Architecture-specific C and all kernel assembly (APIC, GDT/IDT loads, interrupt/syscall entry, PIT reset, context switch, user-mode entry) |
 | `drivers/` | Hardware drivers grouped by bus/type (`audio/`, `block/`, `bus/`, `input/`, …) |
 | `console/` | Console front-ends (`console.c`, ANSI parser, serial backend) |
 | `framebuffer/` | Linear framebuffer console implementation and font tables |
@@ -42,12 +42,18 @@ All kernel code lives under `src/kernel/` and is split by responsibility:
 | `timer/` | HPET, PIT, LAPIC timer drivers and generic timer services |
 | `user/` | ELF loader, init launcher, and helpers that bridge kernel ↔ user space |
 
+Kernel assembly is listed in `KERNEL_ASM` in `Makefile`: `.s` files use NASM
+and `.S` files use the compiler's GNU assembler. Both use source-relative object
+paths when staged under `build/obj/kernel/`. The current build targets x86-64
+only; other architectures will require separate build support in the future.
+
 ### Headers
 
 Headers mirror the source hierarchy under `include/`. For example:
 
 ```
 include/kernel/
+├── arch/x86_64/
 ├── console/
 ├── drivers/
 ├── fs/

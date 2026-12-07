@@ -142,6 +142,11 @@ vendor/     third-party dependencies (uACPI, doomgeneric, binutils)
 tools/      build helpers and automation scripts
 ```
 
+Kernel assembly lives in `src/kernel/arch/x86_64/`, alongside the x86-64 C
+implementation. Architecture headers live in `include/kernel/arch/x86_64/`.
+The build currently targets x86-64 only. Separate builds for other architectures
+are future work.
+
 ## Contributing
 
 Bug reports, documentation updates, and code patches are welcome. Start with the issues tagged `good first issue` or `nice to have`, and check [`tasks.json`](tasks.json) because it is the source of truth for tracked work. Keep C and assembly changes on the existing two-space, brace-on-same-line style, and update tests or docs when behavior changes. The full workflow lives in [CONTRIBUTING.md](CONTRIBUTING.md) and [CODING.md](CODING.md). Please also review the [Code of Conduct](CODE_OF_CONDUCT.md) and [Security Policy](SECURITY.md) before submitting changes.

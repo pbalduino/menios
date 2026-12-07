@@ -8,7 +8,7 @@ stable specification.
 ## Entry mechanism
 
 - **Fast path**: user mode executes the `syscall` instruction. The MSR-programmed
-  entry stub (`src/kernel/lidt.s:sym=syscall_entry`) switches to the per-CPU
+  entry stub (`src/kernel/arch/x86_64/lidt.s:sym=syscall_entry`) switches to the per-CPU
   kernel stack, materialises a `syscall_frame_t`, and tail-calls
   `syscall_dispatch`. The return path properly preserves full 64-bit return values.
 - **Compatibility**: the legacy `int $0x80` gate remains in the IDT for

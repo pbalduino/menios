@@ -141,13 +141,13 @@ KERNEL_SRC = \
 KERNEL_ASM = \
 	src/kernel/arch/x86_64/context_switch.S \
 	src/kernel/arch/x86_64/proc_entry.S \
-	src/kernel/lgdt.s \
-	src/kernel/lidt.s \
-	src/kernel/pit.s \
-	src/kernel/user/user_mode.S
+	src/kernel/arch/x86_64/lgdt.s \
+	src/kernel/arch/x86_64/lidt.s \
+	src/kernel/arch/x86_64/pit.s \
+	src/kernel/arch/x86_64/user_mode.S
 KERNEL_OBJS = $(patsubst %.c, %.o, $(KERNEL_SRC))
 KERNEL_ASM_GAS_OBJS = $(patsubst %.S, %.o, $(filter %.S,$(KERNEL_ASM)))
-ARCH_NASM_OBJECTS := lgdt.o pit.o lidt.o
+KERNEL_ASM_NASM_OBJS = $(patsubst %.s, %.o, $(filter %.s,$(KERNEL_ASM)))
 
 UACPI_SRC = \
 	vendor/uacpi/osi.c \
@@ -171,7 +171,7 @@ UACPI_SRC = \
 	vendor/uacpi/uacpi.c
 UACPI_OBJS := $(patsubst %.c, %.o, $(UACPI_SRC))
 
-OBJS = $(KERNEL_OBJS) $(KERNEL_ASM_GAS_OBJS) $(UACPI_OBJS)
+OBJS = $(KERNEL_OBJS) $(KERNEL_ASM_GAS_OBJS) $(KERNEL_ASM_NASM_OBJS) $(UACPI_OBJS)
 USER_ELF = $(OBJDIR)/usermode/user_demo.elf
 USER_ELF_OBJ = $(OBJDIR)/usermode/user_demo_elf.o
 USER_ELF_SYMBOL := $(subst .,_,$(subst /,_,$(USER_ELF)))
@@ -182,7 +182,7 @@ INIT_ELF_OBJ = $(OBJDIR)/usermode/init_elf.o
 INIT_ELF_SYMBOL := $(subst .,_,$(subst /,_,$(INIT_ELF)))
 OBJS += $(INIT_ELF_OBJ)
 
-KERNEL_OBJ_FILES = $(addprefix $(KERNEL_OBJ)/,$(sort $(OBJS) $(ARCH_NASM_OBJECTS)))
+KERNEL_OBJ_FILES = $(addprefix $(KERNEL_OBJ)/,$(sort $(OBJS)))
 
 SHELL_CHECK_ELF = $(OBJDIR)/usermode/shell_check.elf
 MOSH_ELF = $(OBJDIR)/usermode/mosh.elf
@@ -524,6 +524,13 @@ else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make build"
 endif
 
+$(KERNEL_ASM_NASM_OBJS): %.o: %.s
+ifeq ($(OS_NAME),linux)
+	$(NASM) -f elf64 $< -o $@
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make build"
+endif
+
 $(USER_ELF): src/usermode/user_demo.S linker/user_elf.ld
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(OBJDIR)/usermode
@@ -748,14 +755,6 @@ ifeq ($(OS_NAME),linux)
 
 	mkdir -p $(OUTPUT_DIR) $(KERNEL_OBJ) $(OBJDIR)/usermode
 	find $(KERNEL_OBJ) -type f -delete
-
-	$(NASM) -f elf64 ./src/kernel/lgdt.s
-	$(NASM) -f elf64 ./src/kernel/pit.s
-	$(NASM) -f elf64 ./src/kernel/lidt.s
-
-	cp ./src/kernel/lgdt.o $(KERNEL_OBJ)
-	cp ./src/kernel/pit.o $(KERNEL_OBJ)
-	cp ./src/kernel/lidt.o $(KERNEL_OBJ)
 
 	$(MAKE) $(OBJS)
 

@@ -1,7 +1,7 @@
 ; Exercise the production entry saves/restores in userspace. Only IRET is
 ; replaced: hardware frame restoration is validated by native QEMU boots.
 %define iretq ret
-%include "src/kernel/lidt.s"
+%include "src/kernel/arch/x86_64/lidt.s"
 %undef iretq
 
 section .data

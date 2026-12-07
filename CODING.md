@@ -191,7 +191,18 @@ This document outlines the coding style guidelines for meniOS, inspired by the L
     #endif
     ```
 
-## 6. Commit Messages
+## 6. Architecture-Specific Code
+
+- Keep kernel assembly in `src/kernel/arch/x86_64/` and architecture-specific
+  headers in `include/kernel/arch/x86_64/`.
+- Use `.s` for NASM sources and `.S` for preprocessed GNU assembler sources.
+  Add either kind to `KERNEL_ASM` in `Makefile`; the build selects the assembler
+  and derives the object paths from that list.
+- Include architecture headers with `<kernel/arch/x86_64/...>`.
+- x86-64 is currently the only supported target. Architecture selection and
+  separate builds for other architectures are future work.
+
+## 7. Commit Messages
 
 - **Rule**: Use past tense for commit messages to describe what was done.
 
