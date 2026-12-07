@@ -3,6 +3,7 @@
 
 #include <types.h>
 #include <stddef.h>
+#include <menios/alloc_profile.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -54,6 +55,7 @@ void* valloc(size_t size);
 void* pvalloc(size_t size);
 size_t malloc_usable_size(void* ptr);
 int menios_malloc_stats(menios_malloc_stats_t* stats);
+int menios_malloc_profile(menios_alloc_profile_t* summary, menios_alloc_record_t* records, size_t capacity);
 
 int rand(void);
 void srand(unsigned int seed);

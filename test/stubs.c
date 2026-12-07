@@ -1,3 +1,4 @@
+#include <kernel/heap.h>
 #include <kernel/condvar.h>
 #include <kernel/file.h>
 #include <kernel/fs/core.h>
@@ -897,4 +898,14 @@ proc_info_p proc_find_by_pid(uint32_t pid) {
     }
   }
   return NULL;
+}
+
+heap_stats_t __attribute__((weak)) heap_get_stats(void) { return (heap_stats_t){0}; }
+heap_diagnostics_t __attribute__((weak)) heap_get_diagnostics(void) { return (heap_diagnostics_t){0}; }
+int __attribute__((weak)) heap_profile_snapshot(menios_alloc_profile_t* summary,
+                                               menios_alloc_record_t* records, size_t capacity) {
+  (void)records;
+  (void)capacity;
+  memset(summary, 0, sizeof(*summary));
+  return 0;
 }

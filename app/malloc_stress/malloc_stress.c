@@ -26,6 +26,7 @@ typedef struct stress_config {
   size_t   max_alloc_size;
   unsigned progress_step;
   bool     show_progress;
+  bool     show_profile;
   unsigned long long target_bytes;
 } stress_config_t;
 
@@ -70,6 +71,7 @@ static void print_usage(const char* prog) {
           "  --target-mb=N     Convenience wrapper for --target-bytes=N*1024*1024.\n"
           "  --progress[=N]    Print progress every N iterations (default %u).\n"
           "                   Use --progress=0 to disable progress output.\n"
+          "  --profile         Show allocator profile before cleanup.\n"
           "  --help            Show this message.\n",
           prog,
           prog,
@@ -147,6 +149,11 @@ static int parse_arguments(int argc, char** argv, stress_config_t* config) {
     if(strcmp(arg, "--help") == 0) {
       print_usage(argv[0]);
       return 1;
+    }
+
+    if(strcmp(arg, "--profile") == 0) {
+      config->show_profile = true;
+      continue;
     }
 
     if(arg[0] != '-') {
@@ -231,6 +238,31 @@ static int parse_arguments(int argc, char** argv, stress_config_t* config) {
   }
 
   return 0;
+}
+
+static void print_allocation_profile(void) {
+  menios_alloc_profile_t summary;
+  menios_alloc_record_t records[32];
+  int count = menios_malloc_profile(&summary, records, 32);
+  if(count < 0) {
+    perror("malloc-stress: profile");
+    return;
+  }
+  if(!summary.enabled) {
+    puts("Allocator profiling is disabled; rebuild libc with MENIOS_ALLOC_PROFILE.");
+    return;
+  }
+  printf("profile: tracked_live=%zu bytes=%zu peak=%zu events=%llu dropped=%llu\n",
+         summary.tracked_live_allocations, summary.tracked_live_bytes, summary.peak_tracked_bytes,
+         (unsigned long long)summary.allocation_events, (unsigned long long)summary.dropped_records);
+  for(size_t i = 0; i < MENIOS_PROFILE_BUCKETS; i++) {
+    printf("size_bucket_%zu: %llu\n", i, (unsigned long long)summary.size_histogram[i]);
+  }
+  printf("Showing %d of %zu tracked allocations (pointer caller requested_bytes):\n",
+         count, summary.tracked_live_allocations);
+  for(int i = 0; i < count; i++) {
+    printf("%p %p %zu\n", (void*)records[i].pointer, (void*)records[i].caller, records[i].requested_bytes);
+  }
 }
 
 int main(int argc, char** argv) {
@@ -386,6 +418,10 @@ int main(int argc, char** argv) {
         }
       }
     }
+  }
+
+  if(config.show_profile) {
+    print_allocation_profile();
   }
 
   for(size_t i = 0; i < config.slots; ++i) {

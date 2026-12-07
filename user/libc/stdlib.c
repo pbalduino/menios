@@ -9,6 +9,7 @@
 #include <string.h>
 #include <math.h>
 #include <stdatomic.h>
+#include <menios/alloc_profile_internal.h>
 #include <sys/errno.h>
 #include <sys/mman.h>
 #include <sys/fcntl.h>
@@ -19,6 +20,7 @@
 extern char** environ;
 
 static atomic_flag allocator_lock = ATOMIC_FLAG_INIT;
+static menios_profiler_t allocator_profiler;
 
 _Static_assert(sizeof(void*) == 8, "menios libc expects 64-bit pointers");
 
@@ -503,6 +505,7 @@ static block_header_t* buddy_coalesce_block(block_header_t* block) {
 void __menios_allocator_reset(void) {
   allocator_lock_guard();
   slab_reset();
+  memset(&allocator_profiler, 0, sizeof(allocator_profiler));
 #if !defined(__linux__)
   arena_header_t* arena = arena_list_head;
   while(arena != NULL) {
@@ -797,7 +800,7 @@ static void arena_try_retire(block_header_t* root) {
   }
 }
 
-static void buddy_release_block(block_header_t* block) {
+static void buddy_release_block(block_header_t* block, bool user_allocation) {
   allocator_lock_guard();
   if(block == NULL || block->arena == NULL) {
     allocator_unlock_guard();
@@ -820,6 +823,9 @@ static void buddy_release_block(block_header_t* block) {
     return;
   }
 
+  if(user_allocation) {
+    menios_profile_remove(&allocator_profiler, block_payload(block));
+  }
   block->flags &= (uint32_t)~BLOCK_FLAG_FREE;
   block->buddy_flags = BUDDY_FLAG_FREE;
   block->buddy_next = NULL;
@@ -1026,7 +1032,18 @@ static void* allocate_direct(size_t size, size_t alignment) {
 
 
 
-void* malloc(size_t size) {
+static void* profile_allocation(void* ptr, size_t size, uintptr_t caller) {
+#ifdef MENIOS_ALLOC_PROFILE
+  allocator_lock_guard();
+  menios_profile_add(&allocator_profiler, ptr, size, caller);
+  allocator_unlock_guard();
+#else
+  (void)size; (void)caller;
+#endif
+  return ptr;
+}
+
+static void* allocator_allocate(size_t size, uintptr_t caller) {
   if(size == 0) {
     return NULL;
   }
@@ -1044,13 +1061,13 @@ void* malloc(size_t size) {
   }
 
   if(total > DIRECT_ALLOCATION_THRESHOLD_BYTES) {
-    return allocate_direct(aligned, DEFAULT_ALIGNMENT);
+    return profile_allocation(allocate_direct(aligned, DEFAULT_ALIGNMENT), size, caller);
   }
 
   if(aligned <= 1024) {
     void* small = slab_allocate(aligned);
     if(small != NULL) {
-      return small;
+      return profile_allocation(small, size, caller);
     }
   }
 
@@ -1080,7 +1097,11 @@ void* malloc(size_t size) {
   }
 #endif
 
-  return block_payload(block);
+  return profile_allocation(block_payload(block), size, caller);
+}
+
+void* malloc(size_t size) {
+  return allocator_allocate(size, (uintptr_t)__builtin_return_address(0));
 }
 
 void free(void* ptr) {
@@ -1090,23 +1111,20 @@ void free(void* ptr) {
 
   block_header_t* block = payload_to_block(ptr);
   if(block_is_direct(block)) {
-    if(block->mapping_base != NULL && block->mapping_size != 0) {
-      allocator_lock_guard();
-      if(direct_allocation_count > 0) {
-        direct_allocation_count--;
-      }
-      if(direct_total_bytes >= block->mapping_size) {
-        direct_total_bytes -= block->mapping_size;
-      } else {
-        direct_total_bytes = 0;
-      }
-      allocator_unlock_guard();
-      (void)munmap(block->mapping_base, block->mapping_size);
+    allocator_lock_guard();
+    void* base = block->mapping_base;
+    size_t bytes = block->mapping_size;
+    if(base != NULL && bytes != 0 && munmap(base, bytes) == 0) {
+      // Header storage is gone. Only saved values and the pointer value remain usable.
+      menios_profile_remove(&allocator_profiler, ptr);
+      direct_allocation_count--;
+      direct_total_bytes -= bytes;
     }
+    allocator_unlock_guard();
     return;
   }
 
-  buddy_release_block(block);
+  buddy_release_block(block, true);
 }
 
 void* calloc(size_t nmemb, size_t size) {
@@ -1120,16 +1138,16 @@ void* calloc(size_t nmemb, size_t size) {
   }
 
   size_t total = nmemb * size;
-  void* ptr = malloc(total);
+  void* ptr = allocator_allocate(total, (uintptr_t)__builtin_return_address(0));
   if(ptr != NULL) {
     memset(ptr, 0, total);
   }
   return ptr;
 }
 
-void* realloc(void* ptr, size_t size) {
+static void* allocator_reallocate(void* ptr, size_t size, uintptr_t caller) {
   if(ptr == NULL) {
-    return malloc(size);
+    return allocator_allocate(size, caller);
   }
 
   if(size == 0) {
@@ -1143,15 +1161,19 @@ void* realloc(void* ptr, size_t size) {
     return NULL;
   }
   if(size <= old_size) {
-    return ptr;
+    return profile_allocation(ptr, size, caller);
   }
-  void* replacement = malloc(size);
+  void* replacement = allocator_allocate(size, caller);
   if(replacement == NULL) {
     return NULL;
   }
   memcpy(replacement, ptr, old_size);
   free(ptr);
   return replacement;
+}
+
+void* realloc(void* ptr, size_t size) {
+  return allocator_reallocate(ptr, size, (uintptr_t)__builtin_return_address(0));
 }
 
 void* reallocarray(void* ptr, size_t nmemb, size_t size) {
@@ -1165,7 +1187,7 @@ void* reallocarray(void* ptr, size_t nmemb, size_t size) {
     return NULL;
   }
 
-  return realloc(ptr, nmemb * size);
+  return allocator_reallocate(ptr, nmemb * size, (uintptr_t)__builtin_return_address(0));
 }
 
 
@@ -1180,6 +1202,17 @@ size_t malloc_usable_size(void* ptr) {
 
   block_header_t* block = payload_to_block(ptr);
   return block->size;
+}
+
+int menios_malloc_profile(menios_alloc_profile_t* summary, menios_alloc_record_t* records, size_t capacity) {
+  if(summary == NULL || (capacity != 0 && records == NULL)) {
+    errno = EINVAL;
+    return -1;
+  }
+  allocator_lock_guard();
+  int copied = menios_profile_copy(&allocator_profiler, summary, records, capacity);
+  allocator_unlock_guard();
+  return copied;
 }
 
 int menios_malloc_stats(menios_malloc_stats_t* stats) {
@@ -1233,10 +1266,10 @@ void* aligned_alloc(size_t alignment, size_t size) {
   }
 
   if(alignment <= DEFAULT_ALIGNMENT) {
-    return malloc(size);
+    return allocator_allocate(size, (uintptr_t)__builtin_return_address(0));
   }
 
-  return allocate_direct(size, alignment);
+  return profile_allocation(allocate_direct(size, alignment), size, (uintptr_t)__builtin_return_address(0));
 }
 
 int posix_memalign(void** memptr, size_t alignment, size_t size) {
@@ -1256,6 +1289,7 @@ int posix_memalign(void** memptr, size_t alignment, size_t size) {
     return err;
   }
 
+  profile_allocation(ptr, size, (uintptr_t)__builtin_return_address(0));
   *memptr = ptr;
   return 0;
 }
@@ -1266,12 +1300,13 @@ void* memalign(size_t alignment, size_t size) {
     return NULL;
   }
 
-  return allocate_direct(size, alignment);
+  return profile_allocation(allocate_direct(size, alignment), size, (uintptr_t)__builtin_return_address(0));
 }
 
 void* valloc(size_t size) {
   size_t page = default_page_size();
-  return allocate_direct(size == 0 ? page : size, page);
+  size_t requested = size == 0 ? page : size;
+  return profile_allocation(allocate_direct(requested, page), requested, (uintptr_t)__builtin_return_address(0));
 }
 
 void* pvalloc(size_t size) {
@@ -1287,7 +1322,7 @@ void* pvalloc(size_t size) {
   }
 
   size_t rounded = size == 0 ? page : align_up(size, page);
-  return allocate_direct(rounded, page);
+  return profile_allocation(allocate_direct(rounded, page), rounded, (uintptr_t)__builtin_return_address(0));
 }
 
 static int digit_from_char(char ch) {

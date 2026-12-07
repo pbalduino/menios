@@ -36,9 +36,13 @@ typedef struct procfs_file_state_t {
 
 static bool procfs_generate_meminfo(char** out_buffer, size_t* out_size);
 static bool procfs_generate_devices(char** out_buffer, size_t* out_size);
+static bool procfs_generate_heapinfo(char** out_buffer, size_t* out_size);
+static bool procfs_generate_heap_profile(char** out_buffer, size_t* out_size);
 
 static const procfs_entry_t procfs_entries[] = {
   { "meminfo", procfs_generate_meminfo },
+  { "heapinfo", procfs_generate_heapinfo },
+  { "heap_profile", procfs_generate_heap_profile },
   { "devices", procfs_generate_devices },
 };
 
@@ -461,6 +465,89 @@ static bool procfs_generate_meminfo(char** out_buffer, size_t* out_size) {
 
   *out_buffer = buffer;
   *out_size = (size_t)written;
+  return true;
+}
+
+static bool procfs_append(char* buffer, size_t capacity, size_t* used, const char* format, ...) {
+  va_list args;
+  va_start(args, format);
+  int written = vsnprintk(buffer + *used, capacity - *used, format, args);
+  va_end(args);
+  if(written < 0 || (size_t)written >= capacity - *used) {
+    return false;
+  }
+  *used += (size_t)written;
+  return true;
+}
+
+static bool procfs_generate_heapinfo(char** out_buffer, size_t* out_size) {
+  heap_stats_t stats = heap_get_stats();
+  heap_diagnostics_t diagnostics = heap_get_diagnostics();
+  const size_t capacity = 1024;
+  char* buffer = kmalloc(capacity);
+  if(buffer == NULL) {
+    return false;
+  }
+  size_t used = 0;
+  if(!procfs_append(buffer, capacity, &used,
+                    "total_bytes: %llu\nfree_bytes: %llu\nused_bytes: %llu\nregions: %llu\n"
+                    "invalid_frees: %llu\ndouble_frees: %llu\ninvalid_reallocs: %llu\n"
+                    "last_kind: %u\nlast_pointer: %lx\nlast_caller: %lx\n",
+                    (unsigned long long)stats.total_bytes, (unsigned long long)stats.free_bytes,
+                    (unsigned long long)stats.used_bytes, (unsigned long long)stats.region_count,
+                    (unsigned long long)diagnostics.invalid_frees, (unsigned long long)diagnostics.double_frees,
+                    (unsigned long long)diagnostics.invalid_reallocs, (unsigned)diagnostics.last_kind,
+                    (unsigned long)diagnostics.last_pointer, (unsigned long)diagnostics.last_caller)) {
+    kfree(buffer);
+    return false;
+  }
+  *out_buffer = buffer;
+  *out_size = used;
+  return true;
+}
+
+static bool procfs_generate_heap_profile(char** out_buffer, size_t* out_size) {
+  menios_alloc_profile_t summary;
+  if(heap_profile_snapshot(&summary, NULL, 0) < 0) {
+    return false;
+  }
+  size_t count = summary.enabled ? MENIOS_PROFILE_CAPACITY : 0;
+  size_t capacity = 2048 + count * 100;
+  char* buffer = kmalloc(capacity);
+  menios_alloc_record_t* records = count ? kmalloc(count * sizeof(*records)) : NULL;
+  if(buffer == NULL || (count && records == NULL)) {
+    kfree(buffer);
+    kfree(records);
+    return false;
+  }
+  int copied = heap_profile_snapshot(&summary, records, count);
+  size_t used = 0;
+  bool ok = copied >= 0 && procfs_append(buffer, capacity, &used,
+    "enabled: %u\ncapacity: %llu\ntracked_live_allocations: %llu\ntracked_live_bytes: %llu\n"
+    "peak_tracked_bytes: %llu\nallocation_events: %llu\nfree_events: %llu\ndropped_records: %llu\n",
+    (unsigned)summary.enabled, (unsigned long long)summary.capacity,
+    (unsigned long long)summary.tracked_live_allocations, (unsigned long long)summary.tracked_live_bytes,
+    (unsigned long long)summary.peak_tracked_bytes, (unsigned long long)summary.allocation_events,
+    (unsigned long long)summary.free_events, (unsigned long long)summary.dropped_records);
+  for(size_t i = 0; ok && i < MENIOS_PROFILE_BUCKETS; i++) {
+    ok = procfs_append(buffer, capacity, &used, "size_bucket_%u: %llu\n",
+                      (unsigned)i, (unsigned long long)summary.size_histogram[i]);
+  }
+  if(ok) {
+    ok = procfs_append(buffer, capacity, &used, "pointer caller requested_bytes sequence\n");
+  }
+  for(int i = 0; ok && i < copied; i++) {
+    ok = procfs_append(buffer, capacity, &used, "%lx %lx %llu %llu\n",
+                      (unsigned long)records[i].pointer, (unsigned long)records[i].caller,
+                      (unsigned long long)records[i].requested_bytes, (unsigned long long)records[i].sequence);
+  }
+  kfree(records);
+  if(!ok) {
+    kfree(buffer);
+    return false;
+  }
+  *out_buffer = buffer;
+  *out_size = used;
   return true;
 }
 

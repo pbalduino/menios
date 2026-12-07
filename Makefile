@@ -1428,6 +1428,10 @@ ifeq ($(OS_NAME),linux)
 		-ffunction-sections -fdata-sections test/test_heap_lifecycle.c test/unity.c -Wl,--gc-sections \
 		-o $(BUILD_DIR)/test/test_heap_lifecycle
 	$(BUILD_DIR)/test/test_heap_lifecycle
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		-DMENIOS_ALLOC_PROFILE -DMENIOS_HEAP_VERIFY_POINTERS -ffunction-sections -fdata-sections \
+		test/test_heap_lifecycle.c test/unity.c -Wl,--gc-sections -o $(BUILD_DIR)/test/test_heap_profile
+	$(BUILD_DIR)/test/test_heap_profile
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-heap-lifecycle"
 endif
@@ -1440,6 +1444,14 @@ ifeq ($(OS_NAME),linux)
 		-ffunction-sections -fdata-sections test/test_arena_retirement.c test/unity.c -Wl,--gc-sections \
 		-o $(BUILD_DIR)/test/test_arena_retirement
 	$(BUILD_DIR)/test/test_arena_retirement
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		-DMENIOS_ALLOC_PROFILE -ffunction-sections -fdata-sections test/test_arena_retirement.c test/unity.c \
+		-Wl,--gc-sections -o $(BUILD_DIR)/test/test_user_profile
+	$(BUILD_DIR)/test/test_user_profile
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		-DMENIOS_DISABLE_SLAB -ffunction-sections -fdata-sections test/test_arena_retirement.c test/unity.c \
+		-Wl,--gc-sections -o $(BUILD_DIR)/test/test_without_slabs
+	$(BUILD_DIR)/test/test_without_slabs
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-arena-retirement"
 endif

@@ -6,6 +6,7 @@ extern "C" {
 #endif
 
 #include <types.h>
+#include <menios/alloc_profile.h>
 #ifdef MENIOS_HOST_TEST
 #include <stdbool.h>
 #endif
@@ -71,6 +72,7 @@ void kfree(void* ptr);
 
 heap_stats_t heap_get_stats(void);
 heap_diagnostics_t heap_get_diagnostics(void);
+int heap_profile_snapshot(menios_alloc_profile_t* summary, menios_alloc_record_t* records, size_t capacity);
 
 void dump_heap(heap_node_p heap, size_t size);
 

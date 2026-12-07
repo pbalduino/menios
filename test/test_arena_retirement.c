@@ -17,6 +17,7 @@
 #define MAPPING_SIZE (ARENA_INITIAL_SIZE + 4096)
 static uint8_t mappings[MAPPING_COUNT][MAPPING_SIZE] __attribute__((aligned(4096)));
 static bool mapped[MAPPING_COUNT];
+static size_t mapping_lengths[MAPPING_COUNT];
 static unsigned unmap_attempts;
 static bool fail_unmap;
 static int test_errno;
@@ -35,6 +36,7 @@ void* arena_test_mmap(void* addr, size_t size, int prot, int flags, int fd, off_
   for(size_t i = 0; i < MAPPING_COUNT; i++) {
     if(!mapped[i]) {
       mapped[i] = true;
+      mapping_lengths[i] = size;
       return mappings[i];
     }
   }
@@ -46,10 +48,10 @@ int arena_test_munmap(void* addr, size_t size) {
   if(fail_unmap) {
     return -1;
   }
-  TEST_ASSERT_EQUAL_UINT64(MAPPING_SIZE, size);
   for(size_t i = 0; i < MAPPING_COUNT; i++) {
     if(addr == mappings[i]) {
       TEST_ASSERT_TRUE(mapped[i]);
+      TEST_ASSERT_EQUAL_UINT64(mapping_lengths[i], size);
       mapped[i] = false;
       // Poison metadata immediately, exposing reads after a successful unmap.
       memset(addr, 0xa5, 4096);
@@ -236,6 +238,84 @@ void test_slab_invalid_and_duplicate_free_do_not_release_live_neighbor(void) {
 }
 #endif
 
+void test_profile_covers_slab_buddy_direct_and_realloc_requests(void) {
+  void* small = malloc(17);
+  void* medium = calloc(2, 1024);
+  void* aligned = aligned_alloc(4096, 4096);
+  TEST_ASSERT_NOT_NULL(aligned);
+  menios_alloc_profile_t summary;
+  menios_alloc_record_t records[3];
+  int copied = menios_malloc_profile(&summary, records, 3);
+#ifdef MENIOS_ALLOC_PROFILE
+  TEST_ASSERT_TRUE(summary.enabled);
+  TEST_ASSERT_EQUAL_INT(3, copied);
+  TEST_ASSERT_EQUAL_UINT(6161, summary.tracked_live_bytes);
+  TEST_ASSERT_NOT_EQUAL(0, records[0].caller);
+  TEST_ASSERT_NOT_EQUAL(records[0].caller, records[1].caller);
+  TEST_ASSERT_EQUAL_UINT(1, summary.size_histogram[1]);
+#else
+  TEST_ASSERT_FALSE(summary.enabled);
+  TEST_ASSERT_EQUAL_INT(0, copied);
+#endif
+  TEST_ASSERT_EQUAL_PTR(small, realloc(small, 3));
+  medium = realloc(medium, 8192);
+  TEST_ASSERT_NOT_NULL(medium);
+  TEST_ASSERT_NULL(realloc(medium, SIZE_MAX));
+  menios_malloc_profile(&summary, records, 3);
+#ifdef MENIOS_ALLOC_PROFILE
+  TEST_ASSERT_EQUAL_UINT(12291, summary.tracked_live_bytes);
+  TEST_ASSERT_EQUAL_UINT(3, summary.tracked_live_allocations);
+#endif
+  // A failed direct unmap must leave the allocation and profile intact.
+  fail_unmap = true;
+  free(aligned);
+  menios_malloc_profile(&summary, records, 3);
+#ifdef MENIOS_ALLOC_PROFILE
+  TEST_ASSERT_EQUAL_INT(3, summary.tracked_live_allocations);
+#endif
+  fail_unmap = false;
+  free(aligned);
+  free(small);
+  free(medium);
+  menios_malloc_profile(&summary, NULL, 0);
+  TEST_ASSERT_EQUAL_UINT(0, summary.tracked_live_allocations);
+  TEST_ASSERT_EQUAL_UINT(0, summary.tracked_live_bytes);
+  TEST_ASSERT_EQUAL_INT(-1, menios_malloc_profile(NULL, NULL, 0));
+}
+
+#ifdef MENIOS_ALLOC_PROFILE
+void test_profile_overflow_is_visible_and_does_not_fail_malloc(void) {
+  void* pointers[MENIOS_PROFILE_CAPACITY + 8];
+  for(size_t i = 0; i < MENIOS_PROFILE_CAPACITY + 8; i++) {
+    pointers[i] = malloc(16);
+    TEST_ASSERT_NOT_NULL(pointers[i]);
+  }
+  menios_alloc_profile_t summary;
+  menios_malloc_profile(&summary, NULL, 0);
+  TEST_ASSERT_EQUAL_UINT(8, summary.dropped_records);
+  TEST_ASSERT_EQUAL_UINT(MENIOS_PROFILE_CAPACITY, summary.tracked_live_allocations);
+  for(size_t i = 0; i < MENIOS_PROFILE_CAPACITY + 8; i++) {
+    free(pointers[i]);
+  }
+  menios_malloc_profile(&summary, NULL, 0);
+  TEST_ASSERT_EQUAL_UINT(0, summary.tracked_live_allocations);
+  TEST_ASSERT_EQUAL_UINT(0, summary.tracked_live_bytes);
+}
+#endif
+
+#define main malloc_stress_main
+#include "../app/malloc_stress/malloc_stress.c"
+#undef main
+
+void test_malloc_stress_profile_option_runs_and_releases_objects(void) {
+  char* args[] = {"malloc_stress", "--iterations=50", "--slots=16", "--max-size=64", "--progress=0", "--profile"};
+  TEST_ASSERT_EQUAL_INT(0, malloc_stress_main(6, args));
+  menios_alloc_profile_t summary;
+  menios_malloc_profile(&summary, NULL, 0);
+  TEST_ASSERT_EQUAL_UINT(0, summary.tracked_live_allocations);
+  TEST_ASSERT_EQUAL_UINT(0, summary.tracked_live_bytes);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_retirement_releases_oldest_arena_and_keeps_live_payload);
@@ -243,6 +323,11 @@ int main(void) {
   RUN_TEST(test_unmap_failure_keeps_arena_available_for_reuse);
   RUN_TEST(test_repeated_growth_recovers_after_mapping_exhaustion);
   RUN_TEST(test_partially_used_arena_stays_mapped_until_last_free);
+  RUN_TEST(test_profile_covers_slab_buddy_direct_and_realloc_requests);
+  RUN_TEST(test_malloc_stress_profile_option_runs_and_releases_objects);
+#ifdef MENIOS_ALLOC_PROFILE
+  RUN_TEST(test_profile_overflow_is_visible_and_does_not_fail_malloc);
+#endif
 #ifndef MENIOS_DISABLE_SLAB
   RUN_TEST(test_small_allocations_use_dense_slabs_and_release_excess);
   RUN_TEST(test_slab_classes_realloc_and_calloc_preserve_data);

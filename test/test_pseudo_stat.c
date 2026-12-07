@@ -1,4 +1,20 @@
 #include "unity.h"
+#include <string.h>
+#include <kernel/heap.h>
+
+heap_diagnostics_t heap_get_diagnostics(void) {
+  return (heap_diagnostics_t){ .invalid_frees = 7, .last_caller = 0xf00d };
+}
+
+int heap_profile_snapshot(menios_alloc_profile_t* summary, menios_alloc_record_t* records, size_t capacity) {
+  *summary = (menios_alloc_profile_t){ .enabled = true, .capacity = MENIOS_PROFILE_CAPACITY,
+                                     .tracked_live_allocations = 1, .tracked_live_bytes = 16 };
+  if(capacity) {
+    records[0] = (menios_alloc_record_t){0xbeef, 0xf00d, 16, 1};
+    return 1;
+  }
+  return 0;
+}
 
 #include <sys/fcntl.h>
 #include <sys/stat.h>
@@ -42,6 +58,23 @@ void test_procfs_stat_reports_entries(void) {
   assert_regular_file(&info);
   TEST_ASSERT_TRUE(info.is_read_only);
   TEST_ASSERT_GREATER_THAN_UINT64(0u, info.size);
+}
+
+void test_procfs_exposes_heap_diagnostics_and_allocation_origins(void) {
+  TEST_ASSERT_TRUE(procfs_mount());
+  file_t* file = NULL;
+  char buffer[2048] = {0};
+  TEST_ASSERT_EQUAL_INT(0, vfs_open("/proc/heapinfo", O_RDONLY, &file));
+  TEST_ASSERT_TRUE(file_read(file, buffer, sizeof(buffer) - 1) > 0);
+  TEST_ASSERT_NOT_NULL(strstr(buffer, "invalid_frees: 7\n"));
+  TEST_ASSERT_NOT_NULL(strstr(buffer, "last_caller: f00d\n"));
+  file_unref(file);
+  memset(buffer, 0, sizeof(buffer));
+  TEST_ASSERT_EQUAL_INT(0, vfs_open("/proc/heap_profile", O_RDONLY, &file));
+  TEST_ASSERT_TRUE(file_read(file, buffer, sizeof(buffer) - 1) > 0);
+  TEST_ASSERT_NOT_NULL(strstr(buffer, "enabled: 1\n"));
+  TEST_ASSERT_NOT_NULL(strstr(buffer, "beef f00d 16 1\n"));
+  file_unref(file);
 }
 
 void test_devfs_stat_reports_char_devices(void) {
@@ -96,6 +129,7 @@ void test_pipe_stat_reports_fifo(void) {
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_procfs_stat_reports_entries);
+  RUN_TEST(test_procfs_exposes_heap_diagnostics_and_allocation_origins);
   RUN_TEST(test_devfs_stat_reports_char_devices);
   RUN_TEST(test_pipe_stat_reports_fifo);
   return UNITY_END();

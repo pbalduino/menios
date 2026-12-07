@@ -17,8 +17,7 @@ The conditional improvements and deferred features below are not claimed as fixe
 - **11 — Descriptor capacity:** the pool contains 8192 entries, not 64, and the
   virtual heap window is 256 MiB, not 64 MiB. Dynamic descriptors should follow
   evidence of legitimate capacity pressure.
-- **19 — Profiling:** allocator statistics already exist. Call-site attribution,
-  histograms, and stack traces remain optional diagnostic features.
+
 
 ## Deferred features
 
@@ -30,24 +29,14 @@ The conditional improvements and deferred features below are not claimed as fixe
 
 Multi-user support remains a nice-to-have, deferred without a target date.
 
+## Implementation notes
+
+Diagnostics, slab caches, and optional allocation profiling are documented in
+[Allocator diagnostics](architecture/allocator_diagnostics.md), including APIs,
+build flags, record limits, and the distinction from top/htop process statistics.
+
 ## Validation
 
-- `make test`: the complete suite passes, including all 12 new allocator tests.
-- `make test-heap-lifecycle`: 7 tests cover frame ownership on descriptor
-  exhaustion, virtual-span reuse, region boundaries, size overflow, failed
-  reallocation, zeroed `kcalloc()` memory, and interrupt-state preservation on
-  success and failure paths.
-- `make test-arena-retirement`: 5 tests cover oldest/middle/newest arenas,
-  preservation of live allocations, failed `munmap()`, and repeated growth after
-  mapping exhaustion. The corresponding regression cases fail with the previous
-  implementations.
-- The kernel image builds in Docker. The libc also compiles with
-  `MENIOS_ENABLE_MALLOC_LOGS`; growth traces are absent from the default object
-  and present when explicitly enabled.
-- QEMU recognizes the SATA disk, mounts the FAT32 root, and reaches the first
-  context switch, matching the earlier smoke tests. Reaching the shell remains
-  unconfirmed.
-
-The new host tests execute the real allocator code with simulated mappings,
-physical-frame ownership, and interrupt state. They do not replace hardware
-validation or establish end-to-end scheduler correctness.
+Targeted allocator tests cover profiling enabled/disabled, slabs enabled/disabled,
+strict pointer validation, table exhaustion, failed unmaps, and reallocations.
+Final full-suite and image-build results will be recorded after validation.

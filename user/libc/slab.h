@@ -101,9 +101,14 @@ static void* slab_allocate(size_t size) {
     slab_available_insert(slab);
     slab_count++;
   }
-  for(size_t slot = 0; slot < slab->capacity; slot++) {
-    uint64_t bit = 1ull << (slot % 64);
-    if((slab->occupied[slot / 64] & bit) == 0) {
+  for(size_t word = 0; word < SLAB_BITMAP_WORDS; word++) {
+    uint64_t available = ~slab->occupied[word];
+    if(available != 0) {
+      size_t slot = word * 64 + (size_t)__builtin_ctzll(available);
+      if(slot >= slab->capacity) {
+        break;
+      }
+      uint64_t bit = 1ull << (slot % 64);
       slab->occupied[slot / 64] |= bit;
       slab->live++;
       slab_live_objects++;
@@ -164,6 +169,7 @@ static bool slab_release(void* ptr) {
   if(slab->live == slab->capacity) {
     slab_available_insert(slab);
   }
+  menios_profile_remove(&allocator_profiler, ptr);
   slab->occupied[slot / 64] &= ~bit;
   slab->live--;
   slab_live_objects--;
@@ -185,7 +191,7 @@ static bool slab_release(void* ptr) {
   block_header_t* backing = slab->backing;
   slab_count--;
   allocator_unlock_guard();
-  buddy_release_block(backing);
+  buddy_release_block(backing, false);
   return true;
 }
 

@@ -285,6 +285,59 @@ void test_debug_validation_rejects_forged_interior_header(void) {
 }
 #endif
 
+void test_heap_profile_tracks_requests_without_affecting_allocations(void) {
+  void* first = kmalloc(17);
+  void* second = kcalloc(2, 40);
+  menios_alloc_profile_t summary;
+  menios_alloc_record_t records[2];
+  int copied = heap_profile_snapshot(&summary, records, 2);
+#ifdef MENIOS_ALLOC_PROFILE
+  TEST_ASSERT_TRUE(summary.enabled);
+  TEST_ASSERT_EQUAL_INT(2, copied);
+  TEST_ASSERT_EQUAL_UINT(97, summary.tracked_live_bytes);
+  TEST_ASSERT_NOT_EQUAL(0, records[0].caller);
+  TEST_ASSERT_NOT_EQUAL(records[0].caller, records[1].caller);
+  TEST_ASSERT_EQUAL_UINT(1, summary.size_histogram[1]);
+  TEST_ASSERT_EQUAL_UINT(1, summary.size_histogram[3]);
+#else
+  TEST_ASSERT_FALSE(summary.enabled);
+  TEST_ASSERT_EQUAL_INT(0, copied);
+#endif
+  TEST_ASSERT_EQUAL_PTR(first, krealloc(first, 8));
+  TEST_ASSERT_NULL(krealloc(second, SIZE_MAX));
+  heap_profile_snapshot(&summary, records, 2);
+#ifdef MENIOS_ALLOC_PROFILE
+  TEST_ASSERT_EQUAL_UINT(88, summary.tracked_live_bytes);
+  TEST_ASSERT_EQUAL_UINT(97, summary.peak_tracked_bytes);
+#endif
+  kfree(first);
+  kfree(second);
+  heap_profile_snapshot(&summary, NULL, 0);
+  TEST_ASSERT_EQUAL_UINT(0, summary.tracked_live_allocations);
+  TEST_ASSERT_EQUAL_UINT(0, summary.tracked_live_bytes);
+  TEST_ASSERT_EQUAL_INT(-EINVAL, heap_profile_snapshot(NULL, NULL, 0));
+}
+
+#ifdef MENIOS_ALLOC_PROFILE
+void test_full_profile_table_does_not_limit_heap_allocations(void) {
+  void* pointers[MENIOS_PROFILE_CAPACITY + 8];
+  for(size_t i = 0; i < MENIOS_PROFILE_CAPACITY + 8; i++) {
+    pointers[i] = kmalloc(16);
+    TEST_ASSERT_NOT_NULL(pointers[i]);
+  }
+  menios_alloc_profile_t summary;
+  heap_profile_snapshot(&summary, NULL, 0);
+  TEST_ASSERT_EQUAL_UINT(MENIOS_PROFILE_CAPACITY, summary.tracked_live_allocations);
+  TEST_ASSERT_EQUAL_UINT(8, summary.dropped_records);
+  for(size_t i = 0; i < MENIOS_PROFILE_CAPACITY + 8; i++) {
+    kfree(pointers[i]);
+  }
+  heap_profile_snapshot(&summary, NULL, 0);
+  TEST_ASSERT_EQUAL_UINT(0, summary.tracked_live_allocations);
+  TEST_ASSERT_EQUAL_UINT(0, summary.tracked_live_bytes);
+}
+#endif
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_descriptor_exhaustion_releases_frames_once_and_reuses_span);
@@ -295,6 +348,10 @@ int main(void) {
   RUN_TEST(test_calloc_clears_reused_memory_after_compaction);
   RUN_TEST(test_heap_locks_preserve_interrupt_state_on_success_and_failure);
   RUN_TEST(test_invalid_free_diagnostics_preserve_heap_and_record_origin);
+  RUN_TEST(test_heap_profile_tracks_requests_without_affecting_allocations);
+#ifdef MENIOS_ALLOC_PROFILE
+  RUN_TEST(test_full_profile_table_does_not_limit_heap_allocations);
+#endif
 #ifdef MENIOS_HEAP_VERIFY_POINTERS
   RUN_TEST(test_debug_validation_rejects_forged_interior_header);
 #endif

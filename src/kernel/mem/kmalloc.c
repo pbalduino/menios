@@ -9,6 +9,7 @@
 #include <kernel/pmm.h>
 #include <kernel/proc.h>
 #include <kernel/serial.h>
+#include <menios/alloc_profile_internal.h>
 
 #define HEAP_ALIGNMENT      16UL
 #define HEAP_MINIMUM_PAGES   1UL
@@ -34,6 +35,7 @@ static heap_node_p     heap;
 static heap_node_p     heap_tail;
 static spinlock_t      heap_lock;
 static heap_diagnostics_t heap_diagnostics;
+static menios_profiler_t heap_profiler;
 static heap_region_t*  heap_regions_head;
 static heap_region_t*  heap_regions_tail;
 static heap_region_t   heap_region_entries[HEAP_REGION_CAP];
@@ -675,6 +677,7 @@ static void heap_set_errno(int err) {
 void heap_initialize(void* addr, size_t size) {
   heap_reset_lock();
   memset(&heap_diagnostics, 0, sizeof(heap_diagnostics));
+  memset(&heap_profiler, 0, sizeof(heap_profiler));
   heap_freed = false;
   heap = NULL;
   heap_tail = NULL;
@@ -748,7 +751,8 @@ HEAP_INSPECT_RESULT inspect_heap(uint32_t node_index, heap_node_p* node) {
 /**
  * Returns null if size == 0 or if there's no memory
  */
-void* kmalloc(size_t size) {
+static void* heap_allocate(size_t size, uintptr_t caller) {
+  size_t requested = size;
   if(size == 0) {
     serial_printf("kmalloc: size is 0\n");
     return NULL;
@@ -786,10 +790,15 @@ void* kmalloc(size_t size) {
   }
 
   heap_split_node(node, size);
+  menios_profile_add(&heap_profiler, node->data, requested, caller);
 
   heap_lock_release(irq_flags);
 
   return (void*)node->data;
+}
+
+void* kmalloc(size_t size) {
+  return heap_allocate(size, (uintptr_t)__builtin_return_address(0));
 }
 
 void* kcalloc(size_t nelem, size_t elsize) {
@@ -803,7 +812,7 @@ void* kcalloc(size_t nelem, size_t elsize) {
   }
 
   size_t total = nelem * elsize;
-  void* ptr = kmalloc(total);
+  void* ptr = heap_allocate(total, (uintptr_t)__builtin_return_address(0));
 
   if(ptr) {
     memzero(ptr, total);
@@ -814,7 +823,7 @@ void* kcalloc(size_t nelem, size_t elsize) {
 
 void* krealloc(void* ptr, size_t size) {
   if(ptr == NULL) {
-    return kmalloc(size);
+    return heap_allocate(size, (uintptr_t)__builtin_return_address(0));
   }
 
   if(size == 0) {
@@ -836,13 +845,16 @@ void* krealloc(void* ptr, size_t size) {
   }
 
   old_size = node->size;
+  if(size <= old_size) {
+    menios_profile_add(&heap_profiler, ptr, size, (uintptr_t)__builtin_return_address(0));
+  }
   heap_lock_release(irq_flags);
 
   if(size <= old_size) {
     return ptr;
   }
 
-  void* new_ptr = kmalloc(size);
+  void* new_ptr = heap_allocate(size, (uintptr_t)__builtin_return_address(0));
 
   if(new_ptr == NULL) {
     return NULL;
@@ -889,6 +901,7 @@ void kfree(void* ptr) {
     return;
   }
 
+  menios_profile_remove(&heap_profiler, ptr);
   node->status = HEAP_FREE;
   heap_freed = true;
 
@@ -946,6 +959,16 @@ heap_diagnostics_t heap_get_diagnostics(void) {
   heap_diagnostics_t result = heap_diagnostics;
   heap_lock_release(flags);
   return result;
+}
+
+int heap_profile_snapshot(menios_alloc_profile_t* summary, menios_alloc_record_t* records, size_t capacity) {
+  if(summary == NULL || (capacity != 0 && records == NULL)) {
+    return -EINVAL;
+  }
+  uint64_t flags = heap_lock_acquire();
+  int copied = menios_profile_copy(&heap_profiler, summary, records, capacity);
+  heap_lock_release(flags);
+  return copied;
 }
 
 heap_stats_t heap_get_stats(void) {
