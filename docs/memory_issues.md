@@ -7,15 +7,10 @@ This file tracks current work. Resolved findings and claims unsupported by the
 implementation have been removed; history remains in Git. Original numbers are
 preserved where applicable. New findings use the `N` prefix.
 
-## Confirmed corrections
+## Current status
 
-### N4. Heap locking does not prevent interrupt reentry
-
-Kernel threads call the heap with interrupts enabled, while the scheduler can
-allocate or release memory during a timer interrupt. A timer arriving while the
-interrupted thread holds `heap_lock` can therefore spin forever on that same
-lock. Disable interrupts before taking the heap lock and restore the caller's
-interrupt state after releasing it, including failure paths.
+No confirmed, actionable allocator defects from this review remain in the queue.
+The conditional improvements and deferred features below are not claimed as fixed.
 
 ## Conditional work, not current defects
 

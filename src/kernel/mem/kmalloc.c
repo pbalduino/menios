@@ -61,6 +61,19 @@ static inline void heap_reset_lock(void) {
   heap_virtual_reset();
 }
 
+// The timer/scheduler also uses the heap. A preempted holder must not leave
+// another task or interrupt spinning on a lock it cannot release.
+static uint64_t heap_lock_acquire(void) {
+  uint64_t flags = interrupts_save_disable();
+  spinlock_lock(&heap_lock);
+  return flags;
+}
+
+static void heap_lock_release(uint64_t flags) {
+  spinlock_unlock(&heap_lock);
+  interrupts_restore(flags);
+}
+
 static void* heap_map_region(phys_addr_t phys_base, size_t page_count) {
   size_t bytes = page_count * PAGE_SIZE;
   bool used_free_range = false;
@@ -699,7 +712,7 @@ void* kmalloc(size_t size) {
   }
   size = align_up(size, HEAP_ALIGNMENT);
 
-  spinlock_lock(&heap_lock);
+  uint64_t irq_flags = heap_lock_acquire();
 
   heap_node_p node = heap_find_suitable_node(size);
 
@@ -709,7 +722,7 @@ void* kmalloc(size_t size) {
         size,
         heap_calculate_free_bytes());
       heap_set_errno(ENOMEM);
-      spinlock_unlock(&heap_lock);
+      heap_lock_release(irq_flags);
       return NULL;
     }
 
@@ -718,14 +731,14 @@ void* kmalloc(size_t size) {
     if(node == NULL) {
       serial_printf("kmalloc: no block even after grow\n");
       heap_set_errno(ENOMEM);
-      spinlock_unlock(&heap_lock);
+      heap_lock_release(irq_flags);
       return NULL;
     }
   }
 
   heap_split_node(node, size);
 
-  spinlock_unlock(&heap_lock);
+  heap_lock_release(irq_flags);
 
   return (void*)node->data;
 }
@@ -763,17 +776,17 @@ void* krealloc(void* ptr, size_t size) {
   heap_node_p node = (heap_node_p)((uintptr_t)ptr - HEAP_HEADER_SIZE);
   size_t old_size = 0;
 
-  spinlock_lock(&heap_lock);
+  uint64_t irq_flags = heap_lock_acquire();
 
   if(node->magic != HEAP_MAGIC) {
     serial_printf("krealloc: invalid pointer %p\n", ptr);
-    spinlock_unlock(&heap_lock);
+    heap_lock_release(irq_flags);
     heap_set_errno(EINVAL);
     return NULL;
   }
 
   old_size = node->size;
-  spinlock_unlock(&heap_lock);
+  heap_lock_release(irq_flags);
 
   if(size <= old_size) {
     return ptr;
@@ -813,17 +826,17 @@ void kfree(void* ptr) {
 
   heap_node_p node = (heap_node_p)((uintptr_t)ptr - HEAP_HEADER_SIZE);
 
-  spinlock_lock(&heap_lock);
+  uint64_t irq_flags = heap_lock_acquire();
 
   if(node->magic != HEAP_MAGIC) {
     serial_printf("kfree: invalid pointer %p\n", ptr);
-    spinlock_unlock(&heap_lock);
+    heap_lock_release(irq_flags);
     return;
   }
 
   if(node->status == HEAP_FREE) {
     serial_printf("kfree: double free detected at %p\n", ptr);
-    spinlock_unlock(&heap_lock);
+    heap_lock_release(irq_flags);
     return;
   }
 
@@ -850,15 +863,15 @@ void kfree(void* ptr) {
   }
   heap_release_region_if_unused(node);
 
-  spinlock_unlock(&heap_lock);
+  heap_lock_release(irq_flags);
 }
 
 void heap_compactor() {
   serial_printf("heap_compactor: initing\n");
-  spinlock_lock(&heap_lock);
+  uint64_t irq_flags = heap_lock_acquire();
 
   if(!heap_freed) {
-    spinlock_unlock(&heap_lock);
+    heap_lock_release(irq_flags);
     serial_printf("heap_compactor: nothing to do here.\n");
     return;
   }
@@ -875,14 +888,14 @@ void heap_compactor() {
   }
 
   heap_freed = false;
-  spinlock_unlock(&heap_lock);
+  heap_lock_release(irq_flags);
   serial_printf("heap_compactor: leaving.\n");
 }
 
 heap_stats_t heap_get_stats(void) {
   heap_stats_t stats = {0};
 
-  spinlock_lock(&heap_lock);
+  uint64_t irq_flags = heap_lock_acquire();
 
   heap_region_t* region = heap_regions_head;
 
@@ -910,7 +923,7 @@ heap_stats_t heap_get_stats(void) {
     stats.used_bytes = 0;
   }
 
-  spinlock_unlock(&heap_lock);
+  heap_lock_release(irq_flags);
 
   return stats;
 }

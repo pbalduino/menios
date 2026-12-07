@@ -13,6 +13,25 @@ static unsigned released_pages;
 static unsigned duplicate_releases;
 static proc_info_t test_process;
 proc_info_p current = &test_process;
+static bool irq_enabled;
+static bool check_irqs;
+static unsigned irq_saves;
+static unsigned irq_restores;
+
+uint64_t interrupts_save_disable(void) {
+  TEST_ASSERT_FALSE(spinlock_is_locked(&heap_lock));
+  uint64_t flags = irq_enabled ? (1ull << 9) : 0;
+  irq_enabled = false;
+  irq_saves++;
+  return flags;
+}
+
+void interrupts_restore(uint64_t flags) {
+  TEST_ASSERT_FALSE(spinlock_is_locked(&heap_lock));
+  TEST_ASSERT_FALSE(irq_enabled);
+  irq_enabled = (flags & (1ull << 9)) != 0;
+  irq_restores++;
+}
 
 void memzero(void* ptr, uint64_t size) {
   memset(ptr, 0, size);
@@ -21,6 +40,10 @@ void memzero(void* ptr, uint64_t size) {
 phys_addr_t read_cr3(void) { return 0x1000; }
 
 phys_addr_t pmm_alloc_pages(size_t count) {
+  if(check_irqs) {
+    TEST_ASSERT_FALSE(irq_enabled);
+    TEST_ASSERT_TRUE(spinlock_is_locked(&heap_lock));
+  }
   for(size_t start = 0; start + count <= TEST_PAGES; start++) {
     bool available = true;
     for(size_t i = 0; i < count; i++) {
@@ -73,6 +96,10 @@ bool pmm_remove_mapping_in_root(phys_addr_t root, virt_addr_t addr) {
 }
 
 bool pmm_unmap_page_in_root(phys_addr_t root, virt_addr_t addr) {
+  if(check_irqs) {
+    TEST_ASSERT_FALSE(irq_enabled);
+    TEST_ASSERT_TRUE(spinlock_is_locked(&heap_lock));
+  }
   size_t page = (addr - (uintptr_t)storage) / PAGE_SIZE;
   TEST_ASSERT_LESS_THAN_UINT(TEST_PAGES, page);
   phys_addr_t frame = mappings[page];
@@ -88,6 +115,9 @@ void setUp(void) {
   memset(mappings, 0, sizeof(mappings));
   memset(&test_process, 0, sizeof(test_process));
   allocated_pages = released_pages = duplicate_releases = 0;
+  irq_enabled = true;
+  check_irqs = false;
+  irq_saves = irq_restores = 0;
   heap_initialize(storage, PAGE_SIZE);
   // Supply writable host addresses for the kernel's normally high virtual heap.
   heap_next_vaddr = (uintptr_t)storage + PAGE_SIZE;
@@ -95,6 +125,7 @@ void setUp(void) {
 
 void tearDown(void) {
   TEST_ASSERT_EQUAL_UINT(0, duplicate_releases);
+  TEST_ASSERT_EQUAL_UINT(irq_saves, irq_restores);
 }
 
 void test_descriptor_exhaustion_releases_frames_once_and_reuses_span(void) {
@@ -189,6 +220,33 @@ void test_calloc_clears_reused_memory_after_compaction(void) {
   kfree(live);
 }
 
+void test_heap_locks_preserve_interrupt_state_on_success_and_failure(void) {
+  check_irqs = true;
+  for(unsigned enabled = 0; enabled < 2; enabled++) {
+    irq_enabled = enabled;
+    void* first = kmalloc(PAGE_SIZE - HEAP_HEADER_SIZE);
+    void* second = kmalloc(PAGE_SIZE - HEAP_HEADER_SIZE);
+    TEST_ASSERT_NOT_NULL(first);
+    TEST_ASSERT_NOT_NULL(second);
+    TEST_ASSERT_EQUAL_INT(enabled, irq_enabled);
+    TEST_ASSERT_EQUAL_PTR(first, krealloc(first, 16));
+    TEST_ASSERT_EQUAL_INT(enabled, irq_enabled);
+    kfree(second);
+    TEST_ASSERT_EQUAL_INT(enabled, irq_enabled);
+    kfree(first);
+    kfree(first); // The unmanaged boot region remains mapped: exercise rejection.
+    TEST_ASSERT_EQUAL_INT(enabled, irq_enabled);
+    heap_compactor();
+    heap_compactor(); // Also cover the no-work early return.
+    TEST_ASSERT_EQUAL_INT(enabled, irq_enabled);
+    TEST_ASSERT_EQUAL_UINT(1, heap_get_stats().region_count);
+    TEST_ASSERT_EQUAL_INT(enabled, irq_enabled);
+    TEST_ASSERT_NULL(kmalloc(KHEAP_SIZE - HEAP_HEADER_SIZE));
+    TEST_ASSERT_EQUAL_INT(enabled, irq_enabled);
+  }
+  TEST_ASSERT_GREATER_THAN_UINT(0, irq_saves);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_descriptor_exhaustion_releases_frames_once_and_reuses_span);
@@ -197,5 +255,6 @@ int main(void) {
   RUN_TEST(test_oversized_allocations_fail_without_changing_heap);
   RUN_TEST(test_failed_realloc_preserves_original_allocation);
   RUN_TEST(test_calloc_clears_reused_memory_after_compaction);
+  RUN_TEST(test_heap_locks_preserve_interrupt_state_on_success_and_failure);
   return UNITY_END();
 }

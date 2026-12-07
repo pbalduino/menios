@@ -73,6 +73,10 @@ void disable_interrupts() {}
 
 void enable_interrupts() {}
 
+// Host tests do not execute privileged interrupt instructions.
+uint64_t interrupts_save_disable(void) { return 0; }
+void interrupts_restore(uint64_t flags) { (void)flags; }
+
 void halt() {
   exit(1);
 }
