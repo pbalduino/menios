@@ -69,6 +69,26 @@ void test_signal_configure_action_sets_handler(void) {
   TEST_ASSERT_EQUAL_UINT32(sigbit(SIGINT), proc.signal_actions[SIGTERM].sa_mask);
 }
 
+void test_exec_resets_caught_handlers_and_preserves_ignored_signals_and_masks(void) {
+  proc.signal_actions[SIGINT].sa_handler = (sighandler_t)0x1234;
+  proc.signal_actions[SIGINT].sa_restorer = (void (*)(void))0x5678;
+  proc.signal_actions[SIGINT].sa_mask = sigbit(SIGTERM);
+  proc.signal_actions[SIGINT].sa_flags = SA_RESTART;
+  proc.signal_actions[SIGTERM].sa_handler = SIG_IGN;
+  proc.signal_blocked = sigbit(SIGTERM);
+  proc.signal_pending = sigbit(SIGINT);
+
+  proc_signal_reset_on_exec(&proc);
+
+  TEST_ASSERT_EQUAL_PTR(SIG_DFL, proc.signal_actions[SIGINT].sa_handler);
+  TEST_ASSERT_NULL(proc.signal_actions[SIGINT].sa_restorer);
+  TEST_ASSERT_EQUAL_UINT32(0, proc.signal_actions[SIGINT].sa_mask);
+  TEST_ASSERT_EQUAL_INT(0, proc.signal_actions[SIGINT].sa_flags);
+  TEST_ASSERT_EQUAL_PTR(SIG_IGN, proc.signal_actions[SIGTERM].sa_handler);
+  TEST_ASSERT_EQUAL_UINT32(sigbit(SIGTERM), proc.signal_blocked);
+  TEST_ASSERT_EQUAL_UINT32(sigbit(SIGINT), proc.signal_pending);
+}
+
 void test_signal_configure_action_rejects_sigkill_override(void) {
   struct sigaction action = {
     .sa_handler = (sighandler_t)0x1234,
@@ -242,6 +262,22 @@ void test_proc_waitpid_reports_stop_status(void) {
   TEST_ASSERT_FALSE(child.stop_status_pending);
 }
 
+void test_signal_send_continues_stopped_process_even_when_blocked_or_ignored(void) {
+  proc.state = PROC_STATE_STOPPED;
+  proc.stopped = true;
+  proc.signal_blocked = sigbit(SIGCONT);
+  proc.signal_actions[SIGCONT].sa_handler = SIG_IGN;
+  proc_signal_enqueue(&proc, SIGTSTP);
+  TEST_ASSERT_EQUAL_INT(0, proc_signal_send(&proc, SIGCONT));
+  TEST_ASSERT_EQUAL_INT(PROC_STATE_READY, proc.state);
+  TEST_ASSERT_FALSE(proc.stopped);
+  TEST_ASSERT_TRUE(proc.continued_pending);
+  TEST_ASSERT_FALSE(proc.signal_pending & sigbit(SIGTSTP));
+  TEST_ASSERT_TRUE(proc.signal_pending & sigbit(SIGCONT));
+  proc_signal_send(&proc, SIGSTOP);
+  TEST_ASSERT_FALSE(proc.signal_pending & sigbit(SIGCONT));
+}
+
 void test_proc_waitpid_reports_continued_status(void) {
   proc_info_t child;
   memset(&child, 0, sizeof(child));
@@ -268,6 +304,7 @@ int main(void) {
   RUN_TEST(test_signal_enqueue_and_dequeue);
   RUN_TEST(test_blocked_signal_stays_pending);
   RUN_TEST(test_signal_state_copy_inherits_handlers);
+  RUN_TEST(test_exec_resets_caught_handlers_and_preserves_ignored_signals_and_masks);
   RUN_TEST(test_signal_configure_action_sets_handler);
   RUN_TEST(test_signal_configure_action_rejects_sigkill_override);
   RUN_TEST(test_signal_configure_action_rejects_sigstop_override);
@@ -278,6 +315,7 @@ int main(void) {
   RUN_TEST(test_signal_handle_pending_default_terminates);
   RUN_TEST(test_signal_handle_pending_default_stops_process);
   RUN_TEST(test_signal_handle_pending_default_continues_process);
+  RUN_TEST(test_signal_send_continues_stopped_process_even_when_blocked_or_ignored);
   RUN_TEST(test_proc_waitpid_reports_stop_status);
   RUN_TEST(test_proc_waitpid_reports_continued_status);
   return UNITY_END();

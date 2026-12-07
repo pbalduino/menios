@@ -1548,6 +1548,8 @@ int proc_exec_image(proc_info_p proc,
 
   kfree(staging);
 
+  // Handler and restorer addresses belong to the replaced executable.
+  proc_signal_reset_on_exec(proc);
   return 0;
 
 fail_stack_map:

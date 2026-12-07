@@ -329,3 +329,16 @@ individual filesystem drivers:
 
 This document will evolve as the GCC milestone lands and new system calls are
 added.
+
+## Signal dispositions across exec
+
+A successful `proc_exec_image()` resets caught signal actions to `SIG_DFL` and
+clears their obsolete handler/restorer metadata. Ignored dispositions, blocked
+signals and pending signals survive exec. Fork still inherits dispositions;
+failed exec attempts do not call the reset helper. This prevents Ctrl+C/Ctrl+Z
+from jumping to Mosh handler addresses inside a newly executed program (#429).
+
+SIGCONT resumes a stopped process when the signal is generated, including when
+blocked or ignored. Its handler delivery can remain pending. Stop and continue
+signals discard the opposite pending action so resumption cannot immediately
+reapply an obsolete stop.

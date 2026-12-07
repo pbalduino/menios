@@ -124,6 +124,19 @@ void proc_signal_state_copy(proc_info_p dst, proc_info_p src) {
   dst->signal_sigsuspend_oldmask = 0;
 }
 
+void proc_signal_reset_on_exec(proc_info_p proc) {
+  if(proc == NULL) {
+    return;
+  }
+
+  for(int signo = 0; signo < SIG_MAX; signo++) {
+    struct sigaction* action = &proc->signal_actions[signo];
+    sighandler_t handler = action->sa_handler == SIG_IGN ? SIG_IGN : SIG_DFL;
+    memset(action, 0, sizeof(*action));
+    action->sa_handler = handler;
+  }
+}
+
 void proc_signal_set_blocked(proc_info_p proc, uint32_t mask) {
   if(proc == NULL) {
     return;
@@ -266,6 +279,17 @@ int proc_signal_send(proc_info_p proc, int signo) {
     return -EINVAL;
   }
 
+  // A stopped process cannot run pending handlers. Continue it when the signal
+  // is generated, even when SIGCONT is blocked or ignored.
+  if(signo == SIGCONT) {
+    proc->signal_pending &= ~(sigbit(SIGSTOP) | sigbit(SIGTSTP));
+    if(proc->state == PROC_STATE_STOPPED) {
+      proc_mark_continued(proc);
+    }
+  } else if(signo == SIGSTOP || signo == SIGTSTP) {
+    proc->signal_pending &= ~sigbit(SIGCONT);
+  }
+
   if((bit & unblockable_mask()) != 0) {
     proc_signal_enqueue(proc, signo);
     if((proc->signal_blocked & bit) == 0) {
@@ -338,7 +362,9 @@ proc_signal_delivery_t proc_signal_handle_pending(proc_info_p proc,
       }
 
       if(signo == SIGCONT) {
-        proc_mark_continued(proc);
+        if(proc->state == PROC_STATE_STOPPED) {
+          proc_mark_continued(proc);
+        }
         return PROC_SIGNAL_DELIVERY_HANDLED;
       }
 
