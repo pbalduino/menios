@@ -36,6 +36,8 @@ negative control, checks all expected assertion counts, exercises PATH completio
 and history, then runs `cat /dev/zero`, Ctrl+Z, jobs, bg, fg and Ctrl+C. It checks
 stopped state with ps, renewed reads after bg, SIGINT exit and shell recovery.
 `--interactive-only` skips the scripts for focused keyboard/job-control testing.
+`--listings-only` checks directory contents and mount-point isolation; see
+[VFS directory listings](architecture/vfs_directory_listing.md).
 It rejects guest exceptions, imposes timeouts, terminates its own QEMU process,
 and retains serial output, screenshots and LAPIC samples in the printed artifact
 directory. It never writes the source disk image or the user's COM1 log.

@@ -458,49 +458,102 @@ static bool vfs_resolve(const char* path,
   return true;
 }
 
+typedef struct vfs_list_mount_t {
+  fs_dir_entry_t entry;
+  struct vfs_list_mount_t* next;
+} vfs_list_mount_t;
+
+typedef struct vfs_list_context_t {
+  vfs_dir_iter_t iter;
+  void* context;
+  vfs_list_mount_t* mounts;
+  bool stopped;
+} vfs_list_context_t;
+
+static const char* vfs_direct_mount_child(const vfs_mount_entry_t* mount,
+                                         const char* directory, size_t directory_len) {
+  if(mount->path_len <= directory_len || strncmp(mount->path, directory, directory_len) != 0) {
+    return NULL;
+  }
+  size_t offset = directory_len;
+  if(directory_len != 1) {
+    if(mount->path[offset] != '/') {
+      return NULL;
+    }
+    offset++;
+  }
+  const char* name = mount->path + offset;
+  return strchr(name, '/') == NULL ? name : NULL;
+}
+
+static void vfs_list_free_mounts(vfs_list_mount_t* mounts) {
+  while(mounts != NULL) {
+    vfs_list_mount_t* next = mounts->next;
+    kfree(mounts);
+    mounts = next;
+  }
+}
+
+static bool vfs_list_driver_entry(const fs_dir_entry_t* entry, void* context) {
+  vfs_list_context_t* list = context;
+  if(list->stopped) {
+    return false;
+  }
+  // A mount shadows the underlying directory entry; emit it only once below.
+  for(vfs_list_mount_t* mount = list->mounts; mount != NULL; mount = mount->next) {
+    if(strcmp(entry->name, mount->entry.name) == 0) {
+      return true;
+    }
+  }
+  list->stopped = !list->iter(entry, list->context);
+  return !list->stopped;
+}
+
 bool vfs_list(const char* path, vfs_dir_iter_t iter, void* context) {
   const vfs_fs_driver_t* driver = NULL;
   void* fs_ctx = NULL;
   char relative[VFS_PATH_MAX];
-  bool read_only = true;
+  char normalized[VFS_PATH_MAX];
+  size_t directory_len;
 
-  if(!vfs_resolve(path, &driver, &fs_ctx, relative, sizeof(relative), &read_only)) {
+  if(iter == NULL || !vfs_normalize_path(path, normalized, sizeof(normalized), &directory_len) ||
+     !vfs_resolve(normalized, &driver, &fs_ctx, relative, sizeof(relative), NULL) || driver->list == NULL) {
     return false;
   }
 
-  if(driver->list == NULL) {
-    return false;
-  }
-
-  bool ok = driver->list(fs_ctx, relative, iter, context);
-  if(relative[0] == '/' && relative[1] == '\0') {
-    kmutex_lock(&vfs_lock);
-    for(vfs_mount_entry_t* entry = vfs_mounts; entry != NULL; entry = entry->next) {
-      if(entry->path_len <= 1) {
-        continue;
-      }
-      const char* mount_name = entry->path + 1;
-      const char* slash = mount_name;
-      while(*slash != '\0' && *slash != '/') {
-        slash++;
-      }
-      if(*slash != '\0') {
-        continue;
-      }
-      fs_dir_entry_t mount_entry;
-      size_t name_len = strlen(mount_name);
-      if(name_len >= sizeof(mount_entry.name)) {
-        continue;
-      }
-      memcpy(mount_entry.name, mount_name, name_len + 1);
-      mount_entry.is_directory = true;
-      mount_entry.size = 0;
-      iter(&mount_entry, context);
-      ok = true;
+  vfs_list_context_t list = { .iter = iter, .context = context };
+  // Snapshot direct children of the absolute directory, not the filesystem's
+  // relative root. Do not hold the mount lock while calling drivers/iterators.
+  kmutex_lock(&vfs_lock);
+  for(vfs_mount_entry_t* entry = vfs_mounts; entry != NULL; entry = entry->next) {
+    const char* name = vfs_direct_mount_child(entry, normalized, directory_len);
+    if(name == NULL) {
+      continue;
     }
-    kmutex_unlock(&vfs_lock);
+    vfs_list_mount_t* mount = kmalloc(sizeof(*mount));
+    if(mount == NULL) {
+      kmutex_unlock(&vfs_lock);
+      vfs_list_free_mounts(list.mounts);
+      return false;
+    }
+    memset(mount, 0, sizeof(*mount));
+    // Mount paths are bounded to 128 bytes, smaller than entry.name.
+    strcpy(mount->entry.name, name);
+    mount->entry.is_directory = true;
+    mount->next = list.mounts;
+    list.mounts = mount;
   }
+  kmutex_unlock(&vfs_lock);
 
+  bool ok = driver->list(fs_ctx, relative, vfs_list_driver_entry, &list);
+  if(ok && !list.stopped) {
+    for(vfs_list_mount_t* mount = list.mounts; mount != NULL; mount = mount->next) {
+      if(!iter(&mount->entry, context)) {
+        break;
+      }
+    }
+  }
+  vfs_list_free_mounts(list.mounts);
   return ok;
 }
 

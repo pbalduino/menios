@@ -1417,6 +1417,7 @@ HOST_TEST_SRCS = \
 	test/test_timer_dispatch.c \
 	test/test_tmpfs.c \
 	test/test_tsc.c \
+	test/test_vfs_list.c \
 	test/test_vfs_open_create.c \
 	test/test_vfs_open.c \
 	test/test_virtual_to_physical.c \

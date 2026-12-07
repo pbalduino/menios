@@ -15,7 +15,9 @@ def main():
     parser.add_argument("--image", type=Path, default=Path("menios.hdd"))
     parser.add_argument("--cpus", type=int, choices=(1, 2), default=2)
     parser.add_argument("--timeout", type=float, default=600)
-    parser.add_argument("--interactive-only", action="store_true", help="skip the guest script suite")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--interactive-only", action="store_true", help="skip the guest script suite")
+    mode.add_argument("--listings-only", action="store_true", help="check directory listings in a fresh snapshot")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--artifacts", type=Path)
     args = parser.parse_args()
@@ -106,6 +108,39 @@ def main():
                 qmp("qmp_capabilities")
                 wait_for(lambda t: "[mosh] entering main loop" in t or "[mosh] main entry" in t, "shell boot")
                 time.sleep(2)
+                if args.listings_only:
+                    def listing(path, label):
+                        start = len(log())
+                        begin, end = f"listing-{label}-begin", f"listing-{label}-end"
+                        line(f"/bin/echo {begin} > /dev/ttyS0")
+                        wait_for(lambda t: f"\n{begin}\n" in t[start:], label + " begin")
+                        line(f"ls {path} > /dev/ttyS0")
+                        line(f"/bin/echo {end} > /dev/ttyS0")
+                        text = wait_for(lambda t: f"\n{end}\n" in t[start:], label + " end")
+                        block = text[start:].split(f"\n{begin}\n", 1)[1].split(f"\n{end}\n", 1)[0]
+                        return re.findall(r"(?m)^([A-Za-z0-9_.-]+/?)$", block)
+
+                    root = listing("/", "root")
+                    for name in ("tmp/", "dev/", "proc/"):
+                        if root.count(name) != 1:
+                            raise AssertionError(f"Root mount entry {name}: {root}")
+                    if listing("/tmp", "empty-tmp"):
+                        raise AssertionError("Fresh tmpfs is not empty")
+                    line("touch /tmp/listing-fixture")
+                    if listing("/tmp/", "tmp") != ["listing-fixture"]:
+                        raise AssertionError("tmpfs listing contains unrelated entries")
+                    proc = listing("/proc", "proc")
+                    if set(proc) != {"meminfo", "heapinfo", "heap_profile", "devices"}:
+                        raise AssertionError(f"Unexpected procfs entries: {proc}")
+                    dev = listing("/dev", "dev")
+                    if not {"zero", "null", "tty0"}.issubset(dev) or {"tmp/", "dev/", "proc/"}.intersection(dev):
+                        raise AssertionError(f"Unexpected devfs entries: {dev}")
+                    capture("listings")
+                    qmp("quit")
+                    process.wait(timeout=5)
+                    print("PASS native root, tmpfs, procfs and devfs listings", flush=True)
+                    return
+
                 for index, suffix in enumerate(() if args.interactive_only else (" --negative", "", "")):
                     start = len(log())
                     line("/bin/shell_check run" + suffix + " > /dev/ttyS0")
