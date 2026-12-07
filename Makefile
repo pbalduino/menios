@@ -884,7 +884,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-vm-region test-ahci-dma
+	$(MAKE) test-vm-region test-ahci-dma test-scheduler
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -1406,3 +1406,15 @@ HOST_TEST_SRCS = \
 	test/test_virtual_to_physical.c \
 	test/test_vsprintk.c \
 	test/test_waitpid.c
+
+.PHONY: test-scheduler
+test-scheduler:
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		-ffunction-sections -fdata-sections test/test_scheduler.c test/unity.c -Wl,--gc-sections \
+		-o $(BUILD_DIR)/test/test_scheduler
+	$(BUILD_DIR)/test/test_scheduler
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-scheduler"
+endif

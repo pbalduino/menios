@@ -16,6 +16,9 @@ uint32_t inl(uint16_t port);
 
 void disable_interrupts();
 void enable_interrupts();
+uint64_t interrupts_save_disable(void);
+// Restore only the interrupt-enable bit saved by interrupts_save_disable.
+void interrupts_restore(uint64_t flags);
 void halt() __attribute__((noreturn));
 void noop();
 void outb(uint16_t port, uint8_t value);

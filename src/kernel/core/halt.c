@@ -19,6 +19,20 @@ void enable_interrupts() {
   asm("sti");
 }
 
+uint64_t interrupts_save_disable(void) {
+  uint64_t flags;
+  __asm__ volatile("pushfq; pop %0; cli" : "=r"(flags) :: "memory");
+  return flags;
+}
+
+void interrupts_restore(uint64_t flags) {
+  if(flags & (1ull << 9)) {
+    __asm__ volatile("sti" ::: "memory");
+  } else {
+    __asm__ volatile("cli" ::: "memory");
+  }
+}
+
 /**
  * Halts the system by disabling interrupts and entering an infinite loop.
  * This is the "Halt and Catch Fire" function, typically used for unrecoverable errors.

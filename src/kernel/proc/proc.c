@@ -1158,13 +1158,11 @@ void proc_mark_ready(proc_info_p proc) {
     return;
   }
 
+  uint64_t flags = interrupts_save_disable();
   if(proc->state == PROC_STATE_TERMINATED || proc->state == PROC_STATE_READY) {
+    interrupts_restore(flags);
     return;
   }
-
-  uint64_t flags;
-  __asm__ volatile("pushfq; pop %0" : "=r"(flags) :: "memory");
-  disable_interrupts();
 
   sleep_queue_remove(proc);
   proc->state = PROC_STATE_READY;
@@ -1174,9 +1172,7 @@ void proc_mark_ready(proc_info_p proc) {
 
   scheduler_actions |= SCHED_ACTION_FORCE;
 
-  if(flags & (1ull << 9)) {
-    enable_interrupts();
-  }
+  interrupts_restore(flags);
 }
 
 void proc_mark_stopped(proc_info_p proc, int signo) {
@@ -2064,10 +2060,12 @@ void proc_execute(proc_info_p proc) {
     return;
   }
 
+  uint64_t flags = interrupts_save_disable();
   proc->state = PROC_STATE_READY;
   proc->time_slice_remaining_us = proc->quantum_us;
   proc->last_dispatch_us = 0;
   ready_queue_push(proc);
+  interrupts_restore(flags);
   SCHED_TRACE("proc_execute: queued process %s (priority %u)\n", proc->name, proc->priority);
 }
 
