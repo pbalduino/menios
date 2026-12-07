@@ -8,16 +8,6 @@ Este documento lista pendências atuais. Itens já resolvidos e alegações que 
 
 As hipóteses ainda não reproduzidas estão identificadas como investigação. Evidências e validação dos itens retirados ficam registradas nos respectivos commits e testes de regressão.
 
-## Pontos a investigar — não classificados como bugs confirmados
-
-### 2.5 Cópia para usuário — validar a hipótese de desmapeamento concorrente
-
-**Arquivos:** `src/kernel/syscall/syscall.c`, `listdir_iter_callback()` e `syscall_listdir_handler()`; `src/kernel/proc/proc.c`, `proc_user_copy_out()` (linha 1952).
-
-O problema local descrito originalmente foi alterado: `listdir` já monta cada linha em buffer do kernel e usa `syscall_copy_to_user()`, inclusive para o terminador nulo. Não há mais o `memcpy` direto descrito no callback.
-
-A rotina compartilhada `proc_user_copy_out()` ainda valida/prepara o intervalo com `proc_user_touch_range()` e depois executa `memcpy`. O nome da rotina, por si só, não comprova proteção contra um desmapeamento concorrente. Antes de propor outra mudança, verificar se o modelo atual permite modificar o mesmo espaço de endereçamento entre essas operações e quais garantias de sincronização ou recuperação de fault existem. Sem essa análise e reprodução, não afirmar que o TOCTOU ocorre nem que a migração para o helper o eliminou completamente.
-
 ## Melhorias de desempenho e manutenção
 
 ### 3.4 FAT32 — custo elevado na resolução de colisões de nome curto
@@ -53,6 +43,5 @@ Processos do usuário podem sinalizar outros processos do usuário sem checagem 
 
 ## Ordem de trabalho
 
-1. Validar a hipótese **2.5** antes de classificá-las como bugs e implementar mudanças.
-2. Medir o custo de colisões FAT32 (**3.4**); tratar **2.6** e as demais melhorias de manutenção de forma incremental.
-3. Manter **2.4** fora da fila atual, junto com o suporte a múltiplos usuários.
+1. Medir o custo de colisões FAT32 (**3.4**); tratar **2.6** e as demais melhorias de manutenção de forma incremental.
+2. Manter **2.4** fora da fila atual, junto com o suporte a múltiplos usuários.
