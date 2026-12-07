@@ -615,8 +615,79 @@ void test_fat32_populate_path_info_rich_metadata(void) {
   fat32_test_env_destroy(&env);
 }
 
+static bool assert_listed_long_name(const fs_dir_entry_t* entry, void* context) {
+  TEST_ASSERT_EQUAL_STRING((const char*)context, entry->name);
+  return true;
+}
+
+static void check_lfn_crosses_cluster(size_t start_index, const char* name) {
+  fat32_test_env_t env;
+  fat32_test_env_init(&env, FAT32_TEST_CLUSTER_COUNT);
+  const size_t entries_per_cluster = env.fs.cluster_size_bytes / sizeof(fat32_dir_entry_raw_t);
+  uint8_t buffer[512] = {0};
+  fat32_dir_entry_raw_t* entries = (fat32_dir_entry_raw_t*)buffer;
+  for(size_t i = 0; i < start_index; i++) {
+    entries[i].name[0] = 0xE5;
+  }
+  TEST_ASSERT_TRUE(fat32_write_cluster(&env.fs, env.fs.root_cluster, buffer));
+  size_t total_entries = (strlen(name) + 12u) / 13u + 1u;
+  size_t cluster_count = (start_index + total_entries + 1u + entries_per_cluster - 1u) / entries_per_cluster;
+  uint32_t tail = env.fs.root_cluster;
+  for(size_t i = 1; i < cluster_count; i++) {
+    uint32_t next = fat32_allocate_cluster(&env.fs);
+    TEST_ASSERT_NOT_EQUAL(0, next);
+    fat32_set_fat_entry(&env.fs, tail, next);
+    tail = next;
+  }
+  size_t next_index = start_index;
+  write_directory_entry(&env, env.fs.root_cluster, &next_index, name, false, NULL);
+
+  fat32_dir_entry_info_t info;
+  TEST_ASSERT_TRUE(fat32_find_entry(&env.fs, env.fs.root_cluster, name, &info, false));
+  TEST_ASSERT_EQUAL_STRING(name, info.name);
+  size_t lfn_count = (strlen(name) + 12u) / 13u;
+  TEST_ASSERT_EQUAL_UINT(lfn_count, info.lfn_entries);
+  TEST_ASSERT_TRUE(fat32_iterate_directory(&env.fs, env.fs.root_cluster, assert_listed_long_name,
+                                          (void*)name, NULL, NULL, false));
+  char path[257];
+  path[0] = '/';
+  strcpy(path + 1, name);
+  TEST_ASSERT_EQUAL_INT(0, fat32_remove_file_path(&env.fs, path));
+  TEST_ASSERT_FALSE(fat32_find_entry(&env.fs, env.fs.root_cluster, name, &info, false));
+
+  uint32_t cluster = env.fs.root_cluster;
+  size_t index = start_index;
+  for(size_t i = 0; i <= lfn_count; i++) {
+    if(index == entries_per_cluster) {
+      cluster = fat32_get_fat_entry(&env.fs, cluster);
+      index = 0;
+    }
+    TEST_ASSERT_TRUE(fat32_read_cluster(&env.fs, cluster, buffer));
+    TEST_ASSERT_EQUAL_HEX8(0xE5, entries[index++].name[0]);
+  }
+  fat32_test_env_destroy(&env);
+}
+
+void test_lfn_segments_cross_cluster_boundary(void) {
+  check_lfn_crosses_cluster(15, "LongFileName123.txt");
+}
+
+void test_lfn_short_entry_starts_next_cluster(void) {
+  check_lfn_crosses_cluster(14, "LongFileName123.txt");
+}
+
+void test_maximum_lfn_crosses_three_clusters(void) {
+  char name[256];
+  memset(name, 'x', 255);
+  name[255] = '\0';
+  check_lfn_crosses_cluster(14, name);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_lfn_segments_cross_cluster_boundary);
+  RUN_TEST(test_lfn_short_entry_starts_next_cluster);
+  RUN_TEST(test_maximum_lfn_crosses_three_clusters);
   RUN_TEST(test_create_long_filename_file);
   RUN_TEST(test_create_directory_with_long_name);
   RUN_TEST(test_unique_short_name_generation);

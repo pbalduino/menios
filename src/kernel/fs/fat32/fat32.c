@@ -773,7 +773,8 @@ static bool fat32_split_path(const char* path,
     return false;
   }
 
-  char relative[256];
+  // A root path needs room for the slash, a 255-byte name, and the terminator.
+  char relative[257];
   size_t path_len = strlen(path);
   if(path_len == 0) {
     return false;
@@ -1777,6 +1778,10 @@ static bool fat32_iterate_directory(const fat32_fs_t* fs,
 
   uint32_t current_cluster = start_cluster;
   bool result = false;
+  // LFN entries and their short entry may span multiple directory clusters.
+  char lfn[256];
+  fat32_reset_lfn(lfn, sizeof(lfn));
+  size_t lfn_count = 0;
 
   while(current_cluster >= 2u && current_cluster < fs->max_cluster_index) {
     if(!fat32_read_cluster(fs, current_cluster, cluster_buffer)) {
@@ -1785,9 +1790,6 @@ static bool fat32_iterate_directory(const fat32_fs_t* fs,
 
     const fat32_dir_entry_raw_t* entry = (const fat32_dir_entry_raw_t*)cluster_buffer;
     size_t entries_per_cluster = fs->cluster_size_bytes / sizeof(fat32_dir_entry_raw_t);
-    char lfn[256];
-    fat32_reset_lfn(lfn, sizeof(lfn));
-    size_t lfn_count = 0;
 
     for(size_t idx = 0; idx < entries_per_cluster; idx++, entry++) {
       if(entry->name[0] == 0x00) {

@@ -10,14 +10,6 @@ As hipóteses ainda não reproduzidas estão identificadas como investigação. 
 
 ## Pontos a investigar — não classificados como bugs confirmados
 
-### N2. LFN — validar nomes longos atravessando limites de cluster
-
-**Arquivo:** `src/kernel/fs/fat32/fat32.c`, funções `fat32_iterate_directory()` e `fat32_remove_entry_internal()`.
-
-A alegação de arrays insuficientes do antigo item 1.6 foi descartada: um nome de 255 caracteres ocupa até 20 entradas LFN mais uma SFN, cabendo em `history[32]` e `targets[32]`. A remoção também verifica os limites antes de preencher os alvos.
-
-Permanece uma investigação distinta: em `fat32_iterate_directory()`, o nome LFN e o contador de entradas são reinicializados dentro do loop de clusters. É necessário verificar leitura, localização e remoção quando uma sequência LFN atravessa essa fronteira, incluindo nomes próximos de 255 caracteres. Essa hipótese não foi reproduzida nesta atualização e não justifica classificar o dimensionamento dos arrays como crítico.
-
 ### 2.5 Cópia para usuário — validar a hipótese de desmapeamento concorrente
 
 **Arquivos:** `src/kernel/syscall/syscall.c`, `listdir_iter_callback()` e `syscall_listdir_handler()`; `src/kernel/proc/proc.c`, `proc_user_copy_out()` (linha 1952).
@@ -61,6 +53,6 @@ Processos do usuário podem sinalizar outros processos do usuário sem checagem 
 
 ## Ordem de trabalho
 
-1. Validar as hipóteses **N2** e **2.5** antes de classificá-las como bugs e implementar mudanças.
+1. Validar a hipótese **2.5** antes de classificá-las como bugs e implementar mudanças.
 2. Medir o custo de colisões FAT32 (**3.4**); tratar **2.6** e as demais melhorias de manutenção de forma incremental.
 3. Manter **2.4** fora da fila atual, junto com o suporte a múltiplos usuários.
