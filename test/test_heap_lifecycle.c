@@ -1,0 +1,123 @@
+#include <unity.h>
+#include <string.h>
+
+// Use the real heap implementation; replace only physical mapping operations.
+#include "../src/kernel/mem/kmalloc.c"
+
+#define TEST_PAGES 16
+static unsigned char storage[TEST_PAGES * PAGE_SIZE] __attribute__((aligned(PAGE_SIZE)));
+static bool frames[TEST_PAGES];
+static phys_addr_t mappings[TEST_PAGES];
+static unsigned allocated_pages;
+static unsigned released_pages;
+static unsigned duplicate_releases;
+static proc_info_t test_process;
+proc_info_p current = &test_process;
+
+void memzero(void* ptr, uint64_t size) {
+  memset(ptr, 0, size);
+}
+
+phys_addr_t read_cr3(void) { return 0x1000; }
+
+phys_addr_t pmm_alloc_pages(size_t count) {
+  for(size_t start = 0; start + count <= TEST_PAGES; start++) {
+    bool available = true;
+    for(size_t i = 0; i < count; i++) {
+      if(frames[start + i]) {
+        available = false;
+      }
+    }
+    if(available) {
+      for(size_t i = 0; i < count; i++) {
+        frames[start + i] = true;
+      }
+      allocated_pages += count;
+      return (start + 1) * PAGE_SIZE;
+    }
+  }
+  return 0;
+}
+
+void pmm_free_pages(phys_addr_t base, size_t count) {
+  size_t start = base / PAGE_SIZE - 1;
+  TEST_ASSERT_TRUE(start + count <= TEST_PAGES);
+  for(size_t i = 0; i < count; i++) {
+    if(!frames[start + i]) {
+      duplicate_releases++;
+    }
+    frames[start + i] = false;
+    released_pages++;
+  }
+}
+
+bool pmm_map_page(virt_addr_t addr, phys_addr_t phys, bool writable, bool user) {
+  (void)writable;
+  (void)user;
+  size_t page = (addr - (uintptr_t)storage) / PAGE_SIZE;
+  TEST_ASSERT_LESS_THAN_UINT(TEST_PAGES, page);
+  TEST_ASSERT_EQUAL_HEX64(0, mappings[page]);
+  mappings[page] = phys;
+  return true;
+}
+
+bool pmm_remove_mapping_in_root(phys_addr_t root, virt_addr_t addr) {
+  (void)root;
+  size_t page = (addr - (uintptr_t)storage) / PAGE_SIZE;
+  TEST_ASSERT_LESS_THAN_UINT(TEST_PAGES, page);
+  if(mappings[page] == 0) {
+    return false;
+  }
+  mappings[page] = 0;
+  return true;
+}
+
+bool pmm_unmap_page_in_root(phys_addr_t root, virt_addr_t addr) {
+  size_t page = (addr - (uintptr_t)storage) / PAGE_SIZE;
+  TEST_ASSERT_LESS_THAN_UINT(TEST_PAGES, page);
+  phys_addr_t frame = mappings[page];
+  if(!pmm_remove_mapping_in_root(root, addr)) {
+    return false;
+  }
+  pmm_free_pages(frame, 1);
+  return true;
+}
+
+void setUp(void) {
+  memset(frames, 0, sizeof(frames));
+  memset(mappings, 0, sizeof(mappings));
+  memset(&test_process, 0, sizeof(test_process));
+  allocated_pages = released_pages = duplicate_releases = 0;
+  heap_initialize(storage, PAGE_SIZE);
+  // Supply writable host addresses for the kernel's normally high virtual heap.
+  heap_next_vaddr = (uintptr_t)storage + PAGE_SIZE;
+}
+
+void tearDown(void) {
+  TEST_ASSERT_EQUAL_UINT(0, duplicate_releases);
+}
+
+void test_descriptor_exhaustion_releases_frames_once_and_reuses_span(void) {
+  memset(heap_region_used, 1, sizeof(heap_region_used));
+  TEST_ASSERT_FALSE(heap_grow(2 * PAGE_SIZE));
+  TEST_ASSERT_EQUAL_UINT(2, allocated_pages);
+  TEST_ASSERT_EQUAL_UINT(2, released_pages);
+  TEST_ASSERT_EQUAL_UINT(0, duplicate_releases);
+  TEST_ASSERT_EQUAL_UINT(1, heap_get_stats().region_count);
+  TEST_ASSERT_NULL(heap->next);
+  TEST_ASSERT_EQUAL_HEX64(0, mappings[1]);
+  TEST_ASSERT_EQUAL_HEX64(0, mappings[2]);
+
+  memset(heap_region_used + 1, 0, sizeof(heap_region_used) - sizeof(heap_region_used[0]));
+  TEST_ASSERT_TRUE(heap_grow(2 * PAGE_SIZE));
+  TEST_ASSERT_EQUAL_PTR(storage + PAGE_SIZE, heap_tail);
+  TEST_ASSERT_EQUAL_UINT(2, heap_get_stats().region_count);
+  heap_release_region_if_unused(heap_tail);
+  TEST_ASSERT_EQUAL_UINT(allocated_pages, released_pages);
+}
+
+int main(void) {
+  UNITY_BEGIN();
+  RUN_TEST(test_descriptor_exhaustion_releases_frames_once_and_reuses_span);
+  return UNITY_END();
+}

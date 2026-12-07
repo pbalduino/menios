@@ -9,13 +9,6 @@ preserved where applicable. New findings use the `N` prefix.
 
 ## Confirmed corrections
 
-### N1. Descriptor exhaustion frees heap frames twice
-
-`heap_grow()` calls `heap_unmap_pages()` when region registration fails, then
-calls `pmm_free_pages()` on the same physical run. The unmap operation already
-frees each frame. Exhausting the descriptor pool can therefore corrupt physical
-page ownership. Keep one owner for rollback and test registration failure.
-
 ### N2. Coalescing crosses independently tracked heap regions
 
 `nodes_are_contiguous()` checks addresses only. A free tail in one region can

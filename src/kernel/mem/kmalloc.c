@@ -542,8 +542,7 @@ static bool heap_grow(size_t minimum_size) {
 
     heap_unmap_pages((virt_addr_t)node, page_count);
     heap_virtual_release((virt_addr_t)node, requested);
-
-    pmm_free_pages(phys_base, page_count);
+    // Unmapping already releases each frame through the PMM.
     return false;
   }
 
