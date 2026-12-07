@@ -116,7 +116,7 @@ A checagem de `active_calls == 0 && dispatch_depth == 0` e a posterior chamada a
 
 **Sugestão:** manter a checagem e o prune sob o mesmo lock/seção crítica.
 
-### 2.4 `kill()` (syscall) sem verificação de permissão/dono
+### 2.4 Adiado — permissões de `kill()` dependem do suporte a múltiplos usuários
 **Arquivo:** `src/kernel/syscall/syscall.c:2106-2139`
 
 ```c
@@ -128,9 +128,11 @@ int rc = proc_signal_send(target, signo);
 
 Qualquer processo pode enviar qualquer sinal (inclusive `SIGKILL`) a qualquer outro processo do usuário, sem checagem de dono/UID — único alvo protegido é o processo do próprio kernel.
 
-**Impacto:** hoje o sistema não tem múltiplos usuários, então o risco prático é baixo; mas é um ponto a não esquecer **antes** de introduzir qualquer noção de usuário/permissão, pois será uma escalada de privilégio óbvia (qualquer processo pode matar o shell de outro usuário, por exemplo).
+**Impacto atual:** o sistema opera com usuário único. Uma checagem de UID compartilhado por todos os processos não mudaria esse comportamento nem isolaria aplicações do mesmo usuário. A ausência de controle por dono deverá ser tratada antes de oferecer isolamento entre usuários.
 
-**Sugestão:** já deixar um TODO explícito linkado à futura feature de usuários, ou (se já fizer sentido) checar UID/grupo do processo de origem.
+**Decisão de prioridade (2026-12-07):** suporte a múltiplos usuários é uma feature *nice to have*, adiada e sem prazo. Este item sai da fila de correções de alta prioridade e fica vinculado ao [roadmap de múltiplos usuários](road/road_to_multiuser.md). A implementação futura deverá definir identidades, herança de credenciais e regras de autorização de sinais em conjunto. Não introduzir agora infraestrutura de usuários ou permissões para resolver este achado isoladamente.
+
+**Critério para retomada:** priorização explícita da feature de múltiplos usuários. Até lá, priorizar bugs confirmados de memória, integridade de dados e estabilidade. Uma eventual proteção especial para processos essenciais, como `init`, é uma decisão independente e não foi aprovada nesta atualização.
 
 ### 2.5 TOCTOU em cópia para buffer de usuário no `listdir`
 **Arquivo:** `src/kernel/syscall/syscall.c` (`listdir_iter_callback`, em torno de linhas 543-567, e linha ~1589)
@@ -189,6 +191,8 @@ Para transparência, estes achados foram levantados inicialmente mas **não se c
 ---
 
 ## Resumo de prioridade de correção
+
+**Diretriz atual:** priorizar bugs confirmados de memória, integridade de dados e estabilidade. O item 2.4 está adiado junto com o suporte opcional a múltiplos usuários, sem prazo e fora da fila atual de correções.
 
 1. **`vm_region_grow_down`/`grow_up`** (1.1) — **corrigido e coberto por testes de regressão**; removida também a liberação duplicada introduzida na primeira correção.
 2. **HPET com assinatura errada** (1.2) — bug trivial de digitar, fácil de corrigir, timer nunca funciona.
