@@ -1276,6 +1276,16 @@ static bool shell_expand_dollar(const char** cursor,
     return true;
   }
 
+  if(next == '?') {
+    char status[16];
+    format_signed_value(shell_last_status, status, sizeof(status));
+    if(!shell_append_text(output, capacity, out_index, status)) {
+      return false;
+    }
+    *cursor = ptr + 1;
+    return true;
+  }
+
   if(next == '{') {
     ptr++;
     while(*ptr != '\0' && *ptr != '}') {
@@ -2632,6 +2642,32 @@ static void init_segment(command_segment_t* segment) {
   }
 }
 
+static bool space_pipeline_operators(const char* line, char* expanded, size_t capacity) {
+  size_t idx = 0;
+  for(size_t i = 0; line[i] != '\0'; i++) {
+    char ch = line[i];
+    if(idx + 3 >= capacity) {
+      return false;
+    }
+    if(ch == '|' || ch == '<' || ch == '>') {
+      // Only an adjacent descriptor prefix belongs to a redirection. A numeric
+      // argument separated by whitespace must stay in argv (echo 7 > file).
+      bool prefix = ch == '>' && i > 0 &&
+                    ((line[i - 1] >= '0' && line[i - 1] <= '9') || line[i - 1] == '&') &&
+                    (i == 1 || line[i - 2] == ' ' || line[i - 2] == '\t' || line[i - 2] == '|');
+      if(!prefix) {
+        expanded[idx++] = ' ';
+      }
+      expanded[idx++] = ch;
+      expanded[idx++] = ' ';
+    } else {
+      expanded[idx++] = ch;
+    }
+  }
+  expanded[idx] = '\0';
+  return true;
+}
+
 static bool parse_command_segments(char* buffer, command_segment_t* segments, size_t* segment_count) {
   if(buffer == NULL || segments == NULL || segment_count == NULL) {
     return false;
@@ -2700,29 +2736,12 @@ static bool parse_command_segments(char* buffer, command_segment_t* segments, si
       continue;
     }
 
-    if(tok[0] == '>' && tok[1] == '\0') {
-      int target_fd = 1;
+    bool prefixed_output = (shell_is_digit(tok[0]) || tok[0] == '&') &&
+                           tok[1] == '>' && tok[2] == '\0';
+    if((tok[0] == '>' && tok[1] == '\0') || prefixed_output) {
+      bool both_streams = prefixed_output && tok[0] == '&';
+      int target_fd = prefixed_output && !both_streams ? tok[0] - '0' : 1;
       bool append = false;
-      bool both_streams = false;
-
-      if(i > 0) {
-        char* prev = tokens[i - 1];
-        if(prev != NULL && prev[0] != '\0') {
-          if(prev[0] >= '0' && prev[0] <= '9' && prev[1] == '\0') {
-            target_fd = prev[0] - '0';
-            if(current->argc > 0 && current->argv[current->argc - 1] == prev) {
-              current->argc--;
-              current->argv[current->argc] = NULL;
-            }
-          } else if(prev[0] == '&' && prev[1] == '\0') {
-            both_streams = true;
-            if(current->argc > 0 && current->argv[current->argc - 1] == prev) {
-              current->argc--;
-              current->argv[current->argc] = NULL;
-            }
-          }
-        }
-      }
 
       if(i + 1 < token_count && tokens[i + 1][0] == '>' && tokens[i + 1][1] == '\0') {
         append = true;
@@ -2843,19 +2862,11 @@ bool mosh_test_parse_pipeline(const char* line,
 
   strip_background_marker(working);
 
-  char expanded[MOSH_MAX_LINE_LENGTH * 3];
-  size_t idx = 0;
-  for(size_t i = 0; working[i] != '\0' && idx + 3 < sizeof(expanded); i++) {
-    char ch = working[i];
-    if(ch == '|' || ch == '<' || ch == '>') {
-      expanded[idx++] = ' ';
-      expanded[idx++] = ch;
-      expanded[idx++] = ' ';
-    } else {
-      expanded[idx++] = ch;
-    }
+  // Parsed argv/redirection pointers remain valid after this test helper returns.
+  static char expanded[MOSH_MAX_LINE_LENGTH * 3];
+  if(!space_pipeline_operators(working, expanded, sizeof(expanded))) {
+    return false;
   }
-  expanded[idx] = '\0';
 
   for(size_t i = 0; i < MOSH_MAX_SEGMENTS; i++) {
     init_segment(&segments[i]);
@@ -4656,8 +4667,18 @@ static bool handle_builtin(const char* raw_line, char* line, int* out_status) {
   }
 
   if(command_len == 4 && str_ncmp(command_start, "exit", 4) == 0) {
-    write_str(STDOUT_FILENO, "bye\n");
-    _exit(0);
+    int code = shell_last_status;
+    if(arguments[0] != '\0') {
+      char* end = NULL;
+      long value = strtol(arguments, &end, 10);
+      if(end == arguments || *skip_spaces(end) != '\0' || value < 0 || value > 255) {
+        write_str(STDERR_FILENO, "mosh: exit: expected a status from 0 to 255\n");
+        shell_finish_builtin_code(2, out_status);
+        return true;
+      }
+      code = (int)value;
+    }
+    _exit(code);
     return true;
   }
 
@@ -5203,6 +5224,80 @@ static void rtrim(char* text) {
   }
 }
 
+static int shell_run_script(const char* path) {
+  int fd = open(path, O_RDONLY);
+  if(fd < 0) {
+    write_str(STDERR_FILENO, "mosh: unable to open script\n");
+    return 1;
+  }
+  if(fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
+    close(fd);
+    return 1;
+  }
+  int result = 0;
+  char read_buf[128];
+  char line[MOSH_MAX_FUNCTION_BODY];
+  size_t line_len = 0;
+
+  while(true) {
+    ssize_t rc = read(fd, read_buf, sizeof(read_buf));
+    if(rc < 0 && errno == EINTR) {
+      continue;
+    }
+    if(rc < 0) {
+      close(fd);
+      return 1;
+    }
+    if(rc == 0) {
+      break;
+    }
+    for(ssize_t i = 0; i < rc; i++) {
+      char ch = read_buf[i];
+      if(ch == '\r') {
+        continue;
+      }
+      if(ch == '\n') {
+        if(line_len < sizeof(line)) {
+          line[line_len] = '\0';
+          rtrim(line);
+          char* trimmed = ltrim(line);
+          if(trimmed[0] != '\0' && trimmed[0] != '#') {
+            char command_buf[MOSH_MAX_FUNCTION_BODY];
+            str_copy(command_buf, sizeof(command_buf), trimmed);
+            launch_command(command_buf);
+            result = shell_last_status;
+          }
+        }
+        line_len = 0;
+        continue;
+      }
+
+      if(line_len + 1 < sizeof(line)) {
+        line[line_len++] = ch;
+      } else {
+        write_str(STDERR_FILENO, "mosh: script line too long\n");
+        close(fd);
+        return 2;
+      }
+    }
+  }
+
+  if(line_len > 0) {
+    line[line_len] = '\0';
+    rtrim(line);
+    char* trimmed = ltrim(line);
+    if(trimmed[0] != '\0' && trimmed[0] != '#') {
+      char command_buf[MOSH_MAX_FUNCTION_BODY];
+      str_copy(command_buf, sizeof(command_buf), trimmed);
+      launch_command(command_buf);
+      result = shell_last_status;
+    }
+  }
+
+  close(fd);
+  return result;
+}
+
 static void shell_run_startup_script(void) {
   char home_resolved[MOSH_MAX_PATH];
   const char* home = env_get("HOME");
@@ -5220,65 +5315,10 @@ static void shell_run_startup_script(void) {
   }
 
   int fd = open(script_path, O_RDONLY);
-  if(fd < 0) {
-    return;
+  if(fd >= 0) {
+    close(fd);
+    (void)shell_run_script(script_path);
   }
-
-  char read_buf[128];
-  char line[MOSH_MAX_FUNCTION_BODY];
-  size_t line_len = 0;
-  bool discard = false;
-
-  while(true) {
-    ssize_t rc = read(fd, read_buf, sizeof(read_buf));
-    if(rc <= 0) {
-      break;
-    }
-    for(ssize_t i = 0; i < rc; i++) {
-      char ch = read_buf[i];
-      if(ch == '\r') {
-        continue;
-      }
-      if(ch == '\n') {
-        if(!discard && line_len < sizeof(line)) {
-          line[line_len] = '\0';
-          rtrim(line);
-          char* trimmed = ltrim(line);
-          if(trimmed[0] != '\0' && trimmed[0] != '#') {
-            char command_buf[MOSH_MAX_FUNCTION_BODY];
-            str_copy(command_buf, sizeof(command_buf), trimmed);
-            launch_command(command_buf);
-          }
-        }
-        line_len = 0;
-        discard = false;
-        continue;
-      }
-
-      if(discard) {
-        continue;
-      }
-
-      if(line_len + 1 < sizeof(line)) {
-        line[line_len++] = ch;
-      } else {
-        discard = true;
-      }
-    }
-  }
-
-  if(!discard && line_len > 0) {
-    line[line_len] = '\0';
-    rtrim(line);
-    char* trimmed = ltrim(line);
-    if(trimmed[0] != '\0' && trimmed[0] != '#') {
-      char command_buf[MOSH_MAX_FUNCTION_BODY];
-      str_copy(command_buf, sizeof(command_buf), trimmed);
-      launch_command(command_buf);
-    }
-  }
-
-  close(fd);
 }
 
 static size_t split_sequence(char* line, char* parts[], sequence_op_t ops[], size_t max_parts) {
@@ -5364,18 +5404,9 @@ static int launch_pipeline(char* line) {
   }
 
   char expanded[MOSH_MAX_LINE_LENGTH * 3];
-  size_t idx = 0;
-  for(size_t i = 0; line[i] != '\0' && idx + 3 < sizeof(expanded); i++) {
-    char ch = line[i];
-    if(ch == '|' || ch == '<' || ch == '>') {
-      expanded[idx++] = ' ';
-      expanded[idx++] = ch;
-      expanded[idx++] = ' ';
-    } else {
-      expanded[idx++] = ch;
-    }
+  if(!space_pipeline_operators(line, expanded, sizeof(expanded))) {
+    return encode_raw_status_from_code(1);
   }
-  expanded[idx] = '\0';
 
   size_t segment_count = 0;
   if(!parse_command_segments(expanded, segments, &segment_count)) {
@@ -5671,6 +5702,22 @@ int main(int argc, char** argv, char** envp) {
   env_set("PWD", current_directory);
   shell_install_signal_handlers();
   history_reset();
+  if(argc == 3 && str_eq(argv[1], "-c")) {
+    char command[MOSH_MAX_FUNCTION_BODY];
+    if(str_len(argv[2]) >= sizeof(command)) {
+      return 2;
+    }
+    str_copy(command, sizeof(command), argv[2]);
+    launch_command(command);
+    return shell_last_status;
+  }
+  if(argc == 2) {
+    return shell_run_script(argv[1]);
+  }
+  if(argc != 1) {
+    write_str(STDERR_FILENO, "usage: mosh [script | -c command]\n");
+    return 2;
+  }
   shell_run_startup_script();
   shell_loop();
   return 0;

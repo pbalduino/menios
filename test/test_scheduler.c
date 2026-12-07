@@ -4,6 +4,7 @@
 
 // Exercise the real scheduler, including its private queue operations.
 #include "../src/kernel/proc/proc.c"
+#include "../src/kernel/proc/kcondvar.c"
 
 static bool irq_enabled;
 static unsigned irq_saves;
@@ -384,8 +385,31 @@ void test_initial_switch_frame_matches_assembly_and_c_stack_alignment(void) {
   scheduler_cleanup_process(proc);
 }
 
+void test_condvar_broadcast_enqueues_all_waiters_once(void) {
+  kcondvar_t cv;
+  kcondvar_init(&cv);
+  first.state = second.state = PROC_STATE_WAITING;
+  kcondvar_wait_node_t* one = kmalloc(sizeof(*one));
+  kcondvar_wait_node_t* two = kmalloc(sizeof(*two));
+  one->proc = &first;
+  two->proc = &second;
+  kcondvar_enqueue(&cv, one);
+  kcondvar_enqueue(&cv, two);
+  kcondvar_broadcast(&cv);
+  TEST_ASSERT_NULL(cv.waiters_head);
+  TEST_ASSERT_NULL(cv.waiters_tail);
+  TEST_ASSERT_EQUAL_PTR(&first, ready_queue_pop_highest());
+  TEST_ASSERT_EQUAL_PTR(&second, ready_queue_pop_highest());
+  TEST_ASSERT_NULL(ready_queue_pop_highest());
+  TEST_ASSERT_EQUAL_INT(PROC_STATE_READY, first.state);
+  TEST_ASSERT_EQUAL_INT(PROC_STATE_READY, second.state);
+  kcondvar_broadcast(&cv);
+  TEST_ASSERT_NULL(ready_queue_pop_highest());
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_condvar_broadcast_enqueues_all_waiters_once);
   RUN_TEST(test_initial_switch_frame_matches_assembly_and_c_stack_alignment);
   RUN_TEST(test_switch_to_same_process_preserves_kernel_interrupt_and_user_frame);
   RUN_TEST(test_resumed_switch_returns_its_callers_frame_without_repairing_saved_registers);

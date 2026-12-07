@@ -1,0 +1,80 @@
+# Run with /bin/shell_check run; the supervisor owns and cleans SHELL_TEST_PREFIX.
+# Mosh accepts one command/compound command per line (not POSIX shell syntax).
+/bin/true
+/bin/shell_check record external-true $?
+/bin/false
+/bin/shell_check status 1 $?
+/bin/shell_check record external-false $?
+true
+/bin/shell_check record path-search $?
+cd /tmp
+pwd
+/bin/shell_check record pwd-builtin $?
+/bin/shell_check env PWD /tmp
+/bin/shell_check record cd-directory $?
+export MENIOS_SHELL_TEST=hello
+/bin/shell_check env MENIOS_SHELL_TEST hello
+/bin/shell_check record export-inheritance $?
+env > $SHELL_TEST_PREFIX-out
+/bin/shell_check contains $SHELL_TEST_PREFIX-out MENIOS_SHELL_TEST=hello
+/bin/shell_check record env-utility $?
+unset MENIOS_SHELL_TEST
+/bin/shell_check absent MENIOS_SHELL_TEST
+/bin/shell_check record unset-inheritance $?
+echo builtin
+/bin/shell_check record echo-builtin $?
+/bin/echo first > $SHELL_TEST_PREFIX-input
+/bin/cat < $SHELL_TEST_PREFIX-input > $SHELL_TEST_PREFIX-out
+/bin/shell_check file $SHELL_TEST_PREFIX-out first
+/bin/shell_check record input-output-redirection $?
+/bin/echo appended >> $SHELL_TEST_PREFIX-input
+/bin/shell_check contains $SHELL_TEST_PREFIX-input appended
+/bin/shell_check record append-redirection $?
+/bin/echo piped | /bin/cat | /bin/cat > $SHELL_TEST_PREFIX-out
+/bin/shell_check file $SHELL_TEST_PREFIX-out piped
+/bin/shell_check record multiple-pipes $?
+/bin/false && /bin/echo wrong > $SHELL_TEST_PREFIX-out
+/bin/shell_check file $SHELL_TEST_PREFIX-out piped
+/bin/shell_check record and-short-circuit $?
+/bin/true || /bin/echo wrong > $SHELL_TEST_PREFIX-out
+/bin/shell_check file $SHELL_TEST_PREFIX-out piped
+/bin/shell_check record or-short-circuit $?
+/bin/false || /bin/echo recovered > $SHELL_TEST_PREFIX-out
+/bin/shell_check file $SHELL_TEST_PREFIX-out recovered
+/bin/shell_check record or-recovery $?
+/bin/shell_check streams > $SHELL_TEST_PREFIX-out 2> $SHELL_TEST_PREFIX-err
+/bin/shell_check file $SHELL_TEST_PREFIX-out stdout-marker
+/bin/shell_check record stdout-redirection $?
+/bin/shell_check contains $SHELL_TEST_PREFIX-err stderr-marker
+/bin/shell_check record stderr-redirection $?
+/bin/shell_check streams > $SHELL_TEST_PREFIX-out 2>&1
+/bin/shell_check contains $SHELL_TEST_PREFIX-out stderr-marker
+/bin/shell_check record fd-duplication $?
+touch $SHELL_TEST_PREFIX-empty
+/bin/shell_check empty $SHELL_TEST_PREFIX-empty
+/bin/shell_check record touch-empty $?
+ls > $SHELL_TEST_PREFIX-out
+/bin/shell_check listing $SHELL_TEST_PREFIX-out $SHELL_TEST_PREFIX-empty
+/bin/shell_check record ls-utility $?
+ps > $SHELL_TEST_PREFIX-out
+/bin/shell_check contains $SHELL_TEST_PREFIX-out mosh
+/bin/shell_check record ps-utility $?
+help
+/bin/shell_check record help-builtin $?
+/bin/echo exit 7 > $SHELL_TEST_PREFIX-child.mosh
+/bin/mosh $SHELL_TEST_PREFIX-child.mosh
+/bin/shell_check status 7 $?
+/bin/shell_check record script-exit-status $?
+/bin/echo /bin/false > $SHELL_TEST_PREFIX-child.mosh
+/bin/mosh $SHELL_TEST_PREFIX-child.mosh
+/bin/shell_check status 1 $?
+/bin/shell_check record script-last-status $?
+/bin/shell_check kill-utility
+/bin/shell_check record kill-utility $?
+/bin/shell_check devices
+/bin/shell_check record zero-null-io $?
+/bin/shell_check exec-signals
+/bin/shell_check record exec-signal-dispositions $?
+/bin/shell_check status 0 $SHELL_TEST_NEGATIVE
+/bin/shell_check record negative-control $?
+/bin/shell_check summary

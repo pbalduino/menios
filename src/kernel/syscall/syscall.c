@@ -1523,15 +1523,15 @@ static uint64_t syscall_waitpid_handler(syscall_frame_t* frame) {
       return frame->rax;
     }
 
-    caller->waitpid_waiting = true;
-    caller->waitpid_target = (pid <= 0) ? -1 : pid;
-
     if(nonblock) {
-      caller->state = PROC_STATE_WAITING;
+      caller->waitpid_waiting = false;
+      caller->waitpid_target = -1;
       frame->rax = 0;
       return frame->rax;
     }
 
+    caller->waitpid_waiting = true;
+    caller->waitpid_target = (pid <= 0) ? -1 : pid;
     caller->state = PROC_STATE_WAITING;
     proc_request_block();
     do {
@@ -1967,6 +1967,8 @@ static char proc_state_code(proc_state_t state) {
   switch(state) {
     case PROC_STATE_RUNNING:
       return 'R';
+    case PROC_STATE_STOPPED:
+      return 'T';
     case PROC_STATE_READY:
       return 'R';
     case PROC_STATE_WAITING:

@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Exercise the guest suite and interactive Mosh paths in a disposable QEMU boot."""
+import argparse
+import json
+from pathlib import Path
+import re
+import socket
+import subprocess
+import tempfile
+import time
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--image", type=Path, default=Path("menios.hdd"))
+    parser.add_argument("--cpus", type=int, choices=(1, 2), default=2)
+    parser.add_argument("--timeout", type=float, default=600)
+    parser.add_argument("--interactive-only", action="store_true", help="skip the guest script suite")
+    parser.add_argument("--qemu", default="qemu-system-x86_64")
+    parser.add_argument("--artifacts", type=Path)
+    args = parser.parse_args()
+    out = args.artifacts or Path(tempfile.mkdtemp(prefix="menios-shell-"))
+    out = out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    print(f"Artifacts: {out}", flush=True)
+    serial = out / "serial.log"
+    case_count = sum(line.startswith("/bin/shell_check record ")
+                     for line in Path(__file__).with_name("shell_validation.mosh").read_text().splitlines())
+    # Keep the socket short even if the artifact directory is deeply nested.
+    with tempfile.TemporaryDirectory(prefix="menios-qmp-") as sockets:
+        qmp_path = Path(sockets) / "qmp.sock"
+        command = [args.qemu, "-smp", str(args.cpus), "-M", "q35,hpet=on", "-m", "2G",
+                   "-vga", "std", "-no-reboot", "-snapshot", "-display", "none", "-monitor", "none",
+                   "-device", "ahci,id=ahci", "-device", "ide-hd,drive=hd0,bus=ahci.0",
+                   "-drive", f"file={args.image.resolve()},format=raw,if=none,id=hd0",
+                   "-serial", f"file:{serial}", "-qmp", f"unix:{qmp_path},server=on,wait=off",
+                   "-rtc", "base=utc,clock=host"]
+        with (out / "qemu.stderr").open("w") as errors:
+            process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors)
+            connection = None
+            try:
+                deadline = time.monotonic() + 10
+                while not qmp_path.exists():
+                    if process.poll() is not None or time.monotonic() > deadline:
+                        raise RuntimeError("QEMU did not create its QMP socket")
+                    time.sleep(.1)
+                connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                connection.settimeout(10)
+                connection.connect(str(qmp_path))
+                stream = connection.makefile("rwb", buffering=0)
+                stream.readline()
+
+                def qmp(name, arguments=None):
+                    request = {"execute": name}
+                    if arguments is not None:
+                        request["arguments"] = arguments
+                    stream.write((json.dumps(request) + "\n").encode())
+                    while True:
+                        response = json.loads(stream.readline())
+                        if "return" in response:
+                            return response["return"]
+                        if "error" in response:
+                            raise RuntimeError(response["error"])
+
+                def hmp(text):
+                    return qmp("human-monitor-command", {"command-line": text})
+
+                def log():
+                    return serial.read_text(errors="replace") if serial.exists() else ""
+
+                def wait_for(predicate, description):
+                    deadline = time.monotonic() + args.timeout
+                    while time.monotonic() < deadline:
+                        text = log()
+                        if re.search(r"User page fault|Page fault caught|General protection|panic|System halted", text, re.I):
+                            raise AssertionError("Guest exception; see serial.log")
+                        if predicate(text):
+                            return text
+                        if process.poll() is not None:
+                            raise RuntimeError("QEMU exited before " + description)
+                        time.sleep(.2)
+                    raise TimeoutError(description)
+
+                def key(name):
+                    hmp("sendkey " + name + " 40")
+                    time.sleep(.07)
+
+                def type_text(text):
+                    keys = {" ": "spc", "/": "slash", "_": "shift-minus", "-": "minus",
+                            ">": "shift-dot", "|": "shift-backslash", ".": "dot"}
+                    for char in text:
+                        key("shift-" + char.lower() if char.isupper() else keys.get(char, char))
+
+                def line(text):
+                    type_text(text)
+                    key("ret")
+
+                def capture(name):
+                    qmp("stop")
+                    try:
+                        qmp("screendump", {"filename": str(out / (name + ".ppm"))})
+                        (out / (name + "-lapic.txt")).write_text(hmp("info lapic"))
+                    finally:
+                        qmp("cont")
+
+                qmp("qmp_capabilities")
+                wait_for(lambda t: "[mosh] entering main loop" in t or "[mosh] main entry" in t, "shell boot")
+                time.sleep(2)
+                for index, suffix in enumerate(() if args.interactive_only else (" --negative", "", "")):
+                    start = len(log())
+                    line("/bin/shell_check run" + suffix + " > /dev/ttyS0")
+                    expected = 1 if suffix else 0
+                    text = wait_for(lambda t: "SHELL_SUITE_EXIT=" in t[start:], f"guest suite {index + 1}")
+                    exits = re.findall(r"SHELL_SUITE_EXIT=(\d+)", text[start:])
+                    if not exits or int(exits[-1]) != expected:
+                        raise AssertionError(f"Unexpected suite exit: {exits}, expected {expected}")
+                    summaries = re.findall(r"SHELL_SUITE passed=(\d+) failed=(\d+) total=(\d+)", text[start:])
+                    if not summaries or tuple(map(int, summaries[-1])) != (case_count - expected, expected, case_count):
+                        raise AssertionError(f"Unexpected suite summary: {summaries}")
+                    capture(f"suite-{index + 1}")
+                    print(f"PASS guest suite {index + 1} (expected exit {expected})", flush=True)
+
+                # Real line editor: PATH completion and history, via keyboard events.
+                start = len(log())
+                type_text("ec")
+                key("tab")
+                line(" completion-marker > /dev/ttyS0")
+                wait_for(lambda t: "\ncompletion-marker\n" in t[start:], "PATH completion")
+                start = len(log())
+                key("up")
+                key("ret")
+                wait_for(lambda t: "\ncompletion-marker\n" in t[start:], "history recall")
+                print("PASS PATH completion and history", flush=True)
+
+                start = len(log())
+                line("cat /dev/zero")
+                text = wait_for(lambda t: "path=/dev/zero" in t[start:], "continuous zero reads")
+                pid = re.findall(r"syscall_open: pid=(\d+) path=/dev/zero", text[start:])[-1]
+                reads = f"syscall_read: pid={pid} fd=3 rc=512"
+                wait_for(lambda t: t[start:].count(reads) >= 20, "zero reads before Ctrl+Z")
+                key("ctrl-z")
+                time.sleep(2)
+                stopped_start = len(log())
+                line("ps > /dev/ttyS0")
+                wait_for(lambda t: re.search(rf"(?m)^\s*{pid}\s+T\s+cat\s*$", t[stopped_start:]), "stopped cat in ps")
+                capture("stopped")
+                line("jobs")
+                line("bg")
+                baseline = log().count(reads)
+                wait_for(lambda t: t.count(reads) >= baseline + 20, "bg resumes reads")
+                line("fg")
+                time.sleep(1)
+                key("ctrl-c")
+                wait_for(lambda t: "Process cat exited with status 2" in t[start:], "SIGINT termination")
+                start = len(log())
+                line("/bin/echo interactive-ok > /dev/ttyS0")
+                wait_for(lambda t: "\ninteractive-ok\n" in t[start:], "shell recovery")
+                capture("interactive")
+                print("PASS Ctrl+Z, jobs, bg, fg, Ctrl+C and shell recovery", flush=True)
+                qmp("quit")
+                process.wait(timeout=5)
+            finally:
+                if connection is not None:
+                    connection.close()
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+    print("PASS native shell validation", flush=True)
+
+
+if __name__ == "__main__":
+    main()

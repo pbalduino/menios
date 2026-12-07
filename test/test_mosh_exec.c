@@ -412,6 +412,20 @@ void test_parse_redirects_stdout_append(void) {
   TEST_ASSERT_EQUAL_STRING("out.log", segments[0].redirect_out);
 }
 
+void test_parse_keeps_numeric_arguments_before_spaced_redirection(void) {
+  size_t count = 0;
+  command_segment_t* segments = allocate_segments(&count);
+  TEST_ASSERT_TRUE(mosh_test_parse_pipeline("echo exit 7 > script", segments, &count));
+  TEST_ASSERT_EQUAL_UINT32(3, segments[0].argc);
+  TEST_ASSERT_EQUAL_STRING("7", segments[0].argv[2]);
+  TEST_ASSERT_EQUAL_STRING("script", segments[0].redirect_out);
+  TEST_ASSERT_NULL(segments[0].redirect_err);
+  TEST_ASSERT_TRUE(mosh_test_parse_pipeline("echo 2 >> out", segments, &count));
+  TEST_ASSERT_EQUAL_UINT32(2, segments[0].argc);
+  TEST_ASSERT_EQUAL_STRING("2", segments[0].argv[1]);
+  TEST_ASSERT_TRUE(segments[0].redirect_out_append);
+}
+
 void test_parse_redirects_stderr_append(void) {
   size_t count = 0;
   command_segment_t* segments = allocate_segments(&count);
@@ -476,13 +490,29 @@ void test_unset_removes_environment_entry(void) {
   TEST_ASSERT_NULL(env_get("PATH"));
 }
 
+void test_status_expansion_reports_last_command_result(void) {
+  char expanded[32];
+  run_launch_command("__test_failure");
+  TEST_ASSERT_TRUE(shell_expand_variables("status=$?", expanded, sizeof(expanded)));
+  TEST_ASSERT_EQUAL_STRING("status=1", expanded);
+  run_launch_command("__test_success");
+  TEST_ASSERT_TRUE(shell_expand_variables("$?", expanded, sizeof(expanded)));
+  TEST_ASSERT_EQUAL_STRING("0", expanded);
+  shell_set_status_from_raw(SIGINT);
+  TEST_ASSERT_TRUE(shell_expand_variables("$?", expanded, sizeof(expanded)));
+  TEST_ASSERT_EQUAL_STRING("130", expanded);
+  TEST_ASSERT_FALSE(shell_expand_variables("$?", expanded, 3));
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_status_expansion_reports_last_command_result);
 
   RUN_TEST(test_if_executes_then_branch);
   RUN_TEST(test_if_executes_else_branch);
   RUN_TEST(test_parse_redirects_stderr_to_file);
   RUN_TEST(test_parse_redirects_stdout_append);
+  RUN_TEST(test_parse_keeps_numeric_arguments_before_spaced_redirection);
   RUN_TEST(test_parse_redirects_stderr_append);
   RUN_TEST(test_parse_redirects_stderr_to_stdout);
   RUN_TEST(test_parse_redirects_stdout_to_stderr);

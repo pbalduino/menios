@@ -5,6 +5,7 @@
 
 #include <kernel/signal.h>
 #include <kernel/proc.h>
+#include <kernel/syscall.h>
 #include <menios/signal_frame.h>
 #include <sys/wait.h>
 
@@ -299,8 +300,27 @@ void test_proc_waitpid_reports_continued_status(void) {
   TEST_ASSERT_FALSE(child.continued_pending);
 }
 
+void test_waitpid_nonblocking_keeps_caller_runnable(void) {
+  proc_info_t child = { .pid = 1234, .state = PROC_STATE_STOPPED };
+  proc.first_child = &child;
+  proc.state = PROC_STATE_RUNNING;
+  current = &proc;
+  syscall_initialize();
+  for(unsigned i = 0; i < 2; i++) {
+    syscall_frame_t frame = { .rax = SYS_WAITPID, .rdi = child.pid,
+                              .rdx = WNOHANG | WUNTRACED | WCONTINUED };
+    syscall_dispatch(&frame);
+    TEST_ASSERT_EQUAL_INT64(0, frame.rax);
+    TEST_ASSERT_EQUAL_INT(PROC_STATE_RUNNING, proc.state);
+    TEST_ASSERT_FALSE(proc.waitpid_waiting);
+    TEST_ASSERT_EQUAL_INT(-1, proc.waitpid_target);
+    child.state = PROC_STATE_RUNNING;
+  }
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_waitpid_nonblocking_keeps_caller_runnable);
   RUN_TEST(test_signal_enqueue_and_dequeue);
   RUN_TEST(test_blocked_signal_stays_pending);
   RUN_TEST(test_signal_state_copy_inherits_handlers);

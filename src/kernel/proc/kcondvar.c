@@ -117,8 +117,12 @@ void kcondvar_broadcast(kcondvar_t* cv) {
 
   while(node != NULL) {
     if(node->proc != NULL) {
-      node->proc->state = PROC_STATE_READY;
-      proc_mark_ready(node->proc);
+      if(node->proc == current) {
+        node->proc->state = PROC_STATE_RUNNING;
+      } else {
+        // proc_mark_ready owns both the state transition and queue insertion.
+        proc_mark_ready(node->proc);
+      }
     }
     kfree(node);
 
