@@ -60,6 +60,7 @@
 #include <kernel/tsc.h>
 #include <kernel/syscall.h>
 #include <kernel/user_mode.h>
+#include <kernel/netdev.h>
 #include <kernel/workqueue.h>
 #include <kernel/drivers/input/ps2kb.h>
 #include <kernel/fs/vfs/vfs.h>
@@ -189,6 +190,7 @@ void _start() {
   workqueue_start();
 
   hardware_initialize();
+  netdev_selftest_start();
 
   user_init_launch();
 

@@ -81,9 +81,10 @@ void test_waitpid_nonblocking_pending_child(void) {
   run_waitpid();
 
   TEST_ASSERT_EQUAL_UINT64(0, frame.rax);
-  TEST_ASSERT_TRUE(parent_proc.waitpid_waiting);
-  TEST_ASSERT_EQUAL_INT(child_proc.pid, parent_proc.waitpid_target);
-  TEST_ASSERT_EQUAL(PROC_STATE_WAITING, parent_proc.state);
+  // WNOHANG reports no result without enrolling the caller as a sleeping waiter.
+  TEST_ASSERT_FALSE(parent_proc.waitpid_waiting);
+  TEST_ASSERT_EQUAL_INT(-1, parent_proc.waitpid_target);
+  TEST_ASSERT_EQUAL(PROC_STATE_RUNNING, parent_proc.state);
   TEST_ASSERT_EQUAL(old_children, parent_proc.children_count);
   TEST_ASSERT_EQUAL_PTR(old_first_child, parent_proc.first_child);
   TEST_ASSERT_EQUAL_INT(0, status_slot);

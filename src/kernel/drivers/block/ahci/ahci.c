@@ -193,6 +193,7 @@ static void ahci_register_controller(uint16_t segment,
                                      uint8_t irq_pin);
 static void ahci_controller_configure(ahci_controller_t* controller);
 static bool ahci_controller_enable_interrupts(ahci_controller_t* controller);
+static bool ahci_controller_interrupt(void* ctx);
 static void ahci_controller_discover_ports(ahci_controller_t* controller);
 static void ahci_port_initialize(ahci_port_t* port, ahci_controller_t* controller, uint8_t index);
 static bool ahci_port_configure_dma(ahci_port_t* port);
@@ -300,7 +301,9 @@ static bool ahci_controller_enable_interrupts(ahci_controller_t* controller) {
   }
 
   if(!controller->irq_configured) {
-    if(!apic_configure_irq(controller->gsi, ISR_AHCI, true, true)) {
+    irq_config_t config = {.level_triggered = true, .active_low = true};
+    if(irq_register(controller->gsi, ahci_controller_interrupt, controller, &config,
+                    &controller->irq_handle) != 0) {
       serial_printf("ahci: controller %04x:%02x:%02x.%u failed to route IRQ (GSI %u)\n",
                     controller->segment,
                     controller->bus,
@@ -318,11 +321,10 @@ static bool ahci_controller_enable_interrupts(ahci_controller_t* controller) {
   hba->ghc = ghc;
 
 #if AHCI_VERBOSE_LOG
-  serial_printf("ahci: controller %02x:%02x.%u interrupts routed on vector 0x%02x (GSI %u)\n",
+  serial_printf("ahci: controller %02x:%02x.%u interrupts registered on shared GSI %u\n",
                 controller->bus,
                 controller->device,
                 controller->function,
-                ISR_AHCI,
                 controller->gsi);
 #endif
   return true;
@@ -1013,61 +1015,40 @@ static bool ahci_port_flush(block_device_t* device) {
   return true;
 }
 
+static bool ahci_controller_interrupt(void* ctx) {
+  ahci_controller_t* controller = ctx;
+  if(!controller->irq_configured || controller->abar == NULL) {
+    return false;
+  }
+  volatile ahci_hba_mem_t* hba = (volatile ahci_hba_mem_t*)controller->abar;
+  uint32_t pending = hba->is;
+  if(pending == 0) {
+    return false;
+  }
+
+  uint32_t active_ports = pending & hba->pi;
+  for(uint32_t port_index = 0; port_index < AHCI_MAX_PORTS; port_index++) {
+    if(((active_ports >> port_index) & 1u) == 0) {
+      continue;
+    }
+    volatile ahci_hba_port_t* regs = &hba->ports[port_index];
+    uint32_t port_pending = regs->is;
+    if(port_pending & HBA_PxIS_TFES) {
+      regs->serr = regs->serr;
+    }
+    regs->is = port_pending;
+  }
+  hba->is = pending;
+  // The shared dispatcher acknowledges PIC/APIC exactly once for all subscribers.
+  return true;
+}
+
 void ahci_irq_handler(void) {
-  bool serviced = false;
-
+  // Retain the legacy IDT entry point; new controllers use irq_register above.
   for(ahci_controller_t* controller = controllers_head; controller != NULL; controller = controller->next) {
-    if(!controller->irq_configured || controller->abar == NULL) {
-      continue;
-    }
-
-    volatile ahci_hba_mem_t* hba = (volatile ahci_hba_mem_t*)controller->abar;
-    uint32_t pending = hba->is;
-    if(pending == 0) {
-      continue;
-    }
-
-    serviced = true;
-    hba->is = pending;
-
-    uint32_t implemented = hba->pi;
-    uint32_t active_ports = pending & implemented;
-    for(uint32_t port_index = 0; port_index < AHCI_MAX_PORTS; port_index++) {
-      if(((active_ports >> port_index) & 0x1u) == 0) {
-        continue;
-      }
-
-      ahci_port_t* port = controller->ports ? &controller->ports[port_index] : NULL;
-      volatile ahci_hba_port_t* regs = &hba->ports[port_index];
-      uint32_t port_pending = regs->is;
-      if(port_pending != 0) {
-        regs->is = port_pending;
-      }
-
-      if(port_pending & HBA_PxIS_TFES) {
-        regs->serr = regs->serr;
-      }
-
-      if(port != NULL && port->registered && (port_pending != 0)) {
-#if AHCI_VERBOSE_LOG
-        serial_printf("ahci: irq ctrl %02x:%02x.%u port %u pending=0x%08x\n",
-                      controller->bus,
-                      controller->device,
-                      controller->function,
-                      port_index,
-                      port_pending);
-#endif
-      }
-    }
+    ahci_controller_interrupt(controller);
   }
-
   apic_send_eoi();
-
-#if AHCI_VERBOSE_LOG
-  if(!serviced) {
-    serial_printf("ahci: spurious interrupt (no controller reported pending bits)\n");
-  }
-#endif
 }
 
 void ahci_initialize(void) {

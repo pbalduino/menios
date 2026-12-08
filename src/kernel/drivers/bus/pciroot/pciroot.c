@@ -5,6 +5,8 @@
 #include <kernel/driver.h>
 #include <kernel/acpi.h>
 #include <kernel/pci.h>
+#include <kernel/netdev.h>
+#include <kernel/drivers/net/e1000.h>
 #include <kernel/serial.h>
 
 #include <uacpi/uacpi.h>
@@ -12,7 +14,9 @@
 #include <uacpi/tables.h>
 
 static bool pciroot_device_has_driver(uint32_t vendor_device, uint32_t class_reg) {
-  (void)vendor_device;
+  if(e1000_supported(vendor_device)) {
+    return true;
+  }
 
   uint8_t base_class = (uint8_t)((class_reg >> 24) & 0xffu);
   uint8_t subclass = (uint8_t)((class_reg >> 16) & 0xffu);
@@ -227,6 +231,20 @@ static void pciroot_visit_device(const pci_device_location_t* location,
   }
 
   ahci_pci_probe(location, vendor_device, class_reg);
+  if(base_class == 0x02) {
+    if(e1000_supported(vendor_device)) {
+      int result = e1000_pci_probe(location, vendor_device);
+      if(result != 0) {
+        serial_printf("net: e1000 PCI %04x:%02x:%02x.%u initialization failed (%d)\n",
+                      location->segment, location->bus, location->device, location->function, result);
+      } else {
+        logk("Network interface initialized: Intel e1000\n");
+      }
+    } else {
+      serial_printf("net: PCI %04x:%02x:%02x.%u (%04x:%04x) network controller: no compatible driver\n",
+                    location->segment, location->bus, location->device, location->function, vendor, device);
+    }
+  }
 }
 
 void pciroot_start(void) {
@@ -272,6 +290,7 @@ void pciroot_start(void) {
   ahci_initialize();
   logk("Enumerating PCI devices:\n");
   pci_enumerate_devices(pciroot_visit_device, NULL);
+  serial_printf("net: %u interface(s) initialized\n", (unsigned)netdev_count());
 }
 
 uint8_t pciroot_read(void) {

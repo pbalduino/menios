@@ -32,7 +32,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="menios-qmp-") as sockets:
         qmp_path = Path(sockets) / "qmp.sock"
         command = [args.qemu, "-smp", str(args.cpus), "-M", "q35,hpet=on", "-m", "2G",
-                   "-vga", "std", "-no-reboot", "-snapshot", "-display", "none", "-monitor", "none",
+                   "-vga", "std", "-nic", "user,model=e1000", "-no-reboot", "-snapshot", "-display", "none", "-monitor", "none",
                    "-device", "ahci,id=ahci", "-device", "ide-hd,drive=hd0,bus=ahci.0",
                    "-drive", f"file={args.image.resolve()},format=raw,if=none,id=hd0",
                    "-serial", f"file:{serial}", "-qmp", f"unix:{qmp_path},server=on,wait=off",
@@ -108,6 +108,15 @@ def main():
                 qmp("qmp_capabilities")
                 wait_for(lambda t: "[mosh] entering main loop" in t or "[mosh] main entry" in t, "shell boot")
                 time.sleep(2)
+                start = len(log())
+                line("cat /proc/netdev > /dev/ttyS0")
+                wait_for(lambda t: re.search(r"(?m)^eth0 52:54:00:12:34:56 yes up ", t[start:]),
+                         "network interface status through procfs")
+                start = len(log())
+                line("echo net-disk-ok > /home/net-disk-check")
+                line("cat /home/net-disk-check > /dev/ttyS0")
+                wait_for(lambda t: "\nnet-disk-ok\n" in t[start:], "AHCI write/read with shared network IRQ")
+                print("PASS /proc/netdev and FAT32 write/read with e1000 present", flush=True)
                 if args.listings_only:
                     def listing(path, label):
                         start = len(log())
@@ -130,7 +139,7 @@ def main():
                     if listing("/tmp/", "tmp") != ["listing-fixture"]:
                         raise AssertionError("tmpfs listing contains unrelated entries")
                     proc = listing("/proc", "proc")
-                    if set(proc) != {"meminfo", "heapinfo", "heap_profile", "devices"}:
+                    if set(proc) != {"meminfo", "heapinfo", "heap_profile", "devices", "netdev"}:
                         raise AssertionError(f"Unexpected procfs entries: {proc}")
                     dev = listing("/dev", "dev")
                     if not {"zero", "null", "tty0"}.issubset(dev) or {"tmp/", "dev/", "proc/"}.intersection(dev):

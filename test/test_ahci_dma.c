@@ -1,4 +1,5 @@
 #include <unity.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -12,6 +13,24 @@ static unsigned releases;
 static unsigned fail_allocation;
 static uint64_t clock_ns;
 static bool complete_command;
+static unsigned irq_registrations;
+static int irq_result;
+static irq_handler_fn irq_callback;
+static void* irq_context;
+
+int irq_register(uint32_t irq, irq_handler_fn handler, void* ctx,
+                 const irq_config_t* config, struct irq_handle** handle) {
+  TEST_ASSERT_EQUAL_UINT(11, irq);
+  TEST_ASSERT_TRUE(config->level_triggered);
+  TEST_ASSERT_TRUE(config->active_low);
+  irq_registrations++;
+  irq_callback = handler;
+  irq_context = ctx;
+  if(irq_result == 0) {
+    *handle = (struct irq_handle*)1;
+  }
+  return irq_result;
+}
 
 useconds_t ns_from_boot(void) {
   clock_ns += 1000000000ull;
@@ -61,6 +80,10 @@ void setUp(void) {
   fail_allocation = 0;
   clock_ns = 0;
   complete_command = false;
+  irq_registrations = 0;
+  irq_result = 0;
+  irq_callback = NULL;
+  irq_context = NULL;
 }
 
 void tearDown(void) {
@@ -161,8 +184,35 @@ void test_identify_success_reads_capacity_from_port_buffer(void) {
   TEST_ASSERT_EQUAL_UINT(0, releases);
 }
 
+static void test_controller_uses_shared_irq_subscription_once(void) {
+  controller.gsi = 11;
+  controller.abar = &hba;
+  TEST_ASSERT_TRUE(ahci_controller_enable_interrupts(&controller));
+  TEST_ASSERT_TRUE(ahci_controller_enable_interrupts(&controller));
+  TEST_ASSERT_EQUAL_UINT(1, irq_registrations);
+  TEST_ASSERT_EQUAL_PTR(&controller, irq_context);
+  TEST_ASSERT_NOT_NULL(irq_callback);
+  TEST_ASSERT_BITS_HIGH(AHCI_GHC_IE | AHCI_GHC_AE, hba.ghc);
+  TEST_ASSERT_FALSE(irq_callback(irq_context));  // Another device owns this IRQ.
+  hba.pi = 1;
+  hba.is = 1;
+  hba.ports[0].is = HBA_PxIS_DHRS;
+  TEST_ASSERT_TRUE(irq_callback(irq_context));
+}
+
+static void test_irq_registration_failure_does_not_enable_controller_irq(void) {
+  controller.gsi = 11;
+  controller.abar = &hba;
+  irq_result = -EIO;
+  TEST_ASSERT_FALSE(ahci_controller_enable_interrupts(&controller));
+  TEST_ASSERT_FALSE(controller.irq_configured);
+  TEST_ASSERT_BITS_LOW(AHCI_GHC_IE, hba.ghc);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_controller_uses_shared_irq_subscription_once);
+  RUN_TEST(test_irq_registration_failure_does_not_enable_controller_irq);
   RUN_TEST(test_configuration_rejects_command_engine_timeout);
   RUN_TEST(test_configuration_rejects_fis_engine_timeout);
   RUN_TEST(test_shutdown_retains_buffers_on_command_timeout);

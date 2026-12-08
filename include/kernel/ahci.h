@@ -10,6 +10,7 @@ extern "C" {
 #include <stddef.h>
 #include <kernel/pmm.h>
 #include <kernel/pci.h>
+#include <kernel/irq.h>
 
 struct ahci_port_t;
 typedef struct ahci_port_t ahci_port_t;
@@ -25,6 +26,7 @@ typedef struct ahci_controller_t {
   uint8_t      irq_line;
   uint8_t      irq_pin;
   bool         irq_configured;
+  struct irq_handle* irq_handle;
   ahci_port_t* ports;
   size_t       port_count;
   struct ahci_controller_t* next;

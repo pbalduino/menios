@@ -12,6 +12,7 @@
 #include <kernel/fs/devfs/devfs.h>
 #include <kernel/heap.h>
 #include <kernel/pmm.h>
+#include <kernel/netdev.h>
 #include <kernel/tsc.h>
 #include <kernel/fs/vfs/vfs.h>
 
@@ -34,6 +35,8 @@ typedef struct procfs_file_state_t {
   struct timespec ctime;
 } procfs_file_state_t;
 
+static bool procfs_generate_netdev(char** out_buffer, size_t* out_size);
+
 static bool procfs_generate_meminfo(char** out_buffer, size_t* out_size);
 static bool procfs_generate_devices(char** out_buffer, size_t* out_size);
 static bool procfs_generate_heapinfo(char** out_buffer, size_t* out_size);
@@ -44,6 +47,7 @@ static const procfs_entry_t procfs_entries[] = {
   { "heapinfo", procfs_generate_heapinfo },
   { "heap_profile", procfs_generate_heap_profile },
   { "devices", procfs_generate_devices },
+  { "netdev", procfs_generate_netdev },
 };
 
 static size_t procfs_entry_count(void) {
@@ -477,6 +481,43 @@ static bool procfs_append(char* buffer, size_t capacity, size_t* used, const cha
     return false;
   }
   *used += (size_t)written;
+  return true;
+}
+
+static bool procfs_generate_netdev(char** out_buffer, size_t* out_size) {
+  const size_t capacity = 4096;
+  char* buffer = kmalloc(capacity);
+  if(buffer == NULL) {
+    return false;
+  }
+  size_t used = 0;
+  bool ok = procfs_append(buffer, capacity, &used,
+    "interface mac running link tx_packets tx_bytes tx_errors tx_dropped tx_busy "
+    "rx_packets rx_bytes rx_errors rx_dropped rx_overruns interrupts link_changes resets\n");
+  for(size_t i = 0; ok && i < netdev_count(); i++) {
+    netdev_t* dev = netdev_get(i);
+    uint64_t flags = netdev_lock(dev);
+    const netdev_stats_t* stats = &dev->stats;
+    ok = procfs_append(buffer, capacity, &used,
+      "%s %02x:%02x:%02x:%02x:%02x:%02x %s %s "
+      "%llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu\n",
+      dev->name, dev->mac[0], dev->mac[1], dev->mac[2], dev->mac[3], dev->mac[4], dev->mac[5],
+      dev->running ? "yes" : "no", dev->link_up ? "up" : "down",
+      (unsigned long long)stats->tx_packets, (unsigned long long)stats->tx_bytes,
+      (unsigned long long)stats->tx_errors, (unsigned long long)stats->tx_dropped,
+      (unsigned long long)stats->tx_busy, (unsigned long long)stats->rx_packets,
+      (unsigned long long)stats->rx_bytes, (unsigned long long)stats->rx_errors,
+      (unsigned long long)stats->rx_dropped, (unsigned long long)stats->rx_overruns,
+      (unsigned long long)stats->interrupts, (unsigned long long)stats->link_changes,
+      (unsigned long long)stats->resets);
+    netdev_unlock(dev, flags);
+  }
+  if(!ok) {
+    kfree(buffer);
+    return false;
+  }
+  *out_buffer = buffer;
+  *out_size = used;
   return true;
 }
 

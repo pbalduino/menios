@@ -121,6 +121,13 @@ See [issue #191 (CLOSED)](https://github.com/pbalduino/menios/issues/191) for th
 - [scheduler_issues.md](scheduler_issues.md) — notes on ready-queue redesign.
 - [CONTRIBUTING.md](CONTRIBUTING.md) & [CODING.md](CODING.md) — contribution workflow and style guide.
 
+## Ethernet driver
+
+`make run` includes an Intel e1000 (82540EM) virtual NIC. PCI detection registers
+it as `eth0`; run `cat /proc/netdev` to inspect its MAC, link state, and I/O
+counters. This provides Ethernet frame I/O; IP protocols and sockets are future
+work. See [network architecture and validation](docs/architecture/network.md).
+
 ## Testing
 
 - `make test` — build and run the host Unity suite (uses Docker automatically on macOS).

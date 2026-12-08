@@ -1,0 +1,139 @@
+#include <kernel/netdev.h>
+#include <kernel/kernel.h>
+#include <errno.h>
+#include <string.h>
+
+static netdev_t* devices[NETDEV_MAX_DEVICES];
+static size_t device_count;
+
+uint64_t netdev_lock(netdev_t* dev) {
+  uint64_t flags = interrupts_save_disable();
+  spinlock_lock(&dev->lock);
+  return flags;
+}
+
+void netdev_unlock(netdev_t* dev, uint64_t flags) {
+  spinlock_unlock(&dev->lock);
+  interrupts_restore(flags);
+}
+
+bool netdev_valid_mac(const uint8_t mac[6]) {
+  if(mac == NULL || (mac[0] & 1)) {
+    return false;
+  }
+  uint8_t any = 0;
+  for(unsigned i = 0; i < 6; i++) {
+    any |= mac[i];
+  }
+  return any != 0;
+}
+
+int netdev_register(netdev_t* dev) {
+  if(dev == NULL || dev->ops == NULL || dev->ops->transmit == NULL || !netdev_valid_mac(dev->mac)) {
+    return -EINVAL;
+  }
+  for(size_t i = 0; i < device_count; i++) {
+    if(devices[i] == dev) {
+      return -EEXIST;
+    }
+  }
+  if(device_count == NETDEV_MAX_DEVICES) {
+    return -ENOSPC;
+  }
+  memcpy(dev->name, "eth0", 5);
+  dev->name[3] += (char)device_count;
+  devices[device_count++] = dev;
+  return 0;
+}
+
+size_t netdev_count(void) {
+  return device_count;
+}
+
+netdev_t* netdev_get(size_t index) {
+  return index < device_count ? devices[index] : NULL;
+}
+
+int netdev_transmit(netdev_t* dev, const void* frame, size_t length) {
+  if(dev == NULL || frame == NULL || dev->ops == NULL || dev->ops->transmit == NULL) {
+    return -EINVAL;
+  }
+  if(length < 14 || length > NETDEV_FRAME_MAX) {
+    return -EMSGSIZE;
+  }
+  uint64_t flags = netdev_lock(dev);
+  int result = !dev->running || !dev->link_up ? -ENETDOWN : dev->ops->transmit(dev, frame, length);
+  netdev_unlock(dev, flags);
+  return result;
+}
+
+void netdev_rx_enqueue_locked(netdev_t* dev, const void* frame, size_t length) {
+  if(length < 14 || length > NETDEV_FRAME_MAX) {
+    dev->stats.rx_errors++;
+    return;
+  }
+  dev->stats.rx_packets++;
+  dev->stats.rx_bytes += length;
+  if(dev->rx_count == NETDEV_RX_QUEUE_SIZE) {
+    dev->stats.rx_dropped++;
+    return;
+  }
+  unsigned tail = (dev->rx_head + dev->rx_count) % NETDEV_RX_QUEUE_SIZE;
+  memcpy(dev->rx_queue[tail].data, frame, length);
+  dev->rx_queue[tail].length = length;
+  dev->rx_count++;
+}
+
+int netdev_receive(netdev_t* dev, void* frame, size_t capacity, size_t* length) {
+  if(dev == NULL || frame == NULL || length == NULL) {
+    return -EINVAL;
+  }
+  *length = 0;
+  uint64_t flags = netdev_lock(dev);
+  int result = -EAGAIN;
+  if(dev->rx_count != 0) {
+    *length = dev->rx_queue[dev->rx_head].length;
+    if(capacity < *length) {
+      result = -EMSGSIZE;
+    } else {
+      memcpy(frame, dev->rx_queue[dev->rx_head].data, *length);
+      dev->rx_head = (dev->rx_head + 1) % NETDEV_RX_QUEUE_SIZE;
+      dev->rx_count--;
+      result = 0;
+    }
+  }
+  netdev_unlock(dev, flags);
+  return result;
+}
+
+int netdev_set_mac(netdev_t* dev, const uint8_t mac[6]) {
+  if(dev == NULL || dev->ops == NULL || !netdev_valid_mac(mac)) {
+    return -EINVAL;
+  }
+  uint64_t flags = netdev_lock(dev);
+  int result = dev->ops->set_mac ? dev->ops->set_mac(dev, mac) : -EOPNOTSUPP;
+  if(result == 0) {
+    memcpy(dev->mac, mac, 6);
+  }
+  netdev_unlock(dev, flags);
+  return result;
+}
+
+int netdev_reset(netdev_t* dev) {
+  if(dev == NULL || dev->ops == NULL) {
+    return -EINVAL;
+  }
+  uint64_t flags = netdev_lock(dev);
+  int result = dev->ops->reset ? dev->ops->reset(dev) : -EOPNOTSUPP;
+  netdev_unlock(dev, flags);
+  return result;
+}
+
+void netdev_get_stats(netdev_t* dev, netdev_stats_t* stats) {
+  if(dev == NULL || stats == NULL) {
+    return;
+  }
+  uint64_t flags = netdev_lock(dev);
+  *stats = dev->stats;
+  netdev_unlock(dev, flags);
+}

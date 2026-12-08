@@ -11,6 +11,9 @@ DOCKER_ENV += $(if $(GCOV_ENABLED),--env GCOV=$(GCOV) --env GCOV_DIR=$(GCOV_DIR)
 
 OS_NAME = $(shell uname -s | tr A-Z a-z)
 
+NET_SELFTEST ?= 0
+DOCKER_ENV += --env NET_SELFTEST=$(NET_SELFTEST)
+
 EXTRA_CFLAGS ?=
 ARCH ?= x86-64
 GCC_DIR = /usr/bin
@@ -90,6 +93,9 @@ KERNEL_SRC = \
 	src/kernel/drivers/bus/pciroot/pciroot.c \
 	src/kernel/drivers/core/driver.c \
 	src/kernel/drivers/input/ps2kb/ps2kb.c \
+	src/kernel/drivers/net/e1000.c \
+	src/kernel/drivers/net/netdev.c \
+	src/kernel/drivers/net/selftest.c \
 	src/kernel/fs/core/file.c \
 	src/kernel/fs/core/pipe.c \
 	src/kernel/fs/devfs/devfs.c \
@@ -351,8 +357,10 @@ AR = $(GCC_DIR)/ar
 QEMU_MEMORY = size=2G,maxmem=2G
 QEMU_X86_64 = qemu-system-x86_64
 QEMU_LOG_FILE=com1.log
+QEMU_NET ?= -nic user,model=e1000
 QEMU_OPTS = -smp cpus=2,maxcpus=4,sockets=1,dies=1,clusters=1,cores=2 \
 	-vga std \
+	$(QEMU_NET) \
 	-no-reboot \
 	-M q35 \
 	-m $(QEMU_MEMORY) \
@@ -509,6 +517,14 @@ endif
 
 .PHONY: sdk
 sdk: docker $(SDK_LIB) $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp
+
+.PHONY: net-selftest-config
+$(BUILD_DIR)/.net-selftest-config: net-selftest-config
+	@mkdir -p $(BUILD_DIR)
+	@printf '%s\n' '$(NET_SELFTEST)' | cmp -s - $@ || printf '%s\n' '$(NET_SELFTEST)' > $@
+
+src/kernel/drivers/net/selftest.o: $(BUILD_DIR)/.net-selftest-config
+src/kernel/drivers/net/selftest.o: override CFLAGS += $(if $(filter 1,$(NET_SELFTEST)),-DMENIOS_NET_SELFTEST,)
 
 %.o: %.c
 ifeq ($(OS_NAME),linux)
@@ -895,7 +911,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-irq-entry test-heap-lifecycle test-arena-retirement
+	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-irq-entry test-heap-lifecycle test-arena-retirement test-net
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -908,6 +924,7 @@ endif
 		src/kernel/fs/core/pipe.c \
 		src/kernel/fs/tmpfs/tmpfs.c \
 		src/kernel/fs/procfs/procfs.c \
+		src/kernel/drivers/net/netdev.c \
 		src/kernel/fs/devfs/devfs.c \
 		src/kernel/syscall/syscall.c \
 		src/kernel/syscall/entry.c \
@@ -1483,4 +1500,15 @@ ifeq ($(OS_NAME),linux)
 	$(BUILD_DIR)/test/test_irq_entry
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-irq-entry"
+endif
+
+.PHONY: test-net
+test-net:
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	gcc $(GCOV_FLAGS) -std=gnu11 -Wall -Wextra -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		test/test_net.c test/unity.c -o $(BUILD_DIR)/test/test_net
+	$(BUILD_DIR)/test/test_net
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-net"
 endif

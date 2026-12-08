@@ -1,0 +1,140 @@
+# Ethernet device layer
+
+meniOS supports the QEMU **e1000 / Intel 82540EM** PCI device (`8086:100e`) on
+x86-64. PCI enumeration detects the device; no fixed PCI slot is assumed. Other
+network controllers, including e1000e (`8086:10d3`) and virtio-net, are reported
+in the serial log as having no compatible driver. A missing or failed NIC does
+not prevent boot.
+
+`make run` selects `-nic user,model=e1000` explicitly. Q35's implicit default
+NIC is e1000e, which this driver does not support. Override the configuration
+with, for example, `make run QEMU_NET='-nic none'`.
+
+## Presence and status
+
+The serial log reports the interface name, model, PCI address, IRQ, MAC, and
+initial link state, followed by the number of successfully initialized
+interfaces. From Mosh, run:
+
+```sh
+cat /proc/netdev
+```
+
+The file contains one header and one row per interface (`eth0` through `eth3`),
+with MAC, running/link state, TX/RX packet and byte counts, errors, drops,
+backpressure events, overruns, interrupt count, link changes, and resets. With
+no initialized NIC, only the header appears. Each row is a consistent snapshot
+under its device lock; opening the file again refreshes the data.
+
+This is the Ethernet foundation for a future network stack. There is no ARP,
+IP, DHCP, TCP/UDP, socket API, or ping command yet. A link marked `up` does not
+mean that the guest has an IP address or Internet access.
+
+## Driver and ownership
+
+- `src/kernel/drivers/net/e1000.c` validates BAR0, checks its size and existing
+  HHDM mapping, enables PCI memory decoding/bus mastering, resets the device,
+  reads its MAC, and registers an INTx handler before enabling packet I/O.
+- Only the 82540EM's 32-bit MMIO BAR layout is accepted. Mapping follows the
+  existing PCI/AHCI Limine HHDM model. The implementation has been validated on
+  QEMU q35, not physical hardware; general PCI interrupt routing, MSI/MSI-X,
+  other NIC models, and other CPU architectures remain future work.
+- Four DMA allocations per NIC provide two 32-entry legacy descriptor rings
+  and separate RX/TX pools of 32 buffers, each 2048 bytes. Allocations are
+  physically contiguous, aligned, and constrained below 4 GiB. The x86 coherent
+  DMA path uses acquire/release fences at ownership transitions.
+- TX copies caller data before publishing a descriptor, pads short frames to
+  60 bytes with zeros, and asks hardware to append the FCS. One ring slot stays
+  unused to distinguish full from empty. `-EAGAIN` means retry after completion;
+  descriptors are reclaimed in the IRQ handler or a subsequent transmit call.
+- RX strips FCS in hardware, validates descriptor completion, length, errors,
+  and EOP, then copies accepted frames into a bounded software queue before
+  returning the DMA buffer to hardware. Frames spanning descriptors are
+  discarded through EOP. Queue exhaustion increments drops and still recycles
+  the descriptor, so a slow consumer cannot stop reception permanently.
+- Frames exposed through the API are 14–1514 bytes, excluding FCS. Normal
+  Ethernet frames on the wire are padded to at least 64 bytes including FCS.
+  Jumbo frames, VLAN extensions, checksum offload, and multicast subscriptions
+  are not implemented. Unicast MAC filtering and broadcast reception are enabled.
+- The IRQ handler drains at most one ring per invocation. It performs no
+  allocations, sleeps, or protocol callbacks. IRQ moderation limits interrupt
+  frequency; the future stack can dequeue frames in process context.
+- Locks shared with IRQ handlers disable/restore local interrupts. Lock order
+  is per-interface only. The generic workqueue is not used on this IRQ path,
+  avoiding its allocation and sleeping synchronization requirements.
+
+## Kernel API
+
+`include/kernel/netdev.h` provides:
+
+| API | Contract |
+| --- | --- |
+| `netdev_register`, `netdev_count`, `netdev_get` | Boot-time registration and lookup; at most four interfaces, stable lifetime |
+| `netdev_transmit` | Nonblocking copy into the device TX ring; negative errno on failure |
+| `netdev_receive` | Nonblocking dequeue; `-EAGAIN` when empty; short buffers return `-EMSGSIZE` and required size without consuming the frame |
+| `netdev_set_mac` | Validate/program a nonzero unicast address |
+| `netdev_get_stats` | Copy counters under the device lock |
+| `netdev_reset` | Explicit bounded recovery; reinitialize rings and restore the configured MAC |
+
+Driver callbacks execute with the interface lock held and interrupts disabled.
+Initial probe happens during boot before interrupts are enabled. Registered
+interfaces and DMA storage remain resident until shutdown; hot-unplug is not
+supported.
+
+An outstanding TX descriptor older than five seconds makes transmit return
+`-ETIMEDOUT`. The caller can request `netdev_reset` from process context. Reset
+masks interrupts and stops the device before reusing DMA storage, discards
+pending traffic with counters, and restores queues, MAC, and interrupt masks.
+If reset times out, the interface stays stopped and its buffers are retained
+rather than recycled while hardware ownership is uncertain. RX overruns are
+counted and the handler continues reclaiming completed descriptors.
+
+## Shared interrupt integration
+
+On the tested q35 configuration, AHCI and e1000 share GSI 11. AHCI now subscribes
+through `irq_register`, as e1000 does, instead of reprogramming that GSI to a
+private IDT vector. Each subscriber checks and clears only its device's causes;
+the common dispatcher acknowledges PIC/APIC once. This prevents interrupt
+routing changes from breaking disk or network I/O when both devices are present.
+
+## Validation
+
+Host regression tests:
+
+```sh
+make test-net test-ahci-dma
+make test
+```
+
+Real packet validation uses a diagnostic kernel thread and a local Unix datagram
+Ethernet peer. No TAP interface, privileges, or external network is required:
+
+```sh
+make build NET_SELFTEST=1
+python3 scripts/qemu_net_validation.py
+python3 scripts/qemu_net_validation.py --cpus 2
+python3 scripts/qemu_net_validation.py --mode absent
+python3 scripts/qemu_net_validation.py --mode unsupported
+python3 scripts/qemu_net_validation.py --mode no-reply
+make build
+python3 scripts/qemu_shell_validation.py --interactive-only --cpus 2
+```
+
+`NET_SELFTEST=1` applies only to the diagnostic translation unit; a configuration
+stamp recompiles it when the setting changes. The final plain `make build`
+removes the diagnostic thread from the normal image.
+
+The peer verifies all bytes of 192 round trips at 60, 512, and 1514 bytes,
+exercises multiple ring wraparounds, injects foreign-unicast frames to verify
+MAC filtering, and toggles link state through QMP. The guest changes its MAC,
+resets midway, and requires matching counters with no losses or errors. A
+negative control withholds replies and must produce an RX timeout. Separate
+boots verify absent and unsupported NICs still reach the shell. Every VM uses
+a disposable disk snapshot; logs and the exact QEMU command are saved in the
+reported artifact directory. The shell runner also checks `/proc/netdev` and
+FAT32 write/read with the NIC present.
+
+## References
+
+- [Intel 8254x Software Developer's Manual](https://pdos.csail.mit.edu/6.1810/2024/readings/8254x_GBe_SDM.pdf): chapters 3, 13, and 14.
+- [QEMU network options](https://www.qemu.org/docs/master/system/invocation.html#network-options): explicit NIC selection and datagram backends.

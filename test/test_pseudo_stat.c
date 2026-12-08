@@ -1,6 +1,8 @@
 #include "unity.h"
 #include <string.h>
 #include <kernel/heap.h>
+#include <kernel/netdev.h>
+#include <errno.h>
 
 heap_diagnostics_t heap_get_diagnostics(void) {
   return (heap_diagnostics_t){ .invalid_frees = 7, .last_caller = 0xf00d };
@@ -77,6 +79,40 @@ void test_procfs_exposes_heap_diagnostics_and_allocation_origins(void) {
   file_unref(file);
 }
 
+static int unused_net_transmit(netdev_t* dev, const void* frame, size_t length) {
+  (void)dev; (void)frame; (void)length;
+  return -EOPNOTSUPP;
+}
+
+void test_procfs_reports_network_presence_link_and_counters(void) {
+  TEST_ASSERT_TRUE(procfs_mount());
+  file_t* file = NULL;
+  char buffer[2048] = {0};
+  TEST_ASSERT_EQUAL_INT(0, vfs_open("/proc/netdev", O_RDONLY, &file));
+  TEST_ASSERT_TRUE(file_read(file, buffer, sizeof(buffer) - 1) > 0);
+  TEST_ASSERT_NOT_NULL(strstr(buffer, "interface mac running link"));
+  TEST_ASSERT_NULL(strstr(buffer, "eth0"));
+  file_unref(file);
+
+  static const netdev_ops_t ops = {.transmit = unused_net_transmit};
+  static netdev_t dev = {.ops = &ops, .mac = {2, 0, 0, 0, 0, 1}, .running = true, .link_up = true};
+  dev.stats.tx_packets = 7;
+  dev.stats.rx_packets = 9;
+  TEST_ASSERT_EQUAL_INT(0, netdev_register(&dev));
+  memset(buffer, 0, sizeof(buffer));
+  TEST_ASSERT_EQUAL_INT(0, vfs_open("/proc/netdev", O_RDONLY, &file));
+  TEST_ASSERT_TRUE(file_read(file, buffer, sizeof(buffer) - 1) > 0);
+  TEST_ASSERT_NOT_NULL(strstr(buffer, "eth0 02:00:00:00:00:01 yes up 7 0 0 0 0 9 "));
+  file_unref(file);
+
+  dev.link_up = false;
+  memset(buffer, 0, sizeof(buffer));
+  TEST_ASSERT_EQUAL_INT(0, vfs_open("/proc/netdev", O_RDONLY, &file));
+  TEST_ASSERT_TRUE(file_read(file, buffer, sizeof(buffer) - 1) > 0);
+  TEST_ASSERT_NOT_NULL(strstr(buffer, "yes down"));
+  file_unref(file);
+}
+
 void test_devfs_stat_reports_char_devices(void) {
   TEST_ASSERT_TRUE(devfs_mount());
 
@@ -130,6 +166,7 @@ int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_procfs_stat_reports_entries);
   RUN_TEST(test_procfs_exposes_heap_diagnostics_and_allocation_origins);
+  RUN_TEST(test_procfs_reports_network_presence_link_and_counters);
   RUN_TEST(test_devfs_stat_reports_char_devices);
   RUN_TEST(test_pipe_stat_reports_fifo);
   return UNITY_END();
