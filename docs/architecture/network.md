@@ -496,7 +496,8 @@ python3 scripts/qemu_stack_validation.py --sockets  # loopback, no NIC
 
 ## DHCPv4 client (#436)
 
-Start one long-running client per interface from Mosh:
+Boot configuration now starts DHCP on eth0 by default (see #444 below).
+For an interface left unmanaged by the file, start a manual client from Mosh:
 
 ```sh
 netctl dhcp 0 &
@@ -512,8 +513,8 @@ rebinding. Ctrl+C/SIGTERM requests a best-effort DHCPRELEASE and clean exit;
 allows up to 500 ms for a pending ARP resolution before cleaning up. A stopped
 (SIGSTOP/job-control) client must be resumed to process that request, or killed.
 Final close, including SIGKILL, removes its effective configuration. No orphan
-process/daemon support is required; #444 can launch and supervise these clients
-from init when boot-time configuration is implemented.
+process/daemon support is required. The #444 service reuses this engine directly
+for each managed interface; manual clients remain independently usable.
 
 Existing static configuration is not replaced silently. To switch to DHCP:
 
@@ -526,8 +527,8 @@ The default QEMU user network normally supplies address `10.0.2.15/24`, gateway
 `10.0.2.2`, and DNS `10.0.2.3`. `status` reports state, link, effective address,
 mask, gateway, server, up to three DNS addresses and remaining lease time.
 DNS addresses are stored and exposed, but name resolution still belongs to
-#437. `/etc/network.conf` and automatic startup belong to #444; leases are not
-persisted or acquired automatically in this version.
+#437. `/etc/network.conf` supplies automatic startup through #444, described below.
+Leases themselves are not persisted; each boot negotiates a new lease.
 
 The portable client engine in `app/netctl/dhcp_client.c` performs
 DISCOVER/OFFER/REQUEST/ACK/NAK, unicast renewal at T1, broadcast rebinding at T2,
@@ -588,3 +589,159 @@ and process cleanup. All native runs use a disposable disk snapshot.
 
 Protocol references: [RFC 2131](https://www.rfc-editor.org/rfc/rfc2131) and
 [RFC 2132](https://www.rfc-editor.org/rfc/rfc2132).
+
+
+## Persistent boot policy (#444)
+
+`config/network.conf` is the versioned image template. Its default selects DHCP
+for eth0. `make build` creates `/etc` and installs it as `/etc/network.conf`.
+Override the template with a readable path inside the checkout:
+
+```sh
+make build NETWORK_CONFIG=test/fixtures/network-static.conf
+```
+
+The override is passed through to Docker on non-Linux hosts. A missing override
+fails before the existing image is removed. A fresh `make build` recreates the
+entire disk and takes the template/override; it does not preserve guest files.
+Guest edits survive shutdown/reboot of the **same writable image**. There is no
+incremental configuration installer that overwrites guest edits. `make run`
+starts the existing disk and does not build it. Back up a disk containing useful
+guest files before rebuilding it.
+
+### File format
+
+```ini
+version=1
+
+[eth0]
+method=dhcp
+# Optional override of DHCP-provided DNS; omit to accept the lease's servers.
+# dns=1.1.1.1,8.8.8.8
+metric=100
+
+[eth1]
+method=static
+address=10.0.3.15
+netmask=255.255.255.0
+gateway=10.0.3.2
+dns=10.0.3.3
+metric=101
+
+[eth2]
+method=disabled
+```
+
+Only regular files are accepted, so a device cannot block the loader waiting for
+terminal input. The complete file is bounded to 4096 bytes, each line to 256 bytes, and sections
+to eth0–eth3. Names follow driver enumeration; there is no stable MAC matching
+or hotplug in this version. Syntax is ASCII. Blank lines, spaces/tabs around
+keys/values, CRLF, and full-line/inline `#` or `;` comments are accepted.
+`version=1` must occur exactly once before any section. Sections and keys cannot
+repeat; unknown sections/keys, control bytes, unknown methods, incomplete static
+addresses, invalid masks, off-subnet gateways and malformed DNS lists are errors.
+Diagnostics include the file, line and interface when applicable.
+
+- `method=dhcp`: no address/netmask/gateway fields; optional `dns` and `metric`.
+- `method=static`: address and contiguous netmask required; gateway, DNS and
+  metric optional. A gateway must be another unicast host on that subnet.
+- `method=disabled`: accepts no other keys; removes effective address, owned
+  default route and DNS, while the physical device remains present.
+- `dns`: one to three comma-separated unicast IPv4 addresses. Omit it for no
+  static DNS or to accept DHCP servers. There is no implicit public fallback.
+- `metric`: 0–65535, default `100 + interface index`. Lower metrics win among
+  equally specific routes, ties select the first interface. Connected routes
+  remain more specific than default routes. Other interfaces' manual routes
+  survive; a changed managed interface loses its previous routes as part of
+  address reconfiguration.
+
+An absent interface is reported and skipped; the file is still validated in
+full, including that section. An unmentioned interface is left unmanaged on
+first apply. Removing a previously managed section disables that interface and
+then relinquishes management. Invalid files are rejected as a
+whole and do not partially apply their valid sections.
+
+### Boot, reload and recovery
+
+Init has a fixed entry for `/bin/netctl network serve`; it contains no IP,
+interface list, method or DNS settings. This child reads `/etc/network.conf`
+after filesystems/devices are available. It hosts at most four independent DHCP
+engines and never forks lease children. Init starts the shell independently and
+checks the service with nonblocking waitpid. A shell exit/respawn does not
+restart the network service or reapply the file. No `.moshrc` hook is used.
+
+Missing/malformed files leave the service available for a later valid reload.
+No NIC, link down, or no DHCP server does not block the shell or select an
+arbitrary static address. DHCP acquisition/retries/renewal remain with the
+bounded client. A service failure clears its effective managed configuration;
+init waits about five seconds and restarts it, with at most three launches per
+boot. Recovery reapplies the last successfully accepted policy held in memory,
+not a potentially stale/invalid file. The shell remains available if that
+restart budget is exhausted.
+
+```sh
+netctl network validate                  # parse /etc/network.conf, no changes
+netctl network apply                     # submit the default file
+netctl network reload                    # same operation, useful after editing
+netctl network validate /tmp/test.conf
+netctl network apply /tmp/test.conf       # temporary policy, does not rewrite /etc
+netctl network status                    # effective address/DNS and request state
+netctl dhcp 0 status                      # DHCP lease and advertised DNS
+```
+
+`apply`/`reload` parse the entire file before submitting a bounded request to the
+running service. It prepares newly needed UDP sockets before COMMIT. The kernel
+then checks ownership, all values and route capacity under one network lock;
+on success the address/default-route/DNS update is atomic. Parse, socket or
+commit failures preserve the previous policy and effective configuration.
+Repeated application of an unchanged file preserves active leases and ARP state;
+it does not duplicate clients or routes. Requests are serialized (one pending),
+and the CLI waits at most five seconds for a result. A pending result should be
+inspected with `status` before retrying; completion does not wait for a DHCP offer.
+
+A manually started DHCP client is not taken over. Stop it before applying a
+section that manages its interface. `netctl dhcp INDEX stop` also stops a managed
+lease; it remains stopped until the next apply/reload or boot. Changed/removed
+DHCP sections revoke the old local lease during the atomic transition; a RELEASE
+is not promised on reload or process failure. Explicit stop retains the bounded
+best-effort RELEASE behavior. Static and DHCP settings can be mixed on distinct
+NICs; use distinct QEMU subnets and MACs when testing them.
+
+`NET_POLICY_CLAIM/GET/REQUEST/COMMIT` in `<menios/net.h>` expose the bounded service
+ownership/request contract. The claim belongs to an open file description;
+final close releases ownership and effective managed configuration. The applied
+policy stays available for service recovery until reboot. `NET_DNS_GET` returns
+up to three effective servers per interface and their source: none, static,
+DHCP or file override. A DHCP `dns=` override wins over leased servers while that
+lease has an effective address; lease loss removes effective DNS. The DHCP lease
+query still reports the server's advertised addresses. Static DNS is removed
+when the interface is cleared/reconfigured. This supplies configuration for
+#437 and does not implement hostname resolution.
+
+### Validation
+
+```sh
+make test-socket
+make build
+python3 scripts/qemu_network_validation.py
+python3 scripts/qemu_network_validation.py --mode missing
+python3 scripts/qemu_network_validation.py --mode malformed
+python3 scripts/qemu_network_validation.py --mode none
+python3 scripts/qemu_network_validation.py --mode no-server
+python3 scripts/qemu_network_validation.py --mode link-down
+python3 scripts/qemu_network_validation.py --mode disabled
+python3 scripts/qemu_network_validation.py --mode static
+# After building with NETWORK_CONFIG=test/fixtures/network-static.conf:
+python3 scripts/qemu_network_validation.py --mode static --keep-config
+```
+
+Native runners require host `mcopy`, `mmd`, `mdel` and `mtype` (mtools). They copy
+the source image before installing test policies. The full network run tests
+boot DHCP, mixed static/DHCP, DNS precedence, route preference, invalid/identical
+reloads and init recovery after killing the service. It edits the guest's real
+`/etc/network.conf`, closes QEMU, boots the same copy, and verifies persistence
+and shell respawn without duplicate network initialization. Negative modes
+verify a usable shell in missing-file, malformed-file, absent-NIC, no-server,
+link-down and disabled scenarios. Existing controlled Ethernet/UDP/DHCP runners
+install an empty policy in their disposable copy so automatic DHCP does not
+interfere with protocol fixtures. The source image is never modified by tests.

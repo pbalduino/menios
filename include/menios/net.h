@@ -41,6 +41,43 @@ typedef struct {
   uint8_t mac[6], padding[2];
 } net_dhcp_t;
 
+#define NET_DHCP_DROP 0x4e11ul
+#define NET_POLICY_CLAIM 0x4e12ul
+#define NET_POLICY_GET 0x4e13ul
+#define NET_POLICY_REQUEST 0x4e14ul
+#define NET_POLICY_COMMIT 0x4e15ul
+#define NET_DNS_GET 0x4e16ul
+#define NET_POLICY_VERSION 1
+#define NET_POLICY_INTERFACES 4
+#define NET_METHOD_KEEP 0
+#define NET_METHOD_DHCP 1
+#define NET_METHOD_STATIC 2
+#define NET_METHOD_DISABLED 3
+typedef struct {
+  uint32_t method, address, netmask, gateway, metric, dns_count;
+  uint32_t dns[NET_DHCP_DNS_MAX];
+} net_policy_interface_t;
+typedef struct {
+  uint32_t version, reserved;
+  net_policy_interface_t interfaces[NET_POLICY_INTERFACES];
+} net_policy_t;
+// One bounded request, processed by the owning network service. A completed
+// result remains until the next request. Invalid requests never change applied.
+typedef struct {
+  uint64_t generation, applied_generation;
+  uint32_t online, pending;
+  int32_t result;
+  uint32_t changed;
+  net_policy_t requested, applied;
+} net_policy_request_t;
+#define NET_DNS_NONE 0
+#define NET_DNS_STATIC 1
+#define NET_DNS_DHCP 2
+#define NET_DNS_OVERRIDE 3
+typedef struct {
+  uint32_t interface, source, count, addresses[NET_DHCP_DNS_MAX];
+} net_dns_t;
+
 #define NET_ROUTES 16
 #define NET_LOOPBACK 0xffffffffu
 #define NET_ARP_ENTRIES 16

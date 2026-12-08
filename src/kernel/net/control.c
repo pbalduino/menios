@@ -17,13 +17,20 @@ static int control_ioctl(file_t* file, unsigned long op, void* user) {
   bool config_op = op == NET_CONFIG_SET || op == NET_CONFIG_GET;
   bool route_op = op == NET_ROUTE_SET || op == NET_ROUTE_GET || op == NET_ROUTE_DELETE || op == NET_ROUTE_LOOKUP;
   bool ping_op = op == NET_PING_START || op == NET_PING_GET;
-  bool dhcp_op = op >= NET_DHCP_CLAIM && op <= NET_DHCP_STATE;
+  bool dhcp_op = op >= NET_DHCP_CLAIM && op <= NET_DHCP_DROP;
+  bool policy_op = op >= NET_POLICY_CLAIM && op <= NET_POLICY_COMMIT;
   bool input_only = op == NET_CONFIG_SET || op == NET_ROUTE_SET || op == NET_ROUTE_DELETE || op == NET_PING_START;
-  if(!config_op && !route_op && !ping_op && !dhcp_op && op != NET_ARP_GET && op != NET_ARP_RESOLVE) { return -ENOTTY; }
-  if((input_only || op == NET_ARP_RESOLVE || (dhcp_op && op != NET_DHCP_GET)) &&
+  if(!config_op && !route_op && !ping_op && !dhcp_op && !policy_op &&
+     op != NET_DNS_GET && op != NET_ARP_GET && op != NET_ARP_RESOLVE) { return -ENOTTY; }
+  if((input_only || op == NET_ARP_RESOLVE || (dhcp_op && op != NET_DHCP_GET) ||
+      (policy_op && op != NET_POLICY_GET)) &&
      !(file->mode & FILE_MODE_WRITE)) { return -EBADF; }
-  union { net_config_t config; net_neighbor_t neighbor; net_route_t route; net_ping_t ping; net_dhcp_t dhcp; } data;
-  size_t size = dhcp_op ? sizeof(data.dhcp) : config_op ? sizeof(data.config) : route_op ? sizeof(data.route) :
+  union {
+    net_config_t config; net_neighbor_t neighbor; net_route_t route; net_ping_t ping;
+    net_dhcp_t dhcp; net_policy_request_t policy; net_dns_t dns;
+  } data;
+  size_t size = policy_op ? sizeof(data.policy) : op == NET_DNS_GET ? sizeof(data.dns) :
+                dhcp_op ? sizeof(data.dhcp) : config_op ? sizeof(data.config) : route_op ? sizeof(data.route) :
                 ping_op ? sizeof(data.ping) : sizeof(data.neighbor);
   if(!user_buffer_valid(user, size, !input_only) || !user_buffer_in(&data, user, size)) {
     return -EFAULT;
@@ -31,6 +38,8 @@ static int control_ioctl(file_t* file, unsigned long op, void* user) {
   int rc;
   if(op == NET_CONFIG_SET) { return net_configure(&data.config); }
   if(op == NET_CONFIG_GET) { rc = net_configuration(&data.config); }
+  else if(policy_op) { rc = net_policy_control(file, op, &data.policy); }
+  else if(op == NET_DNS_GET) { rc = net_dns_get(&data.dns); }
   else if(dhcp_op) { rc = net_dhcp_control(file, op, &data.dhcp); }
   else if(route_op) { rc = net_route_control(op, &data.route); }
   else if(ping_op) { rc = net_ping_control(file->private_data, op, &data.ping); }
@@ -49,6 +58,7 @@ static int control_stat(file_t* file, struct stat* st) {
 }
 
 static int control_close(file_t* file) {
+  net_policy_close(file);
   net_dhcp_close(file);
   net_ping_close(file->private_data);
   return 0;

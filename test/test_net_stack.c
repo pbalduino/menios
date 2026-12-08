@@ -29,6 +29,7 @@ static const uint8_t peer[6] = {2, 0, 0, 0, 0, 1};
 static uint32_t address(unsigned i) { return 0x0a00020f + (i << 8); }
 static uint32_t remote(unsigned i) { return 0x0a000202 + (i << 8); }
 void setUp(void) {
+  policy_owner=NULL; memset(&policy_request,0,sizeof(policy_request)); memset(static_dns,0,sizeof(static_dns));
   memset(leases,0,sizeof(leases)); memset(route_owner,0,sizeof(route_owner));
   memset(nic, 0, sizeof(nic));
   memset(configs, 0, sizeof(configs));

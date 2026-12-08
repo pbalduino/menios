@@ -9,6 +9,7 @@ import struct
 import subprocess
 import tempfile
 import time
+from qemu_network_image import network_image
 
 
 def checksum(data):
@@ -44,7 +45,7 @@ def main():
                    '-vga', 'std', '-no-reboot', '-snapshot', '-display', 'none', '-monitor', 'none',
                    '-serial', f'file:{serial}', '-qmp', f'unix:{directory}/qmp,server=on,wait=off',
                    '-device', 'ahci,id=ahci', '-device', 'ide-hd,drive=hd0,bus=ahci.0',
-                   '-drive', f'file={args.image.resolve()},format=raw,if=none,id=hd0',
+                   '-drive', f'file={network_image(args.image, directory)},format=raw,if=none,id=hd0',
                    '-rtc', 'base=utc,clock=host']
         if args.loopback or args.sockets:
             command += ['-nic', 'none']

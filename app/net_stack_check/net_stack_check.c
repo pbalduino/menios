@@ -146,8 +146,10 @@ static int udp_native(void) {
 }
 
 #include "dhcp_check.h"
+#include "network_check.h"
 
 int main(int argc, char** argv) {
+  if(argc>1 && !strncmp(argv[1],"network",7)) { return network_check(argv[1]); }
   if(argc>1 && !strcmp(argv[1],"dhcp")) { return dhcp_check(false); }
   if(argc>1 && !strcmp(argv[1],"dhcp-user")) { return dhcp_check(true); }
   if(argc > 1 && !strcmp(argv[1], "udp")) { return udp_native(); }

@@ -188,6 +188,35 @@ static void run_shell(void) {
 #endif
 }
 
+// Network policy is read by /bin/netctl from /etc/network.conf. Init only
+// supervises this child; shell respawns never reapply network configuration.
+static void supervise_network(long* pid, unsigned* retry_ticks, unsigned* attempts) {
+  if(*pid>0) {
+    int status=0;
+    long rc=__menios_syscall3(SYS_WAITPID,*pid,(long)&status,1); // WNOHANG
+    if(rc==0) { return; }
+    write_log_num("[init] network exited status=",status);
+    *pid=-1; *retry_ticks=50;
+  }
+  if(*retry_ticks) { (*retry_ticks)--; return; }
+  if(*attempts>=3) {
+    if(*pid!=-2) { write_log("[init] network restart budget exhausted; shell remains available\n"); *pid=-2; }
+    return;
+  }
+  (*attempts)++;
+  long child=__menios_syscall0(SYS_FORK);
+  if(child==0) {
+    __menios_syscall2(SYS_DUP2,STDERR_FILENO,STDOUT_FILENO);
+    static char path[]="/bin/netctl", network[]="network", serve[]="serve";
+    char* argv[]={path,network,serve,NULL};
+    long rc=exec_program(path,argv);
+    write_log_num("[init] network exec failed rc=",rc);
+    __menios_syscall1(SYS_EXIT,1);
+  }
+  if(child>0) { *pid=child; write_log_num("[init] network pid=",child); }
+  else { write_log("[init] network fork failed\n"); *retry_ticks=50; }
+}
+
 void _start(void) {
   bind_stdio();
   write_str(STDOUT_FILENO, "[init] meniOS init process online\n");
@@ -199,6 +228,8 @@ void _start(void) {
   write_log("[init] shell exited (TEMP_DISABLE_SUPERVISION)\n");
   __menios_syscall1(SYS_EXIT, 0);
 #else
+  long network_pid=-1; unsigned network_retry=0, network_attempts=0;
+  supervise_network(&network_pid,&network_retry,&network_attempts);
   for(;;) {
     write_log("[init] calling fork\n");
     long pid = __menios_syscall0(SYS_FORK);
@@ -223,7 +254,12 @@ void _start(void) {
     write_log("[init] parent fork branch\n");
 
     int status = 0;
-    long rc = __menios_syscall3(SYS_WAITPID, pid, (long)&status, 0);
+    long rc;
+    do {
+      supervise_network(&network_pid,&network_retry,&network_attempts);
+      rc=__menios_syscall3(SYS_WAITPID,pid,(long)&status,1); // WNOHANG
+      if(rc==0) { sleep_us(100000); }
+    } while(rc==0);
     write_log_num("[init] waitpid rc=", rc);
     write_log_num("[init] waitpid status=", status);
     if(rc < 0) {

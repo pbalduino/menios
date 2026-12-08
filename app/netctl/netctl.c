@@ -1,4 +1,5 @@
 #include <menios/net.h>
+#include "network_config.h"
 #include <sys/ioctl.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -51,6 +52,7 @@ static int ping_address(const char* address) {
   return 0;
 }
 int main(int argc, char** argv) {
+  if(argc>1 && !strcmp(argv[1],"network")) { return netctl_network(argc,argv); }
   if(argc == 3 && !strcmp(argv[1], "ping")) { return ping_address(argv[2]); }
   if(argc < 3 || strlen(argv[2]) != 1 || argv[2][0] < '0' || argv[2][0] > '3') {
     puts("usage: netctl show|arp|routes INDEX | config INDEX ADDRESS NETMASK | "

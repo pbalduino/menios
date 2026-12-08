@@ -48,6 +48,7 @@ static socket_endpoint_t* udp_open(unsigned port) {
   return socket;
 }
 void setUp(void) {
+  policy_owner=NULL; memset(&policy_request,0,sizeof(policy_request)); memset(static_dns,0,sizeof(static_dns));
   memset(leases,0,sizeof(leases)); memset(route_owner,0,sizeof(route_owner));
   socket_base_setup(); wait_cycles=cycle_mode=0;
   memset(devices,0,sizeof(devices)); device_count=0;
@@ -317,8 +318,124 @@ static void test_dhcp_invalid_apply_preserves_lease_and_stop(void) {
   net_dhcp_close(&owner);
 }
 
+static net_policy_t static_policy(void) {
+  net_policy_t policy={.version=1};
+  policy.interfaces[0]=(net_policy_interface_t){.method=NET_METHOD_STATIC,.address=0x0a00022a,
+    .netmask=0xffffff00,.gateway=0x0a000202,.metric=90,.dns_count=1,.dns={0x01010101}};
+  return policy;
+}
+static net_policy_request_t submit_policy(void* owner, net_policy_t policy, int preparation_error) {
+  net_policy_request_t request={.requested=policy};
+  TEST_ASSERT_EQUAL_INT(0,net_policy_control(owner,NET_POLICY_REQUEST,&request));
+  request.result=preparation_error;
+  TEST_ASSERT_EQUAL_INT(0,net_policy_control(owner,NET_POLICY_COMMIT,&request));
+  return request;
+}
+static void test_network_policy_atomic_validation_and_preparation_failure(void) {
+  int service,caller; net_policy_request_t request={0};
+  TEST_ASSERT_EQUAL_INT(-ENXIO,net_policy_control(&caller,NET_POLICY_REQUEST,&request));
+  TEST_ASSERT_EQUAL_INT(0,net_policy_control(&service,NET_POLICY_CLAIM,&request));
+  TEST_ASSERT_EQUAL_INT(-EBUSY,net_policy_control(&caller,NET_POLICY_CLAIM,&request));
+  net_dhcp_t manual_claim={.interface=1};
+  TEST_ASSERT_EQUAL_INT(-EPERM,net_dhcp_control(&service,NET_DHCP_CLAIM,&manual_claim));
+  request=submit_policy(&service,static_policy(),0); TEST_ASSERT_EQUAL_INT(0,request.result);
+  TEST_ASSERT_EQUAL_HEX32(0x0a00022a,configs[0].address); TEST_ASSERT_EQUAL_HEX32(0x0a00030f,configs[1].address);
+  uint64_t generation=request.applied_generation;
+  net_policy_t invalid=static_policy(); invalid.interfaces[1].method=NET_METHOD_STATIC;
+  request.requested=invalid;
+  TEST_ASSERT_EQUAL_INT(-EINVAL,net_policy_control(&caller,NET_POLICY_REQUEST,&request));
+  TEST_ASSERT_EQUAL_HEX32(0x0a00022a,configs[0].address);
+  net_policy_t changed=static_policy(); changed.interfaces[0].address=0x0a00022b;
+  request=submit_policy(&service,changed,-ENOMEM);
+  TEST_ASSERT_EQUAL_INT(-ENOMEM,request.result); TEST_ASSERT_EQUAL_UINT64(generation,request.applied_generation);
+  TEST_ASSERT_EQUAL_HEX32(0x0a00022a,configs[0].address);
+  request=(net_policy_request_t){.requested=changed};
+  TEST_ASSERT_EQUAL_INT(0,net_policy_control(&caller,NET_POLICY_REQUEST,&request));
+  TEST_ASSERT_EQUAL_INT(-EBUSY,net_policy_control(&caller,NET_POLICY_REQUEST,&request));
+  request.result=0;
+  TEST_ASSERT_EQUAL_INT(-EPERM,net_policy_control(&caller,NET_POLICY_COMMIT,&request));
+  request.generation++; TEST_ASSERT_EQUAL_INT(-EAGAIN,net_policy_control(&service,NET_POLICY_COMMIT,&request));
+  net_policy_close(&service);
+  TEST_ASSERT_EQUAL_UINT(0,configs[0].address); TEST_ASSERT_EQUAL_HEX32(0x0a00030f,configs[1].address);
+  TEST_ASSERT_EQUAL_INT(-EPIPE,policy_request.result); TEST_ASSERT_FALSE(policy_request.online);
+}
+static void test_network_dhcp_static_dns_and_idempotent_reload(void) {
+  int service; net_policy_request_t request={0};
+  TEST_ASSERT_EQUAL_INT(0,net_policy_control(&service,NET_POLICY_CLAIM,&request));
+  net_policy_t policy=static_policy();
+  policy.interfaces[1]=(net_policy_interface_t){.method=NET_METHOD_DHCP,.metric=20,.dns_count=1,.dns={0x09090909}};
+  request=submit_policy(&service,policy,0); TEST_ASSERT_EQUAL_INT(0,request.result);
+  TEST_ASSERT_EQUAL_UINT(3,request.changed); TEST_ASSERT_TRUE(leases[1].owner==&service);
+  net_dhcp_t lease=lease_for(1); TEST_ASSERT_EQUAL_INT(0,net_dhcp_control(&service,NET_DHCP_APPLY,&lease));
+  net_dns_t dns={.interface=0}; TEST_ASSERT_EQUAL_INT(0,net_dns_get(&dns));
+  TEST_ASSERT_EQUAL_UINT(NET_DNS_STATIC,dns.source); TEST_ASSERT_EQUAL_HEX32(0x01010101,dns.addresses[0]);
+  dns.interface=1; TEST_ASSERT_EQUAL_INT(0,net_dns_get(&dns));
+  TEST_ASSERT_EQUAL_UINT(NET_DNS_OVERRIDE,dns.source); TEST_ASSERT_EQUAL_HEX32(0x09090909,dns.addresses[0]);
+  net_route_t route={.destination=0xc0000201}; TEST_ASSERT_EQUAL_INT(0,net_route_control(NET_ROUTE_LOOKUP,&route));
+  TEST_ASSERT_EQUAL_UINT(1,route.interface); TEST_ASSERT_EQUAL_UINT(20,route.metric);
+  uint64_t expires=leases[1].expires;
+  request=submit_policy(&service,policy,0); TEST_ASSERT_EQUAL_INT(0,request.result);
+  TEST_ASSERT_EQUAL_UINT(0,request.changed);
+  TEST_ASSERT_EQUAL_UINT64(expires,leases[1].expires);
+  now+=8000000000ull; net_dhcp_poll();
+  dns.interface=1; TEST_ASSERT_EQUAL_INT(0,net_dns_get(&dns)); TEST_ASSERT_EQUAL_UINT(0,dns.count);
+  policy.interfaces[1].dns_count=0; policy.interfaces[1].dns[0]=0;
+  request=submit_policy(&service,policy,0); TEST_ASSERT_EQUAL_INT(0,request.result);
+  lease=lease_for(1); TEST_ASSERT_EQUAL_INT(0,net_dhcp_control(&service,NET_DHCP_APPLY,&lease));
+  dns.interface=1; TEST_ASSERT_EQUAL_INT(0,net_dns_get(&dns));
+  TEST_ASSERT_EQUAL_UINT(NET_DNS_DHCP,dns.source); TEST_ASSERT_EQUAL_HEX32(0x08080808,dns.addresses[0]);
+  policy.interfaces[0]=(net_policy_interface_t){0}; // Removed previously managed section is disabled.
+  policy.interfaces[1]=(net_policy_interface_t){.method=NET_METHOD_DISABLED};
+  request=submit_policy(&service,policy,0); TEST_ASSERT_EQUAL_INT(0,request.result);
+  TEST_ASSERT_EQUAL_UINT(0,configs[0].address); TEST_ASSERT_EQUAL_UINT(0,configs[1].address);
+  TEST_ASSERT_NULL(leases[1].owner); dns.interface=0; TEST_ASSERT_EQUAL_INT(0,net_dns_get(&dns));
+  TEST_ASSERT_EQUAL_UINT(0,dns.count); net_policy_close(&service);
+}
+static void test_network_conflicts_and_route_capacity_preserve_old_config(void) {
+  int service,manual; net_policy_request_t request={0};
+  claim_lease(1,&service);
+  TEST_ASSERT_EQUAL_INT(-EBUSY,net_policy_control(&service,NET_POLICY_CLAIM,&request));
+  net_dhcp_close(&service);
+  TEST_ASSERT_EQUAL_INT(0,net_policy_control(&service,NET_POLICY_CLAIM,&request));
+  request=submit_policy(&service,static_policy(),0); TEST_ASSERT_EQUAL_INT(0,request.result);
+  claim_lease(1,&manual);
+  net_policy_t policy=static_policy(); policy.interfaces[0].address=0x0a000244;
+  policy.interfaces[1]=(net_policy_interface_t){.method=NET_METHOD_DHCP,.metric=101};
+  request=submit_policy(&service,policy,0); TEST_ASSERT_EQUAL_INT(-EBUSY,request.result);
+  TEST_ASSERT_EQUAL_HEX32(0x0a00022a,configs[0].address); TEST_ASSERT_TRUE(leases[1].owner==&manual);
+  net_dhcp_close(&manual);
+  for(unsigned i=0;i<NET_ROUTES;i++) {
+    if(!route_owner[i]) { route_used[i]=true; routes[i]=(net_route_t){.index=i,.interface=1}; }
+  }
+  request=submit_policy(&service,policy,0); TEST_ASSERT_EQUAL_INT(-ENOSPC,request.result);
+  TEST_ASSERT_EQUAL_HEX32(0x0a00022a,configs[0].address); TEST_ASSERT_NULL(leases[1].owner);
+  net_policy_close(&service);
+}
+static void test_network_service_recovery_and_manual_dhcp_stop(void) {
+  int service,restarted; net_policy_request_t request={0};
+  TEST_ASSERT_EQUAL_INT(0,net_policy_control(&service,NET_POLICY_CLAIM,&request));
+  net_policy_t policy={.version=1}; policy.interfaces[0]=(net_policy_interface_t){.method=NET_METHOD_DHCP,.metric=100};
+  request=submit_policy(&service,policy,0); TEST_ASSERT_EQUAL_INT(0,request.result);
+  net_dhcp_t lease=lease_for(0); TEST_ASSERT_EQUAL_INT(0,net_dhcp_control(&service,NET_DHCP_APPLY,&lease));
+  TEST_ASSERT_EQUAL_INT(0,net_dhcp_control(&service,NET_DHCP_DROP,&lease));
+  TEST_ASSERT_NULL(leases[0].owner); TEST_ASSERT_EQUAL_UINT(0,configs[0].address);
+  request=submit_policy(&service,policy,0); TEST_ASSERT_EQUAL_INT(0,request.result);
+  TEST_ASSERT_EQUAL_UINT(1,request.changed); TEST_ASSERT_TRUE(leases[0].owner==&service);
+  net_policy_close(&service);
+  TEST_ASSERT_FALSE(policy_request.online); TEST_ASSERT_NULL(leases[0].owner);
+  TEST_ASSERT_EQUAL_INT(0,net_policy_control(&restarted,NET_POLICY_CLAIM,&request));
+  TEST_ASSERT_EQUAL_UINT(NET_METHOD_DHCP,request.applied.interfaces[0].method);
+  request=submit_policy(&restarted,request.applied,0); TEST_ASSERT_EQUAL_INT(0,request.result);
+  TEST_ASSERT_TRUE(leases[0].owner==&restarted); net_policy_close(&restarted);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_network_policy_atomic_validation_and_preparation_failure);
+  RUN_TEST(test_network_dhcp_static_dns_and_idempotent_reload);
+  RUN_TEST(test_network_conflicts_and_route_capacity_preserve_old_config);
+  RUN_TEST(test_network_service_recovery_and_manual_dhcp_stop);
+
   RUN_TEST(test_udp_per_interface_port_namespace);
   RUN_TEST(test_dhcp_atomic_configuration_ownership_and_close);
   RUN_TEST(test_dhcp_watchdog_expiry_and_link_generation);

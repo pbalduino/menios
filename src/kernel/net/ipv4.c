@@ -25,6 +25,9 @@ typedef struct {
   net_dhcp_t data;
 } dhcp_lease_t;
 static dhcp_lease_t leases[NETDEV_MAX_DEVICES];
+static void* policy_owner;
+static net_policy_request_t policy_request;
+static net_dns_t static_dns[NETDEV_MAX_DEVICES];
 static net_ip_handler_t handlers[256];
 static net_ip_error_t error_handlers[256];
 static ping_slot_t pings[PING_SLOTS];
@@ -323,6 +326,7 @@ static void ip_input(unsigned index, const uint8_t* packet, size_t length, bool 
 }
 
 static void configuration_changed(unsigned index) {
+  memset(&static_dns[index],0,sizeof(static_dns[index]));
   for(unsigned i = 0; i < NET_ROUTES; i++) {
     if(route_used[i] && routes[i].interface == index) { route_used[i] = false; }
   }
@@ -439,13 +443,16 @@ void net_dhcp_poll(void) {
   for(unsigned i = 0; i < netdev_count(); i++) { dhcp_expire_locked(i); }
   net_unlock(flags);
 }
+static void dhcp_drop_locked(unsigned index) {
+  dhcp_clear_locked(index);
+  route_owner[leases[index].route]=NULL;
+  memset(&leases[index],0,sizeof(leases[index]));
+}
 void net_dhcp_close(void* owner) {
   uint64_t flags = net_lock();
   for(unsigned i = 0; i < netdev_count(); i++) {
     if(leases[i].owner == owner && owner) {
-      dhcp_clear_locked(i);
-      route_owner[leases[i].route] = NULL;
-      memset(&leases[i], 0, sizeof(leases[i]));
+      dhcp_drop_locked(i);
     }
   }
   net_unlock(flags);
@@ -459,7 +466,8 @@ int net_dhcp_control(void* owner, unsigned long op, net_dhcp_t* data) {
   dhcp_expire_locked(index);
   int rc = 0;
   if(op == NET_DHCP_CLAIM) {
-    if(lease->owner) { rc = -EBUSY; }
+    if(owner==policy_owner) { rc = -EPERM; }
+    else if(lease->owner) { rc = -EBUSY; }
     else if(net_config_locked(index)->address) { rc = -EADDRINUSE; }
     else {
       unsigned slot;
@@ -477,6 +485,7 @@ int net_dhcp_control(void* owner, unsigned long op, net_dhcp_t* data) {
   } else if(op == NET_DHCP_GET) {
     // Snapshot below, including live link state when the client has no lease.
   } else if(lease->owner != owner) { rc = -EPERM; }
+  else if(op == NET_DHCP_DROP) { dhcp_drop_locked(index); }
   else if(op == NET_DHCP_CLEAR) { dhcp_clear_locked(index); }
   else if(op == NET_DHCP_STATE) {
     if(data->state < NET_DHCP_SELECTING || data->state > NET_DHCP_WAITING || data->state == NET_DHCP_BOUND ||
@@ -501,7 +510,8 @@ int net_dhcp_control(void* owner, unsigned long op, net_dhcp_t* data) {
         const net_config_t* old = net_config_locked(index);
         if(old->address != config.address || old->netmask != config.netmask) { net_configure_locked(&config); }
         routes[lease->route] = (net_route_t){.index=lease->route,.interface=index,
-          .gateway=data->gateway,.metric=100 + index};
+          .gateway=data->gateway,.metric=owner==policy_owner ?
+          policy_request.applied.interfaces[index].metric : 100 + index};
         route_used[lease->route] = data->gateway != 0;
         lease->data = *data;
         lease->data.state = NET_DHCP_BOUND;
@@ -521,4 +531,171 @@ int net_dhcp_control(void* owner, unsigned long op, net_dhcp_t* data) {
   }
   net_unlock(flags);
   return rc;
+}
+
+// Policy requests are bounded and serialized. The userspace service prepares
+// sockets first; COMMIT validates resource ownership again under net_lock before
+// changing any address, route or DNS state.
+static int policy_validate(const net_policy_t* policy) {
+  if(policy->version!=NET_POLICY_VERSION || policy->reserved) { return -EINVAL; }
+  for(unsigned i=0;i<NET_POLICY_INTERFACES;i++) {
+    const net_policy_interface_t* p=&policy->interfaces[i];
+    if(p->method>NET_METHOD_DISABLED || p->metric>65535 || p->dns_count>NET_DHCP_DNS_MAX) { return -EINVAL; }
+    if(p->method!=NET_METHOD_STATIC && (p->address || p->netmask || p->gateway)) { return -EINVAL; }
+    if((p->method==NET_METHOD_KEEP || p->method==NET_METHOD_DISABLED) && (p->metric || p->dns_count)) {
+      return -EINVAL;
+    }
+    for(unsigned j=0;j<NET_DHCP_DNS_MAX;j++) {
+      if(j<p->dns_count ? !net_ipv4_unicast(p->dns[j]) : p->dns[j]!=0) { return -EINVAL; }
+    }
+    if(p->method==NET_METHOD_STATIC) {
+      net_config_t config={.interface=i,.address=p->address,.netmask=p->netmask};
+      if(!net_mask_valid(p->netmask) || !net_on_link(&config,p->address) ||
+         (p->gateway && (!net_on_link(&config,p->gateway) || p->gateway==p->address))) { return -EINVAL; }
+    }
+  }
+  return 0;
+}
+static bool policy_same(unsigned index, const net_policy_interface_t* next) {
+  const net_policy_interface_t* old=&policy_request.applied.interfaces[index];
+  if(memcmp(old,next,sizeof(*old))) { return false; }
+  if(next->method==NET_METHOD_DHCP) {
+    return leases[index].owner==policy_owner && !leases[index].data.stop_requested;
+  }
+  if(next->method==NET_METHOD_DISABLED) { return !net_config_locked(index)->address && !leases[index].owner; }
+  if(next->method==NET_METHOD_STATIC) {
+    const net_config_t* c=net_config_locked(index);
+    if(c->address!=next->address || c->netmask!=next->netmask ||
+       static_dns[index].count!=next->dns_count || memcmp(static_dns[index].addresses,next->dns,sizeof(next->dns))) {
+      return false;
+    }
+  }
+  return true;
+}
+static int policy_commit(void) {
+  const net_policy_t* next=&policy_request.requested;
+  int rc=policy_validate(next); if(rc) { return rc; }
+  unsigned slots[NET_POLICY_INTERFACES]; bool available[NET_ROUTES];
+  uint32_t changed=0;
+  for(unsigned s=0;s<NET_ROUTES;s++) {
+    available[s]=route_owner[s]==policy_owner || (!route_used[s] && !route_owner[s]);
+  }
+  for(unsigned i=0;i<netdev_count();i++) {
+    const net_policy_interface_t* p=&next->interfaces[i];
+    bool managed=p->method || policy_request.applied.interfaces[i].method;
+    if(managed && leases[i].owner && leases[i].owner!=policy_owner) { return -EBUSY; }
+    slots[i]=NET_ROUTES;
+    if(p->method==NET_METHOD_DHCP || (p->method==NET_METHOD_STATIC && p->gateway)) {
+      // Keep existing DHCP reservations when another NIC is added or removed.
+      unsigned slot=leases[i].owner==policy_owner ? leases[i].route : NET_ROUTES;
+      if(slot==NET_ROUTES || !available[slot]) {
+        for(slot=0;slot<NET_ROUTES && !available[slot];slot++) {}
+      }
+      if(slot==NET_ROUTES) { return -ENOSPC; }
+      available[slot]=false; slots[i]=slot;
+    }
+    if(managed && (!policy_same(i,p) || !policy_request.online)) { changed|=1u<<i; }
+  }
+  // Nothing below can fail: values, ownership and route capacity were checked.
+  for(unsigned i=0;i<netdev_count();i++) {
+    if(!(changed&(1u<<i))) { continue; }
+    if(leases[i].owner==policy_owner) { dhcp_drop_locked(i); }
+    net_config_t empty={.interface=i}; net_configure_locked(&empty);
+  }
+  for(unsigned s=0;s<NET_ROUTES;s++) {
+    if(route_owner[s]==policy_owner) { route_owner[s]=NULL; route_used[s]=false; }
+  }
+  for(unsigned i=0;i<netdev_count();i++) {
+    const net_policy_interface_t* p=&next->interfaces[i];
+    if(p->method==NET_METHOD_DHCP) {
+      if(changed&(1u<<i)) {
+        leases[i]=(dhcp_lease_t){.owner=policy_owner,.data={.interface=i,.state=NET_DHCP_WAITING}};
+      }
+      leases[i].route=slots[i]; route_owner[slots[i]]=policy_owner;
+      if(leases[i].data.address && leases[i].data.gateway) {
+        routes[slots[i]]=(net_route_t){.index=slots[i],.interface=i,.gateway=leases[i].data.gateway,.metric=p->metric};
+        route_used[slots[i]]=true;
+      }
+    } else if(p->method==NET_METHOD_STATIC) {
+      if(changed&(1u<<i)) {
+        net_config_t config={.interface=i,.address=p->address,.netmask=p->netmask}; net_configure_locked(&config);
+      }
+      static_dns[i]=(net_dns_t){.interface=i,.source=NET_DNS_STATIC,.count=p->dns_count};
+      memcpy(static_dns[i].addresses,p->dns,sizeof(p->dns));
+      if(p->gateway) {
+        route_owner[slots[i]]=policy_owner; route_used[slots[i]]=true;
+        routes[slots[i]]=(net_route_t){.index=slots[i],.interface=i,.gateway=p->gateway,.metric=p->metric};
+      }
+    }
+  }
+  policy_request.changed=changed;
+  policy_request.applied=*next;
+  policy_request.applied_generation=policy_request.generation;
+  return 0;
+}
+int net_policy_control(void* owner, unsigned long op, net_policy_request_t* request) {
+  if(!owner || !request) { return -EINVAL; }
+  uint64_t flags=net_lock(); int rc=0;
+  if(op==NET_POLICY_CLAIM) {
+    if(policy_owner) { rc=-EBUSY; }
+    else {
+      for(unsigned i=0;i<netdev_count();i++) { if(leases[i].owner==owner) { rc=-EBUSY; } }
+      if(!rc) { policy_owner=owner; policy_request.online=1; }
+    }
+  } else if(op==NET_POLICY_GET) {
+    // Read-only snapshot, including the result of the most recent request.
+  } else if(op==NET_POLICY_REQUEST) {
+    if(!policy_owner) { rc=-ENXIO; }
+    else if(policy_request.pending) { rc=-EBUSY; }
+    else if(!(rc=policy_validate(&request->requested))) {
+      policy_request.generation++;
+      policy_request.requested=request->requested;
+      policy_request.pending=1; policy_request.result=-EINPROGRESS;
+    }
+  } else if(op==NET_POLICY_COMMIT) {
+    if(owner!=policy_owner) { rc=-EPERM; }
+    else if(!policy_request.pending || request->generation!=policy_request.generation) { rc=-EAGAIN; }
+    else if(request->result>0 || request->result < -4095) { rc=-EINVAL; }
+    else {
+      policy_request.result=request->result ? request->result : policy_commit();
+      policy_request.pending=0;
+    }
+  } else { rc=-EINVAL; }
+  if(!rc) { *request=policy_request; }
+  net_unlock(flags); return rc;
+}
+void net_policy_close(void* owner) {
+  uint64_t flags=net_lock();
+  if(owner && owner==policy_owner) {
+    for(unsigned i=0;i<netdev_count();i++) {
+      if(leases[i].owner && leases[i].owner!=owner) { continue; }
+      if(leases[i].owner==owner) { dhcp_drop_locked(i); }
+      if(policy_request.applied.interfaces[i].method) {
+        net_config_t empty={.interface=i}; net_configure_locked(&empty);
+      }
+    }
+    for(unsigned s=0;s<NET_ROUTES;s++) {
+      if(route_owner[s]==owner) { route_owner[s]=NULL; route_used[s]=false; }
+    }
+    policy_owner=NULL; policy_request.online=0;
+    if(policy_request.pending) { policy_request.pending=0; policy_request.result=-EPIPE; }
+  }
+  net_unlock(flags);
+}
+int net_dns_get(net_dns_t* dns) {
+  if(!dns || dns->interface>=netdev_count()) { return -ENODEV; }
+  unsigned i=dns->interface;
+  uint64_t flags=net_lock(); dhcp_expire_locked(i);
+  *dns=(net_dns_t){.interface=i};
+  if(net_config_locked(i)->address) {
+    if(leases[i].owner && leases[i].data.address) {
+      const net_policy_interface_t* policy=&policy_request.applied.interfaces[i];
+      bool override=policy_owner && leases[i].owner==policy_owner && policy->dns_count;
+      dns->source=override ? NET_DNS_OVERRIDE : NET_DNS_DHCP;
+      dns->count=override ? policy->dns_count : leases[i].data.dns_count;
+      memcpy(dns->addresses,override ? policy->dns : leases[i].data.dns,sizeof(dns->addresses));
+    } else { *dns=static_dns[i]; dns->interface=i; }
+  }
+  if(!dns->count) { dns->source=NET_DNS_NONE; }
+  net_unlock(flags); return 0;
 }

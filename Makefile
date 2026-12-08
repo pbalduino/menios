@@ -13,6 +13,8 @@ OS_NAME = $(shell uname -s | tr A-Z a-z)
 
 UDP_SELFTEST ?= 0
 DOCKER_ENV += --env UDP_SELFTEST=$(UDP_SELFTEST)
+NETWORK_CONFIG ?= config/network.conf
+DOCKER_ENV += --env NETWORK_CONFIG="$(NETWORK_CONFIG)"
 NET_SELFTEST ?= 0
 DOCKER_ENV += --env NET_SELFTEST=$(NET_SELFTEST)
 
@@ -629,8 +631,8 @@ else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' $@"
 endif
 
-$(NETCTL_ELF): app/netctl/netctl.c app/netctl/dhcp.c app/netctl/dhcp_client.c app/netctl/dhcp_client.h
-$(NET_STACK_CHECK_ELF): app/net_stack_check/net_stack_check.c app/net_stack_check/dhcp_check.h
+$(NETCTL_ELF): app/netctl/netctl.c app/netctl/dhcp.c app/netctl/dhcp_client.c app/netctl/dhcp_client.h app/netctl/network.c app/netctl/network_config.c app/netctl/network_config.h
+$(NET_STACK_CHECK_ELF): app/net_stack_check/net_stack_check.c app/net_stack_check/dhcp_check.h app/net_stack_check/network_check.h
 $(NETCTL_ELF) $(NET_STACK_CHECK_ELF): | sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(dir $@)
@@ -860,6 +862,7 @@ ifeq ($(OS_NAME),linux)
 		fi; \
 	done
 
+	@test -r "$(NETWORK_CONFIG)" || { echo "Missing NETWORK_CONFIG: $(NETWORK_CONFIG)"; exit 1; }
 	@echo Building image
 	rm -f $(IMAGE_NAME).hdd
 	dd if=/dev/zero bs=1M count=0 seek=128 of=$(IMAGE_NAME).hdd
@@ -870,6 +873,8 @@ ifeq ($(OS_NAME),linux)
 	mmd -i $(IMAGE_NAME).hdd@@2M ::/bin > /dev/null 2>&1 || true
 	mmd -i $(IMAGE_NAME).hdd@@2M ::/doom > /dev/null 2>&1 || true
 	mmd -i $(IMAGE_NAME).hdd@@2M ::/home > /dev/null 2>&1 || true
+	mmd -i $(IMAGE_NAME).hdd@@2M ::/etc
+	mcopy -i $(IMAGE_NAME).hdd@@2M "$(NETWORK_CONFIG)" ::/etc/network.conf
 	mkdir -p $(OUTPUT_DIR)/home
 	printf 'echo Welcome to meniOS 0.1.666\n' > $(OUTPUT_DIR)/home/.moshrc
 	cp samples/hello.s $(OUTPUT_DIR)/home/hello.s
@@ -1592,6 +1597,12 @@ ifeq ($(OS_NAME),linux)
 	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
 		test/test_dhcp.c test/unity.c -o $(BUILD_DIR)/test/test_dhcp
 	$(BUILD_DIR)/test/test_dhcp
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		test/test_network_config.c test/unity.c -o $(BUILD_DIR)/test/test_network_config
+	$(BUILD_DIR)/test/test_network_config
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		test/test_init_network.c test/unity.c -o $(BUILD_DIR)/test/test_init_network
+	$(BUILD_DIR)/test/test_init_network
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-socket"
 endif
