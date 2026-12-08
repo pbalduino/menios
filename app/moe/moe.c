@@ -83,6 +83,16 @@ static int render(const moe_buffer_t* b, const char* path, const char* message) 
   position(height, 0); append("\033[7m\033[2K"); clipped(status); append("\033[0m");
   position(height + 1, 0); append("\033[2K");
   clipped(message[0] ? message : "^S Save  ^Q Quit  ^Z Undo  ^D Delete line  Tab Indent  Shift+Tab Unindent");
+  /* The framebuffer console moves its logical cursor but has no visible caret.
+   * Paint one display cell without inserting a byte into the file buffer. */
+  position(row - top, col - left);
+  append("\033[7m");
+  char caret[2] = {' ', 0};
+  if(b->cursor < b->length && b->text[b->cursor] != '\n' && b->text[b->cursor] != '\t') {
+    caret[0] = b->text[b->cursor];
+  }
+  append(caret);
+  append("\033[0m");
   position(row - top, col - left);
   return output(frame, frame_length);
 }

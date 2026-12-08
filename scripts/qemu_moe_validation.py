@@ -77,8 +77,40 @@ def boot(image, out, phase):
                     type_text(text + "\n")
                     time.sleep(1)
 
-                def screenshot(name):
-                    qmp("screendump", {"filename": str(out / f"{phase}-{name}.ppm")})
+                def screenshot(name, cursor=None, cleared=None):
+                    path = out / f"{phase}-{name}.ppm"
+                    # Redraws are asynchronous; a capture can land between clearing
+                    # the old cell and painting the new cursor. Wait for completion.
+                    deadline = time.monotonic() + 5
+                    while True:
+                        try:
+                            qmp("screendump", {"filename": str(path)})
+                            if cursor is not None:
+                                magic, dimensions, maximum, pixels = path.read_bytes().split(b"\n", 3)
+                                assert magic == b"P6" and maximum == b"255"
+                                width, height = map(int, dimensions.split())
+                                assert len(pixels) == width * height * 3
+
+                                def background(cell):
+                                    row, col = cell
+                                    # Current framebuffer console uses 8x16 cells and 10px margins.
+                                    offset = ((10 + row * 16) * width + 10 + col * 8) * 3
+                                    return pixels[offset:offset + 3]
+
+                                if cursor == "visible":
+                                    cells = [(r, c) for r in range((height - 20) // 16 - 2)
+                                             for c in range((width - 20) // 8)
+                                             if background((r, c)) == b"\xc0\xc0\xc0"]
+                                    assert len(cells) == 1, (name, "expected one visible cursor", cells)
+                                else:
+                                    assert background(cursor) == b"\xc0\xc0\xc0", (name, "cursor is invisible", cursor)
+                                if cleared is not None:
+                                    assert background(cleared) == b"\0\0\0", (name, "stale cursor", cleared)
+                            return
+                        except AssertionError:
+                            if time.monotonic() >= deadline:
+                                raise
+                            time.sleep(.1)
 
                 qmp("qmp_capabilities")
                 wait("[mosh] main entry")
@@ -87,13 +119,14 @@ def boot(image, out, phase):
                     start = len(log())
                     line("moe /home/moetest")
                     wait("^S Save", start)
+                    screenshot("empty", cursor=(0, 0))
                     type_text("alpha\nbeta")
                     key("home"); key("tab"); key("shift-tab")
                     key("end"); key("backspace"); type_text("a")
                     key("ctrl-d"); key("ctrl-z")
                     key("up"); key("ctrl-a"); key("delete"); type_text("a")
                     key("ctrl-e"); key("down"); key("ctrl-e")
-                    screenshot("edited")
+                    screenshot("edited", cursor=(1, 4), cleared=(0, 0))
                     start = len(log()); key("ctrl-s"); wait("Saved", start)
                     key("ctrl-q")
                     line("cat /home/moetest > /dev/ttyS0")
@@ -109,13 +142,13 @@ def boot(image, out, phase):
                     key("end")
                     for _ in range(8):
                         key("left")
-                    screenshot("scrolled")
+                    screenshot("scrolled", cursor="visible")
                     key("pgup"); key("up")
                     for _ in range(65):
                         key("left")
-                    screenshot("scroll-back")
+                    screenshot("scroll-back", cursor="visible")
                     key("pgdn"); key("home")
-                    screenshot("page")
+                    screenshot("page", cursor="visible")
                     key("ctrl-s"); time.sleep(1); key("ctrl-q")
                     start = len(log()); line("shell_check moe-signals")
                     wait("MOE SIGNALS PASS", start)
@@ -125,7 +158,11 @@ def boot(image, out, phase):
                     line("cat /home/moetest > /dev/ttyS0")
                     wait("alpha\nbeta")
                     start = len(log()); line("moe /home/moetest"); wait("^S Save", start)
-                    screenshot("reopened")
+                    screenshot("reopened", cursor=(0, 0))
+                    key("right")
+                    screenshot("moved", cursor=(0, 1), cleared=(0, 0))
+                    key("end")
+                    screenshot("end", cursor=(0, 5), cleared=(0, 1))
                     key("ctrl-q")
                     line("/bin/echo moe-reboot-passed > /dev/ttyS0")
                     wait("\nmoe-reboot-passed\n")

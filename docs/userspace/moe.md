@@ -19,8 +19,10 @@ installed at `/bin/moe` by the normal image build.
 | Backspace / Delete | Delete before / at the cursor; join lines at line boundaries |
 
 The status bar shows the filename, line, visual column and `*` for unsaved
-changes. Navigation does not modify text. Undo restores one previous edit; it
-is not an undo history or redo command. Ctrl+C/Ctrl+V clipboard operations
+changes. A steady reverse-video block marks the editing position, including
+empty lines and the end of a line. Moving it restores the previous cell without
+changing file contents. Navigation does not modify text. Undo restores one
+previous edit; it is not an undo history or redo command. Ctrl+C/Ctrl+V clipboard operations
 are deferred. Existing tabs are displayed at four-column tab stops.
 
 ## Files and saving
@@ -96,5 +98,6 @@ PS/2 key events to create/edit/save/reopen a multiline file, check Shift+Tab,
 arrows, Home/End, Page Up/Down, scrolling, undo, explicit discard, shell return
 and reboot persistence. The guest `shell_check moe-signals` assertion covers
 external SIGTSTP/SIGSTOP, SIGCONT, SIGTERM and SIGKILL cleanup. The runner also
-verifies file bytes directly from the stopped
-test disk and captures framebuffer screenshots. The user's disk is untouched.
+verifies file bytes directly from the stopped test disk and checks cursor
+visibility and old-cell restoration in framebuffer
+screenshots. The user's disk is untouched.
