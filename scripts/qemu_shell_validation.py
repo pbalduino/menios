@@ -144,6 +144,18 @@ def main():
                     dev = listing("/dev", "dev")
                     if not {"zero", "null", "tty0", "eth0"}.issubset(dev) or {"tmp/", "dev/", "proc/"}.intersection(dev):
                         raise AssertionError(f"Unexpected devfs entries: {dev}")
+                    for path, names in (("/", root), ("/proc", proc), ("/dev", dev)):
+                        if names != sorted(names, key=lambda name: name.removesuffix("/")):
+                            raise AssertionError(f"Unsorted {path}: {names}")
+                    line("touch /tmp/zeta")
+                    line("touch /tmp/alpha")
+                    line("touch /tmp/Beta")
+                    raw = listing("-U /tmp", "unsorted")
+                    expected = ["Beta", "alpha", "zeta", "listing-fixture"]
+                    if raw != expected:
+                        raise AssertionError(f"Directory order changed: {raw}")
+                    if listing("/tmp", "sorted") != sorted(expected):
+                        raise AssertionError("Default ls did not sort by name")
                     capture("listings")
                     qmp("quit")
                     process.wait(timeout=5)

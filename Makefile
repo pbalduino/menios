@@ -982,7 +982,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-dns
+	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-dns test-ls
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -1655,4 +1655,14 @@ ifeq ($(OS_NAME),linux)
 	$(BUILD_DIR)/test/test_netdb
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-dns"
+endif
+
+.PHONY: test-ls
+test-ls:
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	gcc -std=gnu11 -Wall -Wextra -idirafter ./include test/test_ls.c -o $(BUILD_DIR)/test/test_ls
+	$(BUILD_DIR)/test/test_ls
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-ls"
 endif
