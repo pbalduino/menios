@@ -27,7 +27,7 @@ no initialized NIC, only the header appears. Each row is a consistent snapshot
 under its device lock; opening the file again refreshes the data.
 
 Ethernet II, ARP, host IPv4, static routing, loopback and ICMP are implemented.
-DHCPv4 and IPv4 UDP sockets are available to userspace. TCP is not implemented yet. A link marked `up` does not
+DHCPv4 and IPv4 UDP sockets are available to userspace. The bounded TCP transport is present; userspace stream sockets follow in #435. A link marked `up` does not
 mean that the guest has an IP address or Internet access.
 
 ## Raw Ethernet devices
@@ -745,3 +745,44 @@ verify a usable shell in missing-file, malformed-file, absent-NIC, no-server,
 link-down and disabled scenarios. Existing controlled Ethernet/UDP/DHCP runners
 install an empty policy in their disposable copy so automatic DHCP does not
 interfere with protocol fixtures. The source image is never modified by tests.
+
+## TCP transport
+
+The kernel integrates the unmodified TCP core of lwIP 2.2.1 (BSD license), pinned
+in `lib/lwip/README.menios`. Only its TCP engine, packet storage and checksums are
+built. Existing meniOS Ethernet, ARP, IPv4 validation, route selection, ICMP, UDP,
+DHCP and policy remain responsible for their respective layers. The port supplies
+routing/output and sets validated IP metadata before `tcp_input`; lwIP's IP input,
+socket API and other protocols are not compiled.
+
+`include/kernel/tcp.h` exposes opaque endpoints using host-order IPv4 addresses
+and ports. All endpoint calls and callbacks run under `net_lock`; none sleeps.
+The network worker advances TCP timers every 250 ms and retries queued output
+when ARP resolves. Local packets use a bounded deferred queue to prevent recursive
+ACK delivery while the sender is updating its lists. Reconfiguration invalidates
+connections whose source address disappeared. No user-visible ABI is exposed by
+this transport layer alone.
+
+Bounds: 64 endpoint handles, 64 TCP PCBs including active/TIME-WAIT connections,
+16 listeners, at most 8 completed accepts per listener, 8 KiB receive/send windows,
+512 segment descriptors, 128 receive packet buffers, and a 512 KiB fixed heap.
+The upstream pool may reclaim older closing or lower-priority connections under
+pressure; the port propagates this as a connection error. Receive and out-of-order
+storage are bounded; a full receive window applies backpressure. All payloads are
+copied, so user buffer lifetime is independent of retransmission.
+
+TCP provides active/passive open, checksum/header/sequence validation, negotiated
+MSS (at most MTU minus 40), ordered delivery, duplicate handling, out-of-order
+queues, zero-window probing, RTT/RTO estimation and exponential retransmission,
+slow start/congestion avoidance, half-close, FIN/RST and TIME-WAIT cleanup.
+Window scaling, timestamps, SACK, keepalive options and IP fragmentation remain
+outside this initial interface. Nagle is disabled; advertised windows are unscaled.
+Initial sequence jitter uses monotonic timing and a PRNG, not a cryptographic RNG.
+
+Run `make test-tcp` for deterministic peer tests covering lost SYN, retransmission,
+invalid ACK/reset, sequence wraparound, reordering/duplication, MSS, receive-window
+exhaustion/reopening, 128 KiB integrity, limits, timeouts and reconfiguration.
+`make TCP_SELFTEST=1 build` followed by
+`python3 scripts/qemu_stack_validation.py --tcp-kernel --cpus 2` runs an opt-in
+kernel stream/half-close test in a disposable QEMU instance. Rebuild with
+`TCP_SELFTEST=0` for normal use. The test never opens a production test device.

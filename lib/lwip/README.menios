@@ -1,0 +1,7 @@
+lwIP 2.2.1, STABLE-2_2_1_RELEASE
+Upstream: https://github.com/lwip-tcpip/lwip
+Commit: 77dcd25a72509eb83f72b033d219b1d40cd8eb95
+
+Unmodified upstream TCP core and dependency sources/headers. BSD license: COPYING.
+Only TCP is compiled. meniOS supplies IP routing/output, serialization and timers.
+Port/configuration: src/kernel/net/lwip/. No upstream sockets, DHCP, UDP or DNS.

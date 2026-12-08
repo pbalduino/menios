@@ -11,6 +11,8 @@ DOCKER_ENV += $(if $(GCOV_ENABLED),--env GCOV=$(GCOV) --env GCOV_DIR=$(GCOV_DIR)
 
 OS_NAME = $(shell uname -s | tr A-Z a-z)
 
+TCP_SELFTEST ?= 0
+DOCKER_ENV += --env TCP_SELFTEST=$(TCP_SELFTEST)
 UDP_SELFTEST ?= 0
 DOCKER_ENV += --env UDP_SELFTEST=$(UDP_SELFTEST)
 NETWORK_CONFIG ?= config/network.conf
@@ -71,7 +73,10 @@ LIBDIR         = lib
 UACPI_OBJ      = $(OBJDIR)/uacpi
 KERNEL_OBJ     = $(OBJDIR)/kernel
 
-KERNEL_SRC = \
+LWIP_SOURCES = $(wildcard lib/lwip/src/core/*.c) lib/lwip/src/core/ipv4/ip4_addr.c
+LWIP_INCLUDES = -Ilib/lwip/src/include -Isrc/kernel/net/lwip
+
+KERNEL_SRC = $(LWIP_SOURCES) \
 	src/kernel/acpi/acpi.c \
 	src/kernel/acpi/acpica.c \
 	src/kernel/acpi/uacpi_menios.c \
@@ -103,6 +108,8 @@ KERNEL_SRC = \
 	src/kernel/net/ethernet.c \
 	src/kernel/net/ipv4.c \
 	src/kernel/net/udp.c \
+	src/kernel/net/tcp.c \
+	src/kernel/net/tcp_selftest.c \
 	src/kernel/net/udp_selftest.c \
 	src/kernel/net/control.c \
 	src/kernel/fs/core/file.c \
@@ -467,6 +474,8 @@ else
 	$(DOCKER) run -it --rm $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/bash
 endif
 
+$(LWIP_SOURCES:.c=.o) src/kernel/net/tcp.o: override CFLAGS += $(LWIP_INCLUDES)
+
 $(SDK_OBJ_DIR)/%.o: %.c
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(dir $@)
@@ -540,6 +549,13 @@ sdk: docker $(SDK_LIB) $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-s
 $(BUILD_DIR)/.net-selftest-config: net-selftest-config
 	@mkdir -p $(BUILD_DIR)
 	@printf '%s\n' '$(NET_SELFTEST)' | cmp -s - $@ || printf '%s\n' '$(NET_SELFTEST)' > $@
+
+.PHONY: tcp-selftest-config
+$(BUILD_DIR)/.tcp-selftest-config: tcp-selftest-config
+	@mkdir -p $(BUILD_DIR)
+	@printf '%s\n' '$(TCP_SELFTEST)' | cmp -s - $@ || printf '%s\n' '$(TCP_SELFTEST)' > $@
+src/kernel/net/tcp_selftest.o: $(BUILD_DIR)/.tcp-selftest-config
+src/kernel/net/tcp_selftest.o: override CFLAGS += $(if $(filter 1,$(TCP_SELFTEST)),-DMENIOS_TCP_SELFTEST,)
 
 .PHONY: udp-selftest-config
 $(BUILD_DIR)/.udp-selftest-config: udp-selftest-config
@@ -961,7 +977,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket
+	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -1605,4 +1621,15 @@ ifeq ($(OS_NAME),linux)
 	$(BUILD_DIR)/test/test_init_network
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-socket"
+endif
+
+.PHONY: test-tcp
+test-tcp:
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	gcc $(GCOV_FLAGS) -std=gnu11 -Wall -Wextra -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		$(LWIP_INCLUDES) test/test_tcp.c $(LWIP_SOURCES) test/unity.c -o $(BUILD_DIR)/test/test_tcp
+	$(BUILD_DIR)/test/test_tcp
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-tcp"
 endif

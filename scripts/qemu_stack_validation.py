@@ -27,6 +27,7 @@ def main():
     parser.add_argument('--image', type=Path, default=Path('menios.hdd'))
     parser.add_argument('--cpus', type=int, choices=(1, 2), default=2)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--tcp-kernel', action='store_true')
     mode.add_argument('--udp-kernel', action='store_true')
     mode.add_argument('--udp', action='store_true')
     mode.add_argument('--ipv4', action='store_true')
@@ -47,9 +48,9 @@ def main():
                    '-device', 'ahci,id=ahci', '-device', 'ide-hd,drive=hd0,bus=ahci.0',
                    '-drive', f'file={network_image(args.image, directory)},format=raw,if=none,id=hd0',
                    '-rtc', 'base=utc,clock=host']
-        if args.loopback or args.sockets:
+        if args.loopback or args.sockets or args.tcp_kernel:
             command += ['-nic', 'none']
-        for i in range(0 if args.loopback or args.sockets else 2):
+        for i in range(0 if args.loopback or args.sockets or args.tcp_kernel else 2):
             peer = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
             peer.bind(f'{directory}/host{i}')
             peers.append(peer)
@@ -93,15 +94,18 @@ def main():
                 while time.monotonic() - start < args.timeout:
                     text = serial.read_text(errors='replace') if serial.exists() else ''
                     if any(word in text for word in ('STACK FAIL:', 'Page fault caught', 'User page fault',
-                                                     'General protection', 'System halted', 'UDP KERNEL FAIL')):
+                                                     'General protection', 'System halted', 'UDP KERNEL FAIL', 'TCP KERNEL FAIL')):
                         raise AssertionError('Guest failure; see serial.log')
                     if process.poll() is not None:
                         raise RuntimeError('QEMU exited unexpectedly')
+                    if args.tcp_kernel and 'TCP KERNEL PASS' in text:
+                        print('PASS native TCP kernel: 128 KiB and half-close', flush=True)
+                        return
                     if 'UDP KERNEL PASS' in text:
                         assert echo_sent == [3, 3], echo_sent
                         print('PASS native UDP endpoints: two NICs, bootstrap broadcast, zero and MTU', flush=True)
                         return
-                    if not args.udp_kernel and not sent_command and ('[mosh] entering main loop' in text or '[mosh] main entry' in text):
+                    if not args.udp_kernel and not args.tcp_kernel and not sent_command and ('[mosh] entering main loop' in text or '[mosh] main entry' in text):
                         time.sleep(2)
                         mode = 'udp' if args.udp else 'sockets' if args.sockets else 'loopback' if args.loopback else 'ip' if args.ipv4 else 'age' if args.age else ''
                         line = '/bin/net_stack_check ' + mode + ' > /dev/ttyS0'
@@ -120,7 +124,7 @@ def main():
                             assert all(n >= 3 for n in echo_sent), echo_sent
                             print('PASS native UDP sockets: loopback and two NICs', flush=True)
                             return
-                        if args.loopback or args.sockets:
+                        if args.loopback or args.sockets or args.tcp_kernel:
                             print('PASS native socket ABI/libc' if args.sockets else 'PASS native loopback without NIC', flush=True)
                             return
                         if args.ipv4:

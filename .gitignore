@@ -26,6 +26,7 @@ core
 !src/kernel/core/
 !src/kernel/fs/core/
 !include/kernel/core/
+!lib/lwip/src/core/
 usermode
 !src/usermode/
 !src/usermode/*

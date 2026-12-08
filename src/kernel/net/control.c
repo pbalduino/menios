@@ -1,6 +1,7 @@
 #include <kernel/net.h>
 #include <kernel/ipv4.h>
 #include <kernel/udp.h>
+#include <kernel/tcp.h>
 #include <kernel/file.h>
 #include <kernel/thread.h>
 #include <kernel/serial.h>
@@ -10,6 +11,7 @@
 #include <errno.h>
 
 void net_udp_selftest_poll(void);
+void net_tcp_selftest_poll(void);
 static kthread_t network_thread;
 static char_device_t control_device;
 
@@ -87,6 +89,8 @@ static int network_worker(void* argument) {
   for(;;) {
     net_dhcp_poll();
     net_stack_poll();
+    net_tcp_poll();
+    net_tcp_selftest_poll();
     net_udp_selftest_poll();
     socket_wait_poll();
     ksleep(5);
@@ -97,6 +101,7 @@ static int network_worker(void* argument) {
 void net_stack_start(void) {
   net_ipv4_initialize();
   net_udp_initialize();
+  net_tcp_initialize();
   socket_protocol_register(&udp_protocol);
   if(kthread_create(&network_thread, "network", network_worker, NULL)) {
     serial_printf("net: protocol worker unavailable\n");
