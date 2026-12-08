@@ -12,9 +12,10 @@ environment overrides so both cross and host builds stay reproducible.
   or plain `gcc`) and prepends Menios-required flags:
   - `MENIOS_HOST_BUILD=1` switches the wrapper into host tool mode, allowing
     unit tests to compile with a native compiler.
-  - Otherwise the script injects freestanding and architecture flags, disables
-    the red zone and SSE by default, and points to the SDK sysroot populated by
-    `make sdk`. `MENIOS_ENABLE_SSE=1` relaxes the floating-point restrictions.
+  - Otherwise the script selects GNU C11 (`-std=gnu11`), injects freestanding and
+    architecture flags, disables the red zone and SSE by default, and points to
+    the SDK sysroot populated by `make sdk`. `MENIOS_ENABLE_SSE=1` relaxes the
+    floating-point restrictions.
   - `MENIOS_HOST_CFLAGS`, `MENIOS_HOST_LDFLAGS`, and `MENIOS_HOST_BUILD` let
     developers tune host builds without touching makefiles.
 
@@ -29,6 +30,10 @@ unset they fall back to `${repo}/build/sdk` and, for backward compatibility,
 the repository root.
 
 ## Build Integration
+
+The kernel, user libc, applications, and Doom explicitly select GNU C11 so that
+compiler default changes do not change the language dialect used by the build.
+Host tool mode keeps the compiler defaults or the supplied `MENIOS_HOST_CFLAGS`.
 
 When `make sdk` runs, the build copies these wrappers into
 `build/sdk/bin/menios-*` (and the matching `x86_64-menios-*` aliases) so that

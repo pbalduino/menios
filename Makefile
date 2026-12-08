@@ -248,6 +248,7 @@ ARCH_FLAGS := -target x86_64-unknown-elf
 endif
 
 USER_CCFLAGS = \
+	-std=gnu11 \
 	-nostdlib \
 	-nostartfiles \
 	-ffreestanding \

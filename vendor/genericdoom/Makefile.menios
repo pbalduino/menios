@@ -12,6 +12,7 @@ OUTPUT_DIR      := $(ROOT_DIR)/build/bin
 TARGET          := $(OUTPUT_DIR)/doom.elf
 
 CFLAGS         ?=
+CFLAGS         += -std=gnu11
 CFLAGS         += -DNORMALUNIX -DLINUX -DSNDSERV -D_DEFAULT_SOURCE
 CFLAGS         += -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
 CFLAGS         += -msse2 -mfpmath=sse

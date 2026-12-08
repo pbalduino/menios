@@ -42,7 +42,8 @@ else
     FLOAT_FLAGS="-m64 -mno-red-zone -mno-80387 -mno-mmx -mno-sse -mno-sse2"
   fi
 
-  WRAPPER_CFLAGS="-ffreestanding -fno-stack-protector $FLOAT_FLAGS -nostdlib -nostartfiles -isystem ${SDK_ROOT}/include"
+  WRAPPER_CFLAGS="-std=gnu11 -ffreestanding -fno-stack-protector $FLOAT_FLAGS"
+  WRAPPER_CFLAGS="$WRAPPER_CFLAGS -nostdlib -nostartfiles -isystem ${SDK_ROOT}/include"
   WRAPPER_CFLAGS="$WRAPPER_CFLAGS $ARCH_FLAGS"
   WRAPPER_LDFLAGS="-nostdlib -nostartfiles ${SDK_ROOT}/lib/crt0.o -L${SDK_ROOT}/lib -lmeniosc -lgcc -static -T ${SDK_ROOT}/lib/user_elf.ld -Wl,--no-warn-execstack"
 fi
