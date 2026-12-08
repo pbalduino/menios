@@ -11,6 +11,8 @@ DOCKER_ENV += $(if $(GCOV_ENABLED),--env GCOV=$(GCOV) --env GCOV_DIR=$(GCOV_DIR)
 
 OS_NAME = $(shell uname -s | tr A-Z a-z)
 
+UDP_SELFTEST ?= 0
+DOCKER_ENV += --env UDP_SELFTEST=$(UDP_SELFTEST)
 NET_SELFTEST ?= 0
 DOCKER_ENV += --env NET_SELFTEST=$(NET_SELFTEST)
 
@@ -98,6 +100,8 @@ KERNEL_SRC = \
 	src/kernel/drivers/net/selftest.c \
 	src/kernel/net/ethernet.c \
 	src/kernel/net/ipv4.c \
+	src/kernel/net/udp.c \
+	src/kernel/net/udp_selftest.c \
 	src/kernel/net/control.c \
 	src/kernel/fs/core/file.c \
 	src/kernel/fs/core/pipe.c \
@@ -533,6 +537,14 @@ sdk: docker $(SDK_LIB) $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-s
 $(BUILD_DIR)/.net-selftest-config: net-selftest-config
 	@mkdir -p $(BUILD_DIR)
 	@printf '%s\n' '$(NET_SELFTEST)' | cmp -s - $@ || printf '%s\n' '$(NET_SELFTEST)' > $@
+
+.PHONY: udp-selftest-config
+$(BUILD_DIR)/.udp-selftest-config: udp-selftest-config
+	@mkdir -p $(BUILD_DIR)
+	@printf '%s\n' '$(UDP_SELFTEST)' | cmp -s - $@ || printf '%s\n' '$(UDP_SELFTEST)' > $@
+
+src/kernel/net/udp_selftest.o: $(BUILD_DIR)/.udp-selftest-config
+src/kernel/net/udp_selftest.o: override CFLAGS += $(if $(filter 1,$(UDP_SELFTEST)),-DMENIOS_UDP_SELFTEST,)
 
 src/kernel/drivers/net/selftest.o: $(BUILD_DIR)/.net-selftest-config
 src/kernel/drivers/net/selftest.o: override CFLAGS += $(if $(filter 1,$(NET_SELFTEST)),-DMENIOS_NET_SELFTEST,)
@@ -1568,6 +1580,10 @@ ifeq ($(OS_NAME),linux)
 		-ffunction-sections -fdata-sections test/test_socket.c test/unity.c -Wl,--gc-sections \
 		-o $(BUILD_DIR)/test/test_socket
 	$(BUILD_DIR)/test/test_socket
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		-ffunction-sections -fdata-sections test/test_udp.c test/unity.c -Wl,--gc-sections \
+		-o $(BUILD_DIR)/test/test_udp
+	$(BUILD_DIR)/test/test_udp
 	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
 		test/test_inet.c src/libc/inet.c src/libc/socket.c src/libc/fcntl.c src/libc/errno.c test/unity.c \
 		-o $(BUILD_DIR)/test/test_inet

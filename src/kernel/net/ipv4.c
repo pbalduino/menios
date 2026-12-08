@@ -18,6 +18,7 @@ typedef struct {
 static net_route_t routes[NET_ROUTES];
 static bool route_used[NET_ROUTES];
 static net_ip_handler_t handlers[256];
+static net_ip_error_t error_handlers[256];
 static ping_slot_t pings[PING_SLOTS];
 static uint32_t next_token;
 static uint16_t identification;
@@ -113,21 +114,54 @@ int net_route_control(unsigned long op, net_route_t* route) {
 
 static void ip_input(unsigned index, const uint8_t* packet, size_t length, bool link_broadcast);
 
-static int ip_send(uint32_t destination, uint8_t protocol, const void* data, size_t length, uint32_t source_hint) {
+bool net_ipv4_local_locked(uint32_t address) {
+  unsigned index;
+  return local_address(address, &index);
+}
+
+int net_ipv4_select_locked(uint32_t destination, uint32_t requested_source, unsigned interface,
+                           bool broadcast_allowed, net_route_t* route, uint32_t* source) {
+  const net_config_t* c = net_config_locked(interface);
+  bool broadcast_ip = destination == 0xffffffffu ||
+    (c && c->address && c->netmask < 0xfffffffeu && destination == (c->address | ~c->netmask));
+  if(broadcast_ip) {
+    if(!broadcast_allowed) { return -EACCES; }
+    if(!c) { return -ENODEV; } // Broadcast must name an interface, even before DHCP.
+    *route = (net_route_t){.interface=interface};
+    *source = c->address;
+  } else {
+    int rc = route_lookup(destination, route);
+    if(rc) { return rc; }
+    if(interface != NET_LOOPBACK && route->interface != NET_LOOPBACK && interface != route->interface) {
+      return -ENETUNREACH;
+    }
+    *source = route->interface == NET_LOOPBACK ? destination : net_config_locked(route->interface)->address;
+  }
+  if(requested_source) {
+    if(!net_ipv4_local_locked(requested_source)) { return -EADDRNOTAVAIL; }
+    if(route->interface != NET_LOOPBACK && requested_source != *source) { return -EADDRNOTAVAIL; }
+    *source = requested_source;
+  }
+  return 0;
+}
+
+int net_ipv4_emit_locked(const net_route_t* selected, uint32_t source, uint32_t destination,
+                         uint8_t protocol, const void* data, size_t length) {
   if(length > NET_MTU - IP_HEADER) { return -EMSGSIZE; }
   if(!data && length) { return -EINVAL; }
-  net_route_t route;
-  int rc = route_lookup(destination, &route);
-  if(rc) { return rc; }
-  uint32_t source = destination;
+  net_route_t route = *selected;
   uint8_t mac[6];
+  int rc;
   if(route.interface != NET_LOOPBACK) {
     const net_config_t* c = net_config_locked(route.interface);
-    source = c->address;
-    rc = net_arp_resolve_locked(route.interface, route.gateway ? route.gateway : destination, mac);
-    if(rc) { return rc; }
+    if(!c) { return -ENODEV; }
+    if(destination == 0xffffffffu || (c->address && c->netmask < 0xfffffffeu &&
+       destination == (c->address | ~c->netmask))) { memset(mac, 255, 6); }
+    else {
+      rc = net_arp_resolve_locked(route.interface, route.gateway ? route.gateway : destination, mac);
+      if(rc) { return rc; }
+    }
   }
-  if(source_hint) { source = source_hint; }
   uint8_t packet[NET_MTU] = {0};
   packet[0] = 0x45;
   net_write16(packet + 2, length + IP_HEADER);
@@ -144,6 +178,24 @@ static int ip_send(uint32_t destination, uint8_t protocol, const void* data, siz
     return 0;
   }
   return net_ethernet_send_locked(route.interface, mac, NET_ETH_IPV4, packet, length + IP_HEADER);
+}
+
+static int ip_send(uint32_t destination, uint8_t protocol, const void* data, size_t length, uint32_t source_hint) {
+  if(length > NET_MTU - IP_HEADER) { return -EMSGSIZE; }
+  net_route_t route;
+  int rc = route_lookup(destination, &route);
+  if(rc) { return rc; }
+  uint32_t source = source_hint ? source_hint : route.interface == NET_LOOPBACK ? destination
+    : net_config_locked(route.interface)->address;
+  return net_ipv4_emit_locked(&route, source, destination, protocol, data, length);
+}
+
+int net_ipv4_errors(uint8_t protocol, net_ip_error_t handler) {
+  uint64_t flags = net_lock();
+  int rc = error_handlers[protocol] ? -EEXIST : 0;
+  if(!rc) { error_handlers[protocol] = handler; }
+  net_unlock(flags);
+  return rc;
 }
 
 int net_ipv4_send(uint32_t destination, uint8_t protocol, const void* data, size_t length) {
@@ -194,8 +246,16 @@ static void icmp_input(unsigned index, uint32_t source, uint32_t destination, co
   } else if((data[0] == 3 || data[0] == 11) && length >= 36) {
     const uint8_t* quote = data + ICMP_HEADER;
     unsigned local;
-    if(quote[0] != 0x45 || quote[9] != 1 || quote[20] != 8 || quote[21] != 0 ||
-       net_checksum(quote, IP_HEADER) || !local_address(net_read32(quote + 12), &local)) { return; }
+    if(quote[0] != 0x45 || net_checksum(quote, IP_HEADER) ||
+       net_read16(quote + 2) < 28 || (net_read16(quote + 6) & ~0x4000u) ||
+       !local_address(net_read32(quote + 12), &local)) { return; }
+    if(error_handlers[quote[9]]) {
+      int error = data[0] == 11 ? ETIMEDOUT : data[1] == 3 ? ECONNREFUSED :
+        data[1] == 4 ? EMSGSIZE : EHOSTUNREACH;
+      error_handlers[quote[9]](net_read32(quote + 12), net_read32(quote + 16),
+                               quote + 20, length - 28, error);
+    }
+    if(quote[9] != 1 || quote[20] != 8 || quote[21] != 0) { return; }
     uint32_t token = net_read32(quote + 24);
     for(unsigned i = 0; i < PING_SLOTS; i++) {
       ping_slot_t* ping = &pings[i];
@@ -214,22 +274,29 @@ static void ip_input(unsigned index, const uint8_t* packet, size_t length, bool 
   if(total < IP_HEADER || total > length || total > NET_MTU) { return; }
   uint32_t source = net_read32(packet + 12), destination = net_read32(packet + 16);
   unsigned local;
-  if(!local_address(destination, &local)) { return; } // Host only: never forward.
+  const net_config_t* incoming = net_config_locked(index);
+  bool broadcast_ip = packet[9] == 17 && incoming && (destination == 0xffffffffu ||
+    (incoming->address && incoming->netmask < 0xfffffffeu &&
+     destination == (incoming->address | ~incoming->netmask)));
+  if(!broadcast_ip && !local_address(destination, &local)) { return; } // Never forward.
   if(index != NET_LOOPBACK) {
     const net_config_t* c = net_config_locked(index);
-    if(!c || destination != c->address || !net_ipv4_unicast(source) || local_address(source, &local) ||
-       ((source & c->netmask) == (c->address & c->netmask) && !net_on_link(c, source))) { return; }
+    if(!c || (!broadcast_ip && destination != c->address) ||
+       (!(broadcast_ip && source == 0) && !net_ipv4_unicast(source)) || local_address(source, &local) ||
+       (c->address && source && (source & c->netmask) == (c->address & c->netmask) && !net_on_link(c, source))) { return; }
   } else if(source != IP_LOCAL && !local_address(source, &local)) { return; }
   const uint8_t* payload = packet + IP_HEADER;
   size_t payload_length = total - IP_HEADER;
-  if(packet[9] == 1) { icmp_input(index, source, destination, payload, payload_length, link_broadcast); }
-  else if(handlers[packet[9]]) { handlers[packet[9]](index, source, destination, payload, payload_length); }
-  else if(!link_broadcast) {
+  if(packet[9] == 1) {
+    icmp_input(index, source, destination, payload, payload_length, link_broadcast); return;
+  }
+  int result = handlers[packet[9]] ? handlers[packet[9]](index, source, destination, payload, payload_length) : -EPROTONOSUPPORT;
+  if(result && !link_broadcast && !broadcast_ip) {
     unsigned limit_index = index == NET_LOOPBACK ? NETDEV_MAX_DEVICES : index;
     uint64_t now = ns_from_boot();
     if(now < next_error[limit_index]) { return; }
     next_error[limit_index] = now + 100000000ull; // At most 10 errors/sec/interface.
-    uint8_t error[ICMP_HEADER + IP_HEADER + 8] = {3, 2}; // Protocol unreachable.
+    uint8_t error[ICMP_HEADER + IP_HEADER + 8] = {3, result == -ENOENT ? 3 : 2};
     size_t quoted = total < IP_HEADER + 8 ? total : IP_HEADER + 8;
     memcpy(error + ICMP_HEADER, packet, quoted);
     net_write16(error + 2, net_checksum(error, ICMP_HEADER + quoted));

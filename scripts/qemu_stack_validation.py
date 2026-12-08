@@ -26,6 +26,8 @@ def main():
     parser.add_argument('--image', type=Path, default=Path('menios.hdd'))
     parser.add_argument('--cpus', type=int, choices=(1, 2), default=2)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--udp-kernel', action='store_true')
+    mode.add_argument('--udp', action='store_true')
     mode.add_argument('--ipv4', action='store_true')
     mode.add_argument('--loopback', action='store_true')
     mode.add_argument('--sockets', action='store_true')
@@ -90,13 +92,17 @@ def main():
                 while time.monotonic() - start < args.timeout:
                     text = serial.read_text(errors='replace') if serial.exists() else ''
                     if any(word in text for word in ('STACK FAIL:', 'Page fault caught', 'User page fault',
-                                                     'General protection', 'System halted')):
+                                                     'General protection', 'System halted', 'UDP KERNEL FAIL')):
                         raise AssertionError('Guest failure; see serial.log')
                     if process.poll() is not None:
                         raise RuntimeError('QEMU exited unexpectedly')
-                    if not sent_command and ('[mosh] entering main loop' in text or '[mosh] main entry' in text):
+                    if 'UDP KERNEL PASS' in text:
+                        assert echo_sent == [3, 3], echo_sent
+                        print('PASS native UDP endpoints: two NICs, bootstrap broadcast, zero and MTU', flush=True)
+                        return
+                    if not args.udp_kernel and not sent_command and ('[mosh] entering main loop' in text or '[mosh] main entry' in text):
                         time.sleep(2)
-                        mode = 'sockets' if args.sockets else 'loopback' if args.loopback else 'ip' if args.ipv4 else 'age' if args.age else ''
+                        mode = 'udp' if args.udp else 'sockets' if args.sockets else 'loopback' if args.loopback else 'ip' if args.ipv4 else 'age' if args.age else ''
                         line = '/bin/net_stack_check ' + mode + ' > /dev/ttyS0'
                         for ch in line:
                             key = {'/': 'slash', '_': 'shift-minus', ' ': 'spc', '>': 'shift-dot',
@@ -109,6 +115,10 @@ def main():
                         print('Waiting for real ARP cache expiry', flush=True)
                         aging = True
                     if 'STACK PASS:' in text:
+                        if args.udp:
+                            assert all(n >= 3 for n in echo_sent), echo_sent
+                            print('PASS native UDP sockets: loopback and two NICs', flush=True)
+                            return
                         if args.loopback or args.sockets:
                             print('PASS native socket ABI/libc' if args.sockets else 'PASS native loopback without NIC', flush=True)
                             return
@@ -140,6 +150,30 @@ def main():
                         guest_ip = bytes([10, 0, i + 2, 15])
                         peer_ip = bytes([10, 0, i + 2, 2])
                         if frame[12:14] == b'\x08\x00':
+                            if args.udp_kernel or args.udp:
+                                ip = frame[14:]
+                                total = int.from_bytes(ip[2:4], 'big')
+                                assert ip[0] == 0x45 and checksum(ip[:20]) == 0
+                                if ip[9] == 1:
+                                    continue
+                                assert ip[9] == 17
+                                udp = ip[20:total]
+                                assert len(udp) == int.from_bytes(udp[4:6], 'big')
+                                pseudo = ip[12:20] + b'\x00\x11' + udp[4:6]
+                                assert udp[6:8] != b'\x00\x00' and checksum(pseudo + udp) == 0
+                                echo_sent[i] += 1
+                                reply = bytearray(udp)
+                                reply[:2], reply[2:4] = udp[2:4], udp[:2]
+                                reply[6:8] = b'\x00\x00'
+                                destination = b'\xff' * 4 if ip[12:16] == b'\x00' * 4 else ip[12:16]
+                                pseudo = peer_ip + destination + b'\x00\x11' + reply[4:6]
+                                reply[6:8] = struct.pack('!H', checksum(pseudo + reply) or 65535)
+                                header = bytearray(ip[:20])
+                                header[12:16], header[16:20] = peer_ip, destination
+                                header[10:12] = b'\x00\x00'
+                                header[10:12] = struct.pack('!H', checksum(header))
+                                peer.sendto(guest_mac + peer_mac + b'\x08\x00' + header + reply, guest_paths[i])
+                                continue
                             assert args.ipv4
                             ip = frame[14:]
                             total = int.from_bytes(ip[2:4], 'big')
@@ -200,7 +234,7 @@ def main():
                         peer.sendto(malformed, guest_paths[i])
                         peer.sendto(reply[:30], guest_paths[i])
                         peer.sendto(reply, guest_paths[i])
-                        if requests[i] == 1:
+                        if requests[i] == 1 and not (args.udp_kernel or args.udp):
                             request = bytearray(reply)
                             request[:6] = b'\xff' * 6
                             request[20:22] = b'\x00\x01'

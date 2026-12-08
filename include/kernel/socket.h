@@ -62,6 +62,7 @@ int socket_bind_endpoint(socket_endpoint_t* socket, const struct sockaddr_in* ad
 // destroy synchronously revokes before returning. No use after final close.
 void socket_notify(socket_endpoint_t* socket, unsigned events);
 void socket_set_peer(socket_endpoint_t* socket, const struct sockaddr_in* peer);
+bool socket_get_peer(socket_endpoint_t* socket, struct sockaddr_in* peer);
 void socket_get_local(socket_endpoint_t* socket, struct sockaddr_in* local);
 int socket_queue_push(socket_endpoint_t*, const void*, size_t, const struct sockaddr_in*);
 int64_t socket_queue_pop(socket_endpoint_t*, void*, size_t, int, struct sockaddr_in*);

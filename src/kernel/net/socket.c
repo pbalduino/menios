@@ -157,6 +157,13 @@ void socket_set_peer(socket_endpoint_t* socket, const struct sockaddr_in* peer) 
   if(peer) { socket->peer.sin_port = peer->sin_port; socket->peer.sin_addr = peer->sin_addr; }
   unlock(&registry_lock, flags);
 }
+bool socket_get_peer(socket_endpoint_t* socket, struct sockaddr_in* peer) {
+  uint64_t flags = lock(&registry_lock);
+  bool connected = socket->connected;
+  *peer = socket->peer;
+  unlock(&registry_lock, flags);
+  return connected;
+}
 void socket_get_local(socket_endpoint_t* socket, struct sockaddr_in* local) {
   uint64_t flags = lock(&registry_lock);
   *local = socket->local;

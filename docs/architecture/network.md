@@ -27,7 +27,7 @@ no initialized NIC, only the header appears. Each row is a consistent snapshot
 under its device lock; opening the file again refreshes the data.
 
 Ethernet II, ARP, host IPv4, static routing, loopback and ICMP are implemented.
-DHCP, TCP/UDP and Internet sockets are not implemented yet. A link marked `up` does not
+DHCP, TCP and usable Internet sockets are not implemented yet; UDP has an internal endpoint transport. A link marked `up` does not
 mean that the guest has an IP address or Internet access.
 
 ## Raw Ethernet devices
@@ -374,3 +374,50 @@ exhaustion, allocation failure, binding, queue bounds, memory permissions,
 nonblocking/signal/timeout behavior, libc conversion and wrapper ABI. Run
 `python3 scripts/qemu_stack_validation.py --sockets` for the real userspace ABI
 without a NIC. This complements the ARP/IPv4 modes of the same runner.
+
+## Bounded UDP transport (#70)
+
+UDP is registered as IPv4 protocol 17. The internal `udp_protocol` provider uses
+shared socket endpoints, exclusive binds and ephemeral ports 49152–65535. Its
+nonblocking kernel-buffer callbacks are the transport contract for #433;
+production socket creation is enabled by that integration, not by this layer.
+`net_udp_initialize` attaches packet/error handlers and enables bounded protocol
+RX before address assignment. `udp_interface` selects an interface and explicit
+broadcast permission; `NET_LOOPBACK` in this selector means automatic routing.
+
+Each operation represents one datagram, including empty payloads. Maximum payload
+is 1472 bytes (1500-byte IPv4 MTU without fragmentation); larger sends fail with
+EMSGSIZE. Every generated packet has an IPv4 pseudo-header checksum (computed zero
+is encoded as 0xffff); input checksum zero is explicitly accepted per IPv4 UDP.
+Length must equal the IPv4 payload length. Ethernet padding is not UDP data.
+
+The common eight-message endpoint queue bounds memory. Overflow drops the newest
+packet and exposes ENOBUFS through the endpoint error slot. Local-port delivery
+also checks a bound local address, selected interface and connected remote peer.
+A wildcard bind can receive on both NICs. Route selection chooses the source
+before calculating the checksum. Explicit source/interface conflicts fail rather
+than transmitting with an unrelated interface's address. Unresolved ARP returns
+EAGAIN without retaining caller buffers; retries belong to the caller.
+
+Limited/directed broadcast requires permission and an explicit interface. Before
+configuration, limited broadcast uses source 0.0.0.0 and destination MAC ff:ff:ff:ff:ff:ff;
+replies to 255.255.255.255 can reach a wildcard-bound client. No ARP identity is
+advertised until configured. IPv4 still rejects fragments and never forwards.
+Unbound unicast ports generate rate-limited ICMP port-unreachable responses;
+broadcast never generates such errors. Incoming ICMP errors must quote a valid
+local IPv4 header and one of four exact recent UDP headers/destination tuples
+per endpoint, within 30 seconds. Matching reports an error once; final close
+synchronously removes the endpoint under the stack lock before freeing it.
+
+Validation:
+
+```sh
+make test-net test-socket
+make UDP_SELFTEST=1 build
+python3 scripts/qemu_stack_validation.py --udp-kernel
+make UDP_SELFTEST=0 build
+```
+
+The opt-in internal kernel harness exchanges bootstrap broadcast, empty and
+1472-byte datagrams through two real e1000 NICs with isolated QEMU Ethernet
+peers. Production builds contain no test ioctl or test endpoint registration.

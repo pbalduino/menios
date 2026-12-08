@@ -16,6 +16,7 @@ typedef struct {
 } arp_entry_t;
 
 static spinlock_t stack_lock;
+static bool bootstrap_enabled;
 static net_config_t configs[NETDEV_MAX_DEVICES];
 static arp_entry_t neighbors[NETDEV_MAX_DEVICES][NET_ARP_ENTRIES];
 static net_ipv4_input_fn ipv4_input;
@@ -74,12 +75,24 @@ int net_configure(const net_config_t* config) {
   memset(neighbors[index], 0, sizeof(neighbors[index]));
   netdev_t* dev = netdev_get(index);
   uint64_t dev_flags = netdev_lock(dev);
-  dev->protocol_enabled = config->address != 0;
+  dev->protocol_enabled = bootstrap_enabled || config->address != 0;
   dev->protocol_head = dev->protocol_count = 0;
   netdev_unlock(dev, dev_flags);
   if(config_changed) { config_changed(index); }
   net_unlock(flags);
   return 0;
+}
+
+void net_bootstrap_enable(void) {
+  uint64_t flags = net_lock();
+  bootstrap_enabled = true;
+  for(unsigned i = 0; i < netdev_count(); i++) {
+    netdev_t* dev = netdev_get(i);
+    uint64_t df = netdev_lock(dev);
+    dev->protocol_enabled = true;
+    netdev_unlock(dev, df);
+  }
+  net_unlock(flags);
 }
 
 int net_configuration(net_config_t* config) {
@@ -248,14 +261,14 @@ void net_stack_poll(void) {
       size_t length;
       uint64_t flags = net_lock();
       int rc = netdev_protocol_receive(netdev_get(index), frame, &length);
-      if(rc == 0 && configs[index].address && length >= 14) {
+      if(rc == 0 && (configs[index].address || bootstrap_enabled) && length >= 14) {
         netdev_t* dev = netdev_get(index);
         uint64_t df = netdev_lock(dev);
         bool ours = !memcmp(frame, dev->mac, 6) || !memcmp(frame, broadcast, 6);
         netdev_unlock(dev, df);
         if(ours && netdev_valid_mac(frame + 6)) {
           uint16_t type = net_read16(frame + 12);
-          if(type == NET_ETH_ARP) { arp_input(index, frame, length); }
+          if(type == NET_ETH_ARP && configs[index].address) { arp_input(index, frame, length); }
           else if(type == NET_ETH_IPV4 && ipv4_input) {
             ipv4_input(index, frame + 14, length - 14, !memcmp(frame, broadcast, 6));
           }

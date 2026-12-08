@@ -1,0 +1,159 @@
+#define main socket_base_main
+#define setUp socket_base_setup
+#define tearDown socket_base_teardown
+#include "test_socket.c"
+#undef main
+#undef setUp
+#undef tearDown
+#include "../src/kernel/drivers/net/netdev.c"
+#include "../src/kernel/net/ethernet.c"
+#include "../src/kernel/net/ipv4.c"
+#include "../src/kernel/net/udp.c"
+static netdev_t nics[2];
+static uint8_t sent_frame[2][1514];
+static unsigned sent_count[2];
+static size_t sent_length[2];
+int char_device_register(char_device_t* dev) { (void)dev; return 0; }
+static int transmit_udp(netdev_t* dev, const void* data, size_t length) {
+  unsigned n = dev == &nics[1];
+  memcpy(sent_frame[n], data, length); sent_length[n] = length; sent_count[n]++; return 0;
+}
+static const netdev_ops_t nic_ops = {.transmit=transmit_udp};
+static struct sockaddr_in addr(uint32_t ip, unsigned port) {
+  struct sockaddr_in a = {.sin_family=AF_INET};
+  net_write32((uint8_t*)&a.sin_addr.s_addr, ip); net_write16((uint8_t*)&a.sin_port, port); return a;
+}
+static socket_endpoint_t* udp_open(unsigned port) {
+  int fd = call(SYS_SOCKET,AF_INET,SOCK_DGRAM,0,0,0,0);
+  TEST_ASSERT_TRUE(fd >= 0);
+  socket_endpoint_t* socket = endpoint(fd);
+  struct sockaddr_in a = addr(0,port);
+  TEST_ASSERT_EQUAL_INT(0,socket_bind_endpoint(socket,&a));
+  return socket;
+}
+void setUp(void) {
+  socket_base_setup();
+  memset(devices,0,sizeof(devices)); device_count=0;
+  memset(configs,0,sizeof(configs)); memset(neighbors,0,sizeof(neighbors));
+  memset(route_used,0,sizeof(route_used)); memset(handlers,0,sizeof(handlers));
+  memset(error_handlers,0,sizeof(error_handlers)); memset(nics,0,sizeof(nics));
+  memset(sent_count,0,sizeof(sent_count)); memset(udp_endpoints,0,sizeof(udp_endpoints));
+  for(unsigned i=0;i<2;i++) {
+    nics[i].ops=&nic_ops; nics[i].running=nics[i].link_up=true; nics[i].mac[0]=2; nics[i].mac[5]=i+1;
+    TEST_ASSERT_EQUAL_INT(0,netdev_register(&nics[i]));
+    net_config_t c={.interface=i,.address=0x0a00020f+(i<<8),.netmask=0xffffff00};
+    TEST_ASSERT_EQUAL_INT(0,net_configure(&c));
+    neighbors[i][0]=(arp_entry_t){.address=0x0a000202+(i<<8),.state=NET_NEIGHBOR_REACHABLE,
+      .deadline=now+ARP_LIFETIME,.mac={2,0,0,0,0,9}};
+  }
+  net_ipv4_initialize(); net_udp_initialize();
+  TEST_ASSERT_EQUAL_INT(0,socket_protocol_register(&udp_protocol));
+}
+void tearDown(void) { socket_base_teardown(); }
+static void test_udp_loopback_binding_queues_and_zero(void) {
+  socket_endpoint_t* a=udp_open(9000), *b=udp_open(9001);
+  struct sockaddr_in dest=addr(0x7f000001,9001), source;
+  char buffer[20];
+  int fd=call(SYS_SOCKET,AF_INET,SOCK_DGRAM,0,0,0,0);
+  TEST_ASSERT_EQUAL_INT(-EADDRINUSE,socket_bind_endpoint(endpoint(fd),&dest));
+  TEST_ASSERT_EQUAL_INT(3,udp_send(a,"abc",3,&dest));
+  TEST_ASSERT_EQUAL_INT(3,udp_receive(b,buffer,sizeof(buffer),MSG_PEEK,&source));
+  TEST_ASSERT_EQUAL_MEMORY("abc",buffer,3);
+  TEST_ASSERT_EQUAL_INT(-EMSGSIZE,udp_receive(b,buffer,2,0,&source));
+  TEST_ASSERT_EQUAL_INT(3,udp_receive(b,buffer,sizeof(buffer),0,&source));
+  TEST_ASSERT_EQUAL_HEX32(0x7f000001,host_ip(source.sin_addr.s_addr));
+  TEST_ASSERT_EQUAL_INT(0,udp_send(a,NULL,0,&dest));
+  TEST_ASSERT_EQUAL_INT(0,udp_receive(b,NULL,0,0,&source));
+  for(unsigned i=0;i<SOCKET_QUEUE_DEPTH;i++) { TEST_ASSERT_EQUAL_INT(1,udp_send(a,"q",1,&dest)); }
+  TEST_ASSERT_EQUAL_INT(1,udp_send(a,"x",1,&dest));
+  TEST_ASSERT_EQUAL_INT(-ENOBUFS,udp_receive(b,buffer,sizeof(buffer),0,&source));
+  TEST_ASSERT_EQUAL_UINT(SOCKET_QUEUE_DEPTH,b->queue_count);
+  TEST_ASSERT_EQUAL_INT(-EMSGSIZE,udp_send(a,buffer,1473,&dest));
+}
+static void test_udp_checksum_lengths_and_two_interfaces(void) {
+  socket_endpoint_t* a=udp_open(9000);
+  uint8_t frame[1514], data[1472]; memset(data,42,sizeof(data));
+  struct sockaddr_in source;
+  for(unsigned i=0;i<2;i++) {
+    struct sockaddr_in dest=addr(0x0a000202+(i<<8),9001);
+    TEST_ASSERT_EQUAL_INT(1472,udp_send(a,data,sizeof(data),&dest));
+    TEST_ASSERT_EQUAL_UINT(1514,sent_length[i]);
+    uint8_t* packet=sent_frame[i]+34;
+    TEST_ASSERT_EQUAL_UINT(0,udp_checksum(0x0a00020f+(i<<8),0x0a000202+(i<<8),packet,1480));
+    memcpy(frame,sent_frame[i],1514);
+    memcpy(frame,nics[i].mac,6); frame[11]=9;
+    net_write32(frame+26,0x0a000202+(i<<8)); net_write32(frame+30,0x0a00020f+(i<<8));
+    net_write16(frame+34,9001); net_write16(frame+36,9000);
+    frame[24]=frame[25]=0; net_write16(frame+24,net_checksum(frame+14,20));
+    frame[40]=frame[41]=0;
+    // Explicit IPv4 zero checksum accepted, Ethernet padding excluded by IP length.
+    netdev_rx_enqueue_locked(&nics[i],frame,1514); net_stack_poll();
+    TEST_ASSERT_EQUAL_INT(1472,udp_receive(a,data,sizeof(data),0,&source));
+    frame[41]=1; netdev_rx_enqueue_locked(&nics[i],frame,1514); net_stack_poll();
+    TEST_ASSERT_EQUAL_INT(-EAGAIN,udp_receive(a,data,sizeof(data),0,&source));
+    frame[41]=0; frame[39]--; netdev_rx_enqueue_locked(&nics[i],frame,1514); net_stack_poll();
+    TEST_ASSERT_EQUAL_INT(-EAGAIN,udp_receive(a,data,sizeof(data),0,&source));
+  }
+}
+static void test_udp_broadcast_bootstrap_and_peer_filter(void) {
+  socket_endpoint_t* a=udp_open(68);
+  struct sockaddr_in dest=addr(0xffffffff,67), source;
+  char buffer[16];
+  TEST_ASSERT_EQUAL_INT(-EACCES,udp_send(a,"boot",4,&dest));
+  TEST_ASSERT_EQUAL_INT(0,udp_interface(a,1,true));
+  net_config_t c={.interface=1}; TEST_ASSERT_EQUAL_INT(0,net_configure(&c));
+  TEST_ASSERT_TRUE(nics[1].protocol_enabled);
+  TEST_ASSERT_EQUAL_INT(4,udp_send(a,"boot",4,&dest));
+  TEST_ASSERT_EQUAL_HEX32(0,net_read32(sent_frame[1]+26));
+  TEST_ASSERT_EQUAL_MEMORY("\xff\xff\xff\xff\xff\xff",sent_frame[1],6);
+  uint8_t packet[12]={0}; net_write16(packet,67); net_write16(packet+2,68); net_write16(packet+4,12);
+  memcpy(packet+8,"boot",4);
+  udp_input(0,0x0a000202,0xffffffff,packet,12);
+  TEST_ASSERT_EQUAL_INT(-EAGAIN,udp_receive(a,buffer,sizeof(buffer),0,&source));
+  uint8_t frame[60]={0}; memcpy(frame,nics[1].mac,6); frame[6]=2; frame[11]=9;
+  net_write16(frame+12,NET_ETH_IPV4); frame[14]=0x45; frame[22]=64; frame[23]=17;
+  net_write16(frame+16,32); net_write32(frame+26,0x0a000302); net_write32(frame+30,0xffffffff);
+  net_write16(frame+24,net_checksum(frame+14,20)); memcpy(frame+34,packet,12);
+  netdev_rx_enqueue_locked(&nics[1],frame,sizeof(frame)); net_stack_poll();
+  TEST_ASSERT_EQUAL_INT(4,udp_receive(a,buffer,sizeof(buffer),0,&source));
+  dest=addr(0x0a000202,67); TEST_ASSERT_EQUAL_INT(0,udp_interface(a,NET_LOOPBACK,false));
+  TEST_ASSERT_EQUAL_INT(0,udp_connect(a,&dest));
+  udp_input(0,0x0a000203,0x0a00020f,packet,12);
+  TEST_ASSERT_EQUAL_INT(-EAGAIN,udp_receive(a,buffer,sizeof(buffer),0,&source));
+  udp_input(0,0x0a000202,0x0a00020f,packet,12);
+  TEST_ASSERT_EQUAL_INT(4,udp_receive(a,buffer,sizeof(buffer),0,&source));
+}
+static void test_udp_icmp_requires_recent_exact_quote_and_consumes_once(void) {
+  socket_endpoint_t* a=udp_open(9000); struct sockaddr_in dest=addr(0x0a000202,9);
+  TEST_ASSERT_EQUAL_INT(1,udp_send(a,"a",1,&dest));
+  uint8_t quote[8]; memcpy(quote,sent_frame[0]+34,8);
+  quote[7]^=1; udp_error(0x0a00020f,0x0a000202,quote,8,ECONNREFUSED);
+  TEST_ASSERT_EQUAL_INT(0,a->error);
+  quote[7]^=1; udp_error(0x0a00020f,0x0a000202,quote,8,ECONNREFUSED);
+  TEST_ASSERT_EQUAL_INT(ECONNREFUSED,a->error);
+  TEST_ASSERT_EQUAL_INT(-ECONNREFUSED,udp_send(a,"a",1,&dest));
+  udp_error(0x0a00020f,0x0a000202,quote,8,ECONNREFUSED);
+  TEST_ASSERT_EQUAL_INT(0,a->error);
+}
+static void test_udp_closed_port_icmp_and_ephemeral_cleanup(void) {
+  int fd=call(SYS_SOCKET,AF_INET,SOCK_DGRAM,0,0,0,0);
+  socket_endpoint_t* socket=endpoint(fd);
+  struct sockaddr_in dest=addr(0x7f000001,7777), local;
+  memset(next_error,0,sizeof(next_error));
+  TEST_ASSERT_EQUAL_INT(3,udp_send(socket,"odd",3,&dest));
+  socket_get_local(socket,&local);
+  TEST_ASSERT_TRUE(net_read16((uint8_t*)&local.sin_port)>=49152);
+  TEST_ASSERT_EQUAL_INT(ECONNREFUSED,socket->error);
+  TEST_ASSERT_EQUAL_INT(0,proc_file_close(current,fd));
+  socket_endpoint_t* replacement=udp_open(net_read16((uint8_t*)&local.sin_port));
+  TEST_ASSERT_EQUAL_INT(0,replacement->error);
+}
+int main(void) {
+  UNITY_BEGIN();
+  RUN_TEST(test_udp_loopback_binding_queues_and_zero);
+  RUN_TEST(test_udp_checksum_lengths_and_two_interfaces);
+  RUN_TEST(test_udp_broadcast_bootstrap_and_peer_filter);
+  RUN_TEST(test_udp_icmp_requires_recent_exact_quote_and_consumes_once);
+  RUN_TEST(test_udp_closed_port_icmp_and_ephemeral_cleanup);
+  return UNITY_END();
+}

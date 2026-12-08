@@ -23,6 +23,7 @@ int net_configuration(net_config_t* config);
 int net_neighbor(net_neighbor_t* neighbor, bool resolve);
 void net_stack_poll(void);
 void net_stack_start(void);
+void net_bootstrap_enable(void);
 
 // The following operations require net_lock; callbacks cannot sleep or reenter public APIs.
 const net_config_t* net_config_locked(unsigned index);
