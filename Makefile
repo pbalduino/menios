@@ -109,6 +109,7 @@ KERNEL_SRC = $(LWIP_SOURCES) \
 	src/kernel/net/ipv4.c \
 	src/kernel/net/udp.c \
 	src/kernel/net/tcp.c \
+	src/kernel/net/tcp_socket.c \
 	src/kernel/net/tcp_selftest.c \
 	src/kernel/net/udp_selftest.c \
 	src/kernel/net/control.c \
@@ -648,7 +649,7 @@ else
 endif
 
 $(NETCTL_ELF): app/netctl/netctl.c app/netctl/dhcp.c app/netctl/dhcp_client.c app/netctl/dhcp_client.h app/netctl/network.c app/netctl/network_config.c app/netctl/network_config.h
-$(NET_STACK_CHECK_ELF): app/net_stack_check/net_stack_check.c app/net_stack_check/dhcp_check.h app/net_stack_check/network_check.h
+$(NET_STACK_CHECK_ELF): app/net_stack_check/net_stack_check.c app/net_stack_check/dhcp_check.h app/net_stack_check/network_check.h app/net_stack_check/tcp_check.h
 $(NETCTL_ELF) $(NET_STACK_CHECK_ELF): | sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(dir $@)
@@ -1630,6 +1631,10 @@ ifeq ($(OS_NAME),linux)
 	gcc $(GCOV_FLAGS) -std=gnu11 -Wall -Wextra -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
 		$(LWIP_INCLUDES) test/test_tcp.c $(LWIP_SOURCES) test/unity.c -o $(BUILD_DIR)/test/test_tcp
 	$(BUILD_DIR)/test/test_tcp
+	gcc $(GCOV_FLAGS) -std=gnu11 -Wall -Wextra -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		$(LWIP_INCLUDES) -ffunction-sections -fdata-sections test/test_tcp_socket.c $(LWIP_SOURCES) test/unity.c \
+		-Wl,--gc-sections -o $(BUILD_DIR)/test/test_tcp_socket
+	$(BUILD_DIR)/test/test_tcp_socket
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-tcp"
 endif

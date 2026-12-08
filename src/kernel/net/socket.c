@@ -13,7 +13,7 @@ static spinlock_t registry_lock;
 static const socket_protocol_t* protocols[SOCKET_MAX_PROTOCOLS];
 static socket_endpoint_t* endpoints[SOCKET_MAX_ENDPOINTS];
 static unsigned ephemeral = 49152;
-static const file_ops_t socket_file_ops;
+static const file_ops_t socket_file_ops, socket_stream_ops;
 static int64_t socket_read(file_t*, void*, size_t);
 static int64_t socket_write(file_t*, const void*, size_t);
 
@@ -73,6 +73,12 @@ static int socket_stat(file_t* file, struct stat* out) {
 static const file_ops_t socket_file_ops = {.packet_max=SOCKET_MESSAGE_MAX,.packet_empty=true,
   .read=socket_read,.write=socket_write,.close=socket_close,.stat=socket_stat};
 
+static const file_ops_t socket_stream_ops = {.stream_max=SOCKET_STREAM_MAX,.packet_empty=true,
+  .read=socket_read,.write=socket_write,.close=socket_close,.stat=socket_stat};
+static bool socket_file(file_t* file) {
+  return file && (file->ops == &socket_file_ops || file->ops == &socket_stream_ops);
+}
+
 int socket_file_create(int family, int type, int protocol, file_t** out) {
   if(!out) { return -EINVAL; }
   *out = NULL;
@@ -101,7 +107,7 @@ int socket_file_create(int family, int type, int protocol, file_t** out) {
   if(slot >= 0) { endpoints[slot] = socket; }
   unlock(&registry_lock, flags);
   if(slot < 0) { kfree(socket); return -ENFILE; }
-  socket->file = file_create(&socket_file_ops, socket, FILE_MODE_READ | FILE_MODE_WRITE);
+  socket->file = file_create(type == SOCK_STREAM ? &socket_stream_ops : &socket_file_ops, socket, FILE_MODE_READ | FILE_MODE_WRITE);
   if(!socket->file) { release(socket); return -ENOMEM; }
   int rc = ops->create ? ops->create(socket) : 0;
   // destroy must handle partially initialized transport state on create failure.
@@ -110,7 +116,7 @@ int socket_file_create(int family, int type, int protocol, file_t** out) {
   return 0;
 }
 int socket_file_flags(file_t* file, int command, unsigned flags) {
-  if(!file || file->ops != &socket_file_ops) { return -EINVAL; }
+  if(!socket_file(file)) { return -EINVAL; }
   socket_endpoint_t* socket = file->private_data;
   if(command == F_GETFL) { return O_RDWR | __atomic_load_n(&socket->status_flags, __ATOMIC_ACQUIRE); }
   if(command != F_SETFL || (flags & ~(O_ACCMODE | O_NONBLOCK))) { return -EINVAL; }
@@ -162,6 +168,12 @@ int socket_bind_endpoint(socket_endpoint_t* socket, const struct sockaddr_in* ad
 done:
   unlock(&registry_lock, flags);
   return result;
+}
+void socket_adopt_endpoint(socket_endpoint_t* socket, const struct sockaddr_in* local,
+                            const struct sockaddr_in* peer) {
+  uint64_t flags = lock(&registry_lock);
+  socket->local = *local; socket->peer = *peer; socket->bound = socket->connected = true;
+  unlock(&registry_lock, flags);
 }
 void socket_set_peer(socket_endpoint_t* socket, const struct sockaddr_in* peer) {
   uint64_t flags = lock(&registry_lock);
@@ -240,7 +252,8 @@ static int output_copy(void* data, socklen_t* size_pointer, const void* source, 
 }
 static int64_t socket_transfer(socket_endpoint_t* socket, void* data, size_t size, int options,
                                 bool receive, struct sockaddr_in* address) {
-  if(options & ~(MSG_DONTWAIT | (receive ? MSG_PEEK | MSG_TRUNC : 0))) { return -EOPNOTSUPP; }
+  if(options & ~(MSG_DONTWAIT | (receive ? MSG_PEEK | MSG_TRUNC : MSG_NOSIGNAL))) { return -EOPNOTSUPP; }
+  if(receive && socket->protocol->type == SOCK_STREAM && (options & MSG_TRUNC)) { return -EOPNOTSUPP; }
   if(receive ? !socket->protocol->receive : !socket->protocol->send) { return -EOPNOTSUPP; }
   uint64_t timeout = __atomic_load_n(receive ? &socket->receive_timeout : &socket->send_timeout, __ATOMIC_ACQUIRE);
   uint64_t now = ns_from_boot(), deadline = timeout ? now + timeout : 0;
@@ -248,6 +261,9 @@ static int64_t socket_transfer(socket_endpoint_t* socket, void* data, size_t siz
     uint64_t generation = __atomic_load_n(&socket->generation, __ATOMIC_ACQUIRE);
     int64_t result = receive ? socket->protocol->receive(socket, data, size, options & (MSG_PEEK | MSG_TRUNC), address)
                             : socket->protocol->send(socket, data, size, address);
+    if(result == -EPIPE && !receive && !(options & MSG_NOSIGNAL) && current) {
+      proc_signal_enqueue(current, SIGPIPE);
+    }
     if(result != -EAGAIN) { return result; }
     if((options & MSG_DONTWAIT) || (__atomic_load_n(&socket->status_flags, __ATOMIC_ACQUIRE) & O_NONBLOCK)) {
       return -EAGAIN;
@@ -269,10 +285,11 @@ static int64_t transfer(socket_endpoint_t* socket, syscall_frame_t* frame, bool 
   void* user = (void*)frame->rsi;
   size_t size = frame->rdx;
   int options = frame->r10;
-  if(options & ~(MSG_DONTWAIT | (receive ? MSG_PEEK | MSG_TRUNC : 0))) { return -EOPNOTSUPP; }
-  if(size > SOCKET_MESSAGE_MAX) {
-    if(!receive) { return -EMSGSIZE; }
-    size = SOCKET_MESSAGE_MAX;
+  if(options & ~(MSG_DONTWAIT | (receive ? MSG_PEEK | MSG_TRUNC : MSG_NOSIGNAL))) { return -EOPNOTSUPP; }
+  size_t maximum = socket->protocol->type == SOCK_STREAM ? SOCKET_STREAM_MAX : SOCKET_MESSAGE_MAX;
+  if(size > maximum) {
+    if(!receive && socket->protocol->type != SOCK_STREAM) { return -EMSGSIZE; }
+    size = maximum;
   }
   if(!user_buffer_valid(user, size, receive)) { return -EFAULT; }
   struct sockaddr_in address = {.sin_family=AF_INET};
@@ -288,7 +305,7 @@ static int64_t transfer(socket_endpoint_t* socket, syscall_frame_t* frame, bool 
   int64_t result;
   if(!receive && !user_buffer_in(data, user, size)) { result = -EFAULT; goto done; }
   result = socket_transfer(socket, data, size, options, receive, receive || frame->r8 ? &address : NULL);
-  if(result > SOCKET_MESSAGE_MAX || (result > (int64_t)size && !(receive && (options & MSG_TRUNC)))) {
+  if(result > (int64_t)maximum || (result > (int64_t)size && !(receive && (options & MSG_TRUNC)))) {
     result = -EIO;
   }
   if(receive && result >= 0) {
@@ -307,7 +324,7 @@ static int64_t message_transfer(socket_endpoint_t* socket, syscall_frame_t* fram
   struct msghdr message;
   void* user = (void*)frame->rsi;
   int options = frame->rdx;
-  if(options & ~(MSG_DONTWAIT | (receive ? MSG_PEEK | MSG_TRUNC : 0))) { return -EOPNOTSUPP; }
+  if(options & ~(MSG_DONTWAIT | (receive ? MSG_PEEK | MSG_TRUNC : MSG_NOSIGNAL))) { return -EOPNOTSUPP; }
   if(!user_buffer_in(&message, user, sizeof(message)) ||
      (receive && !user_buffer_valid(user, sizeof(message), true))) { return -EFAULT; }
   if(message.msg_controllen) { return -EOPNOTSUPP; }
@@ -320,8 +337,11 @@ static int64_t message_transfer(socket_endpoint_t* socket, syscall_frame_t* fram
     total += vectors[i].iov_len;
     if(!user_buffer_valid(vectors[i].iov_base, vectors[i].iov_len, receive)) { return -EFAULT; }
   }
-  if(!receive && total > SOCKET_MESSAGE_MAX) { return -EMSGSIZE; }
-  size_t capacity = total < SOCKET_MESSAGE_MAX ? total : SOCKET_MESSAGE_MAX;
+  bool stream = socket->protocol->type == SOCK_STREAM;
+  if(stream && receive && (options & MSG_TRUNC)) { return -EOPNOTSUPP; }
+  size_t maximum = stream ? SOCKET_STREAM_MAX : SOCKET_MESSAGE_MAX;
+  if(!receive && !stream && total > maximum) { return -EMSGSIZE; }
+  size_t capacity = total < maximum ? total : maximum;
   struct sockaddr_in address = {.sin_family=AF_INET};
   socklen_t address_size = message.msg_namelen < sizeof(address) ? message.msg_namelen : sizeof(address);
   if(message.msg_name) {
@@ -337,14 +357,15 @@ static int64_t message_transfer(socket_endpoint_t* socket, syscall_frame_t* fram
   int64_t result;
   if(!receive) {
     size_t offset = 0;
-    for(size_t i = 0; i < message.msg_iovlen; i++) {
-      if(!user_buffer_in(data + offset, vectors[i].iov_base, vectors[i].iov_len)) { result = -EFAULT; goto done; }
-      offset += vectors[i].iov_len;
+    for(size_t i = 0; i < message.msg_iovlen && offset < capacity; i++) {
+      size_t part = vectors[i].iov_len < capacity - offset ? vectors[i].iov_len : capacity - offset;
+      if(!user_buffer_in(data + offset, vectors[i].iov_base, part)) { result = -EFAULT; goto done; }
+      offset += part;
     }
   }
-  result = socket_transfer(socket, data, capacity, options | (receive ? MSG_TRUNC : 0), receive,
+  result = socket_transfer(socket, data, capacity, options | (receive && !stream ? MSG_TRUNC : 0), receive,
                             receive || message.msg_name ? &address : NULL);
-  if(result > SOCKET_MESSAGE_MAX || (!receive && result > (int64_t)capacity)) { result = -EIO; }
+  if(result > (int64_t)maximum || (!receive && result > (int64_t)capacity)) { result = -EIO; }
   if(receive && result >= 0) {
     size_t copied = (size_t)result < capacity ? (size_t)result : capacity, offset = 0;
     for(size_t i = 0; i < message.msg_iovlen && offset < copied; i++) {
@@ -411,6 +432,57 @@ static int option(socket_endpoint_t* socket, syscall_frame_t* frame, bool set) {
   }
   return rc;
 }
+static int socket_connect_wait(socket_endpoint_t* socket, const struct sockaddr_in* address) {
+  if(!socket->protocol->connect) { return -EOPNOTSUPP; }
+  int rc = socket->protocol->connect(socket, address);
+  if(rc != -EINPROGRESS || (__atomic_load_n(&socket->status_flags, __ATOMIC_ACQUIRE) & O_NONBLOCK)) { return rc; }
+  if(!socket->protocol->connect_status || !socket->protocol->wait) { return -EOPNOTSUPP; }
+  uint64_t timeout = __atomic_load_n(&socket->send_timeout, __ATOMIC_ACQUIRE);
+  uint64_t deadline = timeout ? (uint64_t)ns_from_boot() + timeout : 0;
+  for(;;) {
+    uint64_t generation = __atomic_load_n(&socket->generation, __ATOMIC_ACQUIRE);
+    rc = socket->protocol->connect_status(socket);
+    if(rc != -EINPROGRESS) { return rc; }
+    if(proc_signal_has_unblocked(current)) { return -EINTR; }
+    if(deadline && (uint64_t)ns_from_boot() >= deadline) { return -EINPROGRESS; }
+    rc = socket->protocol->wait(socket, SOCKET_EVENT_WRITE, generation, deadline);
+    if(rc) { return rc == -EAGAIN ? -EINPROGRESS : rc; }
+  }
+}
+static int socket_accept_user(socket_endpoint_t* listener, void* address, socklen_t* length) {
+  if(!listener->protocol->accept) { return -EOPNOTSUPP; }
+  socklen_t capacity = 0;
+  int rc = address ? output_check(address, length, sizeof(struct sockaddr_in), &capacity) : 0;
+  if(rc) { return rc; }
+  // Reserve all file/descriptor resources before removing a connection from the
+  // accept queue. The file reference also survives interruptible waits.
+  file_t* file;
+  rc = socket_file_create(AF_INET, SOCK_STREAM, listener->protocol->protocol, &file);
+  if(rc) { return rc; }
+  int fd = proc_file_install(current, file, 0);
+  if(fd < 0) { file_unref(file); return fd; }
+  socket_endpoint_t* child = file->private_data;
+  child->receive_timeout = __atomic_load_n(&listener->receive_timeout, __ATOMIC_ACQUIRE);
+  child->send_timeout = __atomic_load_n(&listener->send_timeout, __ATOMIC_ACQUIRE);
+  uint64_t deadline = child->receive_timeout ? (uint64_t)ns_from_boot() + child->receive_timeout : 0;
+  for(;;) {
+    uint64_t generation = __atomic_load_n(&listener->generation, __ATOMIC_ACQUIRE);
+    rc = listener->protocol->accept(listener, child);
+    if(rc != -EAGAIN) { break; }
+    if(__atomic_load_n(&listener->status_flags, __ATOMIC_ACQUIRE) & O_NONBLOCK) { break; }
+    if(proc_signal_has_unblocked(current)) { rc = -EINTR; break; }
+    if(deadline && (uint64_t)ns_from_boot() >= deadline) { break; }
+    if(!listener->protocol->wait) { rc = -EOPNOTSUPP; break; }
+    rc = listener->protocol->wait(listener, SOCKET_EVENT_READ, generation, deadline);
+    if(rc) { break; }
+  }
+  if(!rc && address) {
+    struct sockaddr_in peer; socket_get_peer(child, &peer);
+    rc = output_copy(address, length, &peer, capacity, sizeof(peer));
+  }
+  if(rc) { proc_file_close(current, fd); }
+  file_unref(file); return rc ? rc : fd;
+}
 uint64_t socket_syscall(syscall_frame_t* frame) {
   if(!current) { return (frame->rax = -EINVAL); }
   int64_t result;
@@ -425,7 +497,7 @@ uint64_t socket_syscall(syscall_frame_t* frame) {
   }
   file = proc_file_get(current, (int)frame->rdi, NULL);
   if(!file) { return (frame->rax = -EBADF); }
-  if(file->ops != &socket_file_ops) { result = -ENOTSOCK; goto done; }
+  if(!socket_file(file)) { result = -ENOTSOCK; goto done; }
   socket_endpoint_t* socket = file->private_data;
   struct sockaddr_in address;
   socklen_t size;
@@ -444,7 +516,7 @@ uint64_t socket_syscall(syscall_frame_t* frame) {
       result = address_in(&address, (void*)frame->rsi, frame->rdx);
       if(result) { break; }
       if(frame->rax == SYS_BIND) { result = socket_bind_endpoint(socket, &address); }
-      else { result = socket->protocol->connect ? socket->protocol->connect(socket, &address) : -EOPNOTSUPP; }
+      else { result = socket_connect_wait(socket, &address); }
       break;
     case SYS_GETSOCKNAME:
     case SYS_GETPEERNAME: {
@@ -474,7 +546,9 @@ uint64_t socket_syscall(syscall_frame_t* frame) {
       result = frame->rsi > SHUT_RDWR ? -EINVAL : socket->protocol->shutdown
         ? socket->protocol->shutdown(socket, frame->rsi) : -EOPNOTSUPP;
       break;
-    // Accept and stream read/write integration are delivered with TCP (#435).
+    case SYS_ACCEPT:
+      result = socket_accept_user(socket, (void*)frame->rsi, (void*)frame->rdx);
+      break;
     default: result = -EOPNOTSUPP; break;
   }
 done:

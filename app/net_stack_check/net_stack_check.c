@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <time.h>
 #include <string.h>
+#include <stdlib.h>
 
 static void delay(unsigned ms) {
   struct timespec t = {.tv_sec = ms / 1000, .tv_nsec = (ms % 1000) * 1000000};
@@ -147,15 +148,17 @@ static int udp_native(void) {
 
 #include "dhcp_check.h"
 #include "network_check.h"
+#include "tcp_check.h"
 
 int main(int argc, char** argv) {
+  if(argc>1 && !strcmp(argv[1],"tcp")) { return tcp_native(argc>2 ? (unsigned)atoi(argv[2]) : 0); }
   if(argc>1 && !strncmp(argv[1],"network",7)) { return network_check(argv[1]); }
   if(argc>1 && !strcmp(argv[1],"dhcp")) { return dhcp_check(false); }
   if(argc>1 && !strcmp(argv[1],"dhcp-user")) { return dhcp_check(true); }
   if(argc > 1 && !strcmp(argv[1], "udp")) { return udp_native(); }
   if(argc > 1 && !strcmp(argv[1], "sockets")) {
     CHECK(udp_loopback()==0,"UDP loopback without NIC");
-    CHECK(socket(AF_INET, SOCK_STREAM, 0) == -1 && errno == EPROTONOSUPPORT, "TCP unavailable");
+    int tcp = socket(AF_INET, SOCK_STREAM, 0); CHECK(tcp >= 0, "TCP socket"); close(tcp);
     CHECK(socket(99, SOCK_DGRAM, 0) == -1 && errno == EAFNOSUPPORT, "family validation");
     CHECK(bind(-1, NULL, 0) == -1 && errno == EBADF, "socket invalid descriptor");
     int regular = open("/dev/null", O_RDWR);

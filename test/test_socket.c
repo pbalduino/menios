@@ -14,6 +14,8 @@ static int allocations, fail_at, live, creates, destroys, create_error, waits, w
 static bool touch_ok, pending;
 static uint64_t now;
 static bool race_receive;
+static int delivered_signal;
+void proc_signal_enqueue(proc_info_p proc, int signo) { (void)proc; delivered_signal = signo; }
 void* kmalloc(size_t size) {
   if(++allocations == fail_at) { return NULL; }
   void* ptr = malloc(size); if(ptr) { live++; } return ptr;

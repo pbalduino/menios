@@ -21,10 +21,12 @@ struct sockaddr { sa_family_t sa_family; char sa_data[14]; };
 #define SOL_SOCKET 1
 #define SO_BROADCAST 6
 #define SO_BINDTOIFINDEX 62
+#define SO_ACCEPTCONN 30
 #define SO_TYPE 3
 #define SO_ERROR 4
 #define SO_RCVTIMEO 20
 #define SO_SNDTIMEO 21
+#define MSG_NOSIGNAL 0x4000
 #define MSG_TRUNC 0x20
 #define MSG_PEEK 2
 #define MSG_DONTWAIT 0x40

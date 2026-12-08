@@ -351,13 +351,13 @@ void file_unref(file_t* file) {
   }
 }
 
-static int64_t file_packet_io(file_t* file, void* buffer, size_t length, bool writing) {
-  size_t capacity = file->ops->packet_max;
+static int64_t file_bounded_io(file_t* file, void* buffer, size_t length, bool writing) {
+  size_t capacity = file->ops->packet_max ? file->ops->packet_max : file->ops->stream_max;
   if(length == 0) {
     return file->ops->packet_empty ? (writing ? file->ops->write(file, buffer, 0) :
       file->ops->read(file, buffer, 0)) : 0;
   }
-  if(writing && length > capacity) {
+  if(writing && file->ops->packet_max && length > capacity) {
     return -EMSGSIZE;
   }
   size_t request = length < capacity ? length : capacity;
@@ -426,8 +426,8 @@ int64_t file_read(file_t* file, void* buffer, size_t length) {
     return -EBADF;
   }
   int64_t result;
-  if(file->ops->packet_max) {
-    result = file_packet_io(file, buffer, length, false);
+  if(file->ops->packet_max || file->ops->stream_max) {
+    result = file_bounded_io(file, buffer, length, false);
   } else if(buffer_needs_user_copy(buffer, length)) {
     result = file_user_read(file, buffer, length);
   } else {
@@ -456,8 +456,8 @@ int64_t file_write(file_t* file, const void* buffer, size_t length) {
     return -EBADF;
   }
   int64_t result;
-  if(file->ops->packet_max) {
-    result = file_packet_io(file, (void*)buffer, length, true);
+  if(file->ops->packet_max || file->ops->stream_max) {
+    result = file_bounded_io(file, (void*)buffer, length, true);
   } else if(buffer_needs_user_copy(buffer, length)) {
     result = file_user_write(file, buffer, length);
   } else {

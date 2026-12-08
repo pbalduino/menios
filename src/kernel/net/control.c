@@ -12,6 +12,7 @@
 
 void net_udp_selftest_poll(void);
 void net_tcp_selftest_poll(void);
+extern const socket_protocol_t tcp_protocol;
 static kthread_t network_thread;
 static char_device_t control_device;
 
@@ -102,6 +103,7 @@ void net_stack_start(void) {
   net_ipv4_initialize();
   net_udp_initialize();
   net_tcp_initialize();
+  socket_protocol_register(&tcp_protocol);
   socket_protocol_register(&udp_protocol);
   if(kthread_create(&network_thread, "network", network_worker, NULL)) {
     serial_printf("net: protocol worker unavailable\n");

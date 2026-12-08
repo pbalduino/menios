@@ -44,6 +44,7 @@ typedef struct sigaction {
 
 #define SIGINT   2
 #define SIGKILL  9
+#define SIGPIPE 13
 #define SIGALRM 14
 #define SIGSEGV 11
 #define SIGTERM 15

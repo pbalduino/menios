@@ -9,6 +9,7 @@
 #define SOCKET_MAX_PROTOCOLS 8
 #define SOCKET_QUEUE_DEPTH 8
 #define SOCKET_MESSAGE_MAX 1536
+#define SOCKET_STREAM_MAX 8192
 #define SOCKET_EVENT_READ 1
 #define SOCKET_EVENT_WRITE 2
 
@@ -22,6 +23,8 @@ typedef struct socket_protocol {
   void (*destroy)(socket_endpoint_t* socket);
   int (*local_address)(const struct sockaddr_in* address);
   int (*connect)(socket_endpoint_t* socket, const struct sockaddr_in* address);
+  int (*connect_status)(socket_endpoint_t* socket);
+  int (*accept)(socket_endpoint_t* listener, socket_endpoint_t* child);
   int (*option)(socket_endpoint_t* socket, int option, bool set, int* value);
   int (*name)(socket_endpoint_t* socket, struct sockaddr_in* address);
   int (*listen)(socket_endpoint_t* socket, int backlog);
@@ -65,6 +68,7 @@ int socket_bind_endpoint(socket_endpoint_t* socket, const struct sockaddr_in* ad
 // A producer must hold a file reference, or a transport lifetime guarantee which
 // destroy synchronously revokes before returning. No use after final close.
 void socket_notify(socket_endpoint_t* socket, unsigned events);
+void socket_adopt_endpoint(socket_endpoint_t*, const struct sockaddr_in* local, const struct sockaddr_in* peer);
 void socket_set_peer(socket_endpoint_t* socket, const struct sockaddr_in* peer);
 bool socket_get_peer(socket_endpoint_t* socket, struct sockaddr_in* peer);
 void socket_get_local(socket_endpoint_t* socket, struct sockaddr_in* local);

@@ -27,7 +27,7 @@ no initialized NIC, only the header appears. Each row is a consistent snapshot
 under its device lock; opening the file again refreshes the data.
 
 Ethernet II, ARP, host IPv4, static routing, loopback and ICMP are implemented.
-DHCPv4 and IPv4 UDP sockets are available to userspace. The bounded TCP transport is present; userspace stream sockets follow in #435. A link marked `up` does not
+DHCPv4 and IPv4 UDP sockets are available to userspace. IPv4 TCP stream sockets are also available. A link marked `up` does not
 mean that the guest has an IP address or Internet access.
 
 ## Raw Ethernet devices
@@ -786,3 +786,47 @@ exhaustion/reopening, 128 KiB integrity, limits, timeouts and reconfiguration.
 `python3 scripts/qemu_stack_validation.py --tcp-kernel --cpus 2` runs an opt-in
 kernel stream/half-close test in a disposable QEMU instance. Rebuild with
 `TCP_SELFTEST=0` for normal use. The test never opens a production test device.
+
+## TCP stream socket ABI
+
+`socket(AF_INET, SOCK_STREAM, 0)` (or `IPPROTO_TCP`) creates a stream socket.
+`bind`, `listen`, `accept`, `connect`, `send`/`recv`, `sendmsg`/`recvmsg`, descriptor
+`read`/`write`, `shutdown`, `getsockname` and `getpeername` are implemented. IPv4
+sockaddr fields use network byte order. Listeners accept wildcard or local
+addresses; automatically bound clients use ephemeral ports. `accept` creates a
+blocking descriptor without CLOEXEC, inherits receive/send timeouts, and reserves
+resources/validates output pointers before consuming the pending connection.
+
+Streams preserve bytes, not write boundaries. I/O may return a positive partial
+count (at most 8192 bytes per operation); callers must loop when a complete record
+is needed. Scatter/gather validates at most 16 vectors and 64 KiB total before
+transferring a bounded prefix. Ancillary data, stream `MSG_TRUNC`, `MSG_WAITALL`,
+addressed stream sends and unsupported options are rejected. `MSG_PEEK`,
+`MSG_DONTWAIT`, and send-side `MSG_NOSIGNAL` are supported.
+
+`SHUT_WR` queues FIN after accepted bytes; the peer reads buffered data before EOF
+and can still send its reply. `SHUT_RD` discards and acknowledges received data;
+`SHUT_RDWR` combines both. Writing after local write shutdown reports `EPIPE` and
+queues `SIGPIPE`, unless `MSG_NOSIGNAL` is supplied. Reset and refused connection
+errors propagate to I/O and `SO_ERROR`; a successful full-size `SO_ERROR` read
+clears that pending diagnostic (the failed transport itself is not reusable).
+
+`O_NONBLOCK` is shared through dup/fork. Connect returns `EINPROGRESS` while the
+handshake runs and `EALREADY` on another attempt during it; getpeername succeeds
+once established, and SO_ERROR reports asynchronous failure. No readiness polling
+API is promised yet. Blocking I/O/accept honor SO_RCVTIMEO/SO_SNDTIMEO, returning
+EAGAIN on expiry and EINTR on a signal. Blocking connect uses SO_SNDTIMEO; its wait
+expiry returns EINPROGRESS and the handshake continues, as does a connect wait
+interrupted by a signal. Close the socket to cancel it. The transport's SYN retry
+limit eventually reports ETIMEDOUT independently of a caller waiting.
+
+Supported SOL_SOCKET options: SO_TYPE, SO_ERROR, SO_ACCEPTCONN (read only),
+SO_RCVTIMEO and SO_SNDTIMEO. TCP tuning options, SO_REUSEADDR, SO_LINGER and explicit
+SO_BINDTOIFINDEX are not exposed in this version; bind a local IP to select a
+source/interface. Final descriptor close detaches callbacks before releasing the
+socket; protocol-owned FIN/TIME-WAIT state can outlive that file within fixed pools.
+
+`make test-tcp` includes syscall, pointer/allocation failure, accept-queue, partial
+I/O, scatter/peek, signal, timeout and fork/dup lifetime tests. Build normally and
+run `python3 scripts/qemu_tcp_validation.py` for native loopback plus an independent
+host echo server through QEMU/e1000, each transferring and checking 128 KiB.

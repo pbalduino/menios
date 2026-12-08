@@ -14,7 +14,7 @@ STATIC = ('version=1\n[eth0]\nmethod=static\naddress=10.0.2.40\nnetmask=255.255.
           'gateway=10.0.2.2\ndns=1.1.1.1\n')
 
 
-def boot(image, out, mode, guest_mode, respawn=False):
+def boot(image, out, mode, guest_mode, respawn=False, marker='STACK PASS: network'):
     serial = out / 'serial.log'
     with tempfile.TemporaryDirectory(prefix='mnc-', dir='/tmp') as directory:
         command = ['qemu-system-x86_64', '-M', 'q35,hpet=on', '-m', '2G', '-smp', '2',
@@ -95,7 +95,7 @@ def boot(image, out, mode, guest_mode, respawn=False):
                 time.sleep(2)
                 line = '/bin/net_stack_check '+guest_mode+' > /dev/ttyS0'
                 type_line(line)
-                result = wait_for(lambda s: 'STACK PASS: network' in s)
+                result = wait_for(lambda s: marker in s)
                 if respawn:
                     applied = len(re.findall(r'network: request \d+ applied', result))
                     services = result.count('[init] network pid=')
