@@ -14,7 +14,7 @@ STATIC = ('version=1\n[eth0]\nmethod=static\naddress=10.0.2.40\nnetmask=255.255.
           'gateway=10.0.2.2\ndns=1.1.1.1\n')
 
 
-def boot(image, out, mode, guest_mode, respawn=False, marker='STACK PASS: network'):
+def boot(image, out, mode, guest_mode, respawn=False, marker='STACK PASS: network', network_args=None):
     serial = out / 'serial.log'
     with tempfile.TemporaryDirectory(prefix='mnc-', dir='/tmp') as directory:
         command = ['qemu-system-x86_64', '-M', 'q35,hpet=on', '-m', '2G', '-smp', '2',
@@ -23,7 +23,9 @@ def boot(image, out, mode, guest_mode, respawn=False, marker='STACK PASS: networ
                    '-device', 'ahci,id=ahci', '-device', 'ide-hd,drive=hd0,bus=ahci.0',
                    '-drive', f'file={image},format=raw,if=none,id=hd0', '-rtc', 'base=utc,clock=host']
         peer = None
-        if mode == 'none':
+        if network_args is not None:
+            command += network_args
+        elif mode == 'none':
             command += ['-nic', 'none']
         else:
             for i in range(2 if mode == 'full' else 1):

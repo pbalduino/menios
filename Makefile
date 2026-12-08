@@ -296,8 +296,12 @@ USERLIBC_SOURCES = \
 	src/libc/signal.c \
 	src/libc/unistd.c \
 	src/libc/stat.c \
+	src/libc/dns_wire.c \
+	src/libc/netdb.c \
 	src/libc/inet.c \
 	src/libc/socket.c
+
+$(SDK_OBJ_DIR)/src/libc/dns_wire.o $(SDK_OBJ_DIR)/src/libc/netdb.o: src/libc/dns_wire.h include/netdb.h include/menios/resolver.h
 
 CRT_SOURCES = user/crt/crt0.S
 
@@ -649,8 +653,8 @@ else
 endif
 
 $(NETCTL_ELF): app/netctl/netctl.c app/netctl/dhcp.c app/netctl/dhcp_client.c app/netctl/dhcp_client.h app/netctl/network.c app/netctl/network_config.c app/netctl/network_config.h
-$(NET_STACK_CHECK_ELF): app/net_stack_check/net_stack_check.c app/net_stack_check/dhcp_check.h app/net_stack_check/network_check.h app/net_stack_check/tcp_check.h
-$(NETCTL_ELF) $(NET_STACK_CHECK_ELF): | sdk
+$(NET_STACK_CHECK_ELF): app/net_stack_check/net_stack_check.c app/net_stack_check/dhcp_check.h app/net_stack_check/network_check.h app/net_stack_check/tcp_check.h app/net_stack_check/dns_check.h
+$(NETCTL_ELF) $(NET_STACK_CHECK_ELF): $(SDK_LIB) | sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(dir $@)
 	$(SDK_BIN_DIR)/menios-gcc $(EXTRA_CFLAGS) $(filter %.c,$^) -o $@
@@ -978,7 +982,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp
+	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-dns
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -1637,4 +1641,18 @@ ifeq ($(OS_NAME),linux)
 	$(BUILD_DIR)/test/test_tcp_socket
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-tcp"
+endif
+
+.PHONY: test-dns
+test-dns:
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	gcc $(GCOV_FLAGS) -std=gnu11 -Wall -Wextra -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		test/test_dns_wire.c test/unity.c -o $(BUILD_DIR)/test/test_dns_wire
+	$(BUILD_DIR)/test/test_dns_wire
+	gcc $(GCOV_FLAGS) -std=gnu11 -Wall -Wextra -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		test/test_netdb.c src/libc/inet.c src/libc/errno.c test/unity.c -o $(BUILD_DIR)/test/test_netdb
+	$(BUILD_DIR)/test/test_netdb
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-dns"
 endif

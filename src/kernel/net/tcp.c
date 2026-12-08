@@ -71,9 +71,18 @@ struct netif* netif_get_by_index(u8_t index) {
   return tcp_netif(slot == NETDEV_MAX_DEVICES ? NET_LOOPBACK : slot, c ? c->address : 0x7f000001);
 }
 struct netif* ip4_route_src(const ip4_addr_t* src, const ip4_addr_t* dst) {
-  net_route_t route; uint32_t source;
-  if(net_ipv4_select_locked(lwip_ntohl(dst->addr), src ? lwip_ntohl(src->addr) : 0,
-                            NET_LOOPBACK, false, &route, &source)) { return NULL; }
+  net_route_t route; uint32_t source, requested = src ? lwip_ntohl(src->addr) : 0;
+  unsigned interface = NET_LOOPBACK;
+  // A bound source identifies its NIC even when a different interface has the
+  // preferred default route (e.g. per-interface recursive DNS servers).
+  if(requested && requested != 0x7f000001) {
+    for(unsigned i = 0; i < netdev_count(); i++) {
+      const net_config_t* config = net_config_locked(i);
+      if(config && config->address == requested) { interface = i; break; }
+    }
+  }
+  if(net_ipv4_select_locked(lwip_ntohl(dst->addr), requested,
+                            interface, false, &route, &source)) { return NULL; }
   return tcp_netif(route.interface, source);
 }
 struct netif* ip4_route(const ip4_addr_t* dst) { return ip4_route_src(NULL, dst); }

@@ -830,3 +830,76 @@ socket; protocol-owned FIN/TIME-WAIT state can outlive that file within fixed po
 I/O, scatter/peek, signal, timeout and fork/dup lifetime tests. Build normally and
 run `python3 scripts/qemu_tcp_validation.py` for native loopback plus an independent
 host echo server through QEMU/e1000, each transferring and checking 128 KiB.
+
+## DNS resolver
+
+The libc stub resolver implements `getaddrinfo`, `freeaddrinfo`, `getnameinfo` and
+`gai_strerror` in `<netdb.h>`. It resolves IPv4 A and reverse PTR records through a
+recursive server; CNAME chains are bounded. `AF_UNSPEC` returns IPv4 results.
+Numeric addresses/services and `localhost` need no network. Supported hints are
+AI_PASSIVE, AI_CANONNAME, AI_NUMERICHOST and AI_NUMERICSERV, with TCP/UDP socket types.
+Named services (such as `http`) are not implemented: pass a numeric port such as
+`"80"`. getnameinfo returns a numeric service and supports NI_NUMERICHOST,
+NI_NUMERICSERV, NI_NAMEREQD, NI_NOFQDN and NI_DGRAM. IPv6, search domains, hosts-file
+lookup, mDNS, DNSSEC and a recursive DNS server are not part of this delivery.
+
+Persistent servers belong to **`/etc/network.conf`**, using the existing policy:
+
+```ini
+version=1
+[eth0]
+method=dhcp
+dns=1.1.1.1,8.8.8.8
+```
+
+With `dns`, these servers override the DHCP-provided list. Without `dns`, DHCP
+servers are used. `method=static` accepts the same key. Apply guest edits with
+`netctl network reload`. The resolver reads NET_DNS_GET and the interface address
+on each lookup; configuration/source changes invalidate its cache. Interface
+DNS queries bind the source address and, for UDP, its interface. TCP source-bound
+routing also honors that NIC's routes. No `/etc/resolv.conf` is created or needed.
+
+For standalone applications without DHCP or the network service,
+`<menios/resolver.h>` provides `menios_resolver_configure(servers, count)` with up
+to three `sockaddr_in` recursive servers in network byte order (port zero means
+53). This override is process-local and does not modify network.conf. Count zero
+restores automatic policy. `menios_resolver_flush()` clears the process-local cache.
+
+Examples in Mosh:
+
+```sh
+netctl resolve example.com
+netctl reverse 1.1.1.1
+netctl ping example.com
+```
+
+The protocol follows RFC 1035 query/compression formats and RFC 7766 TCP framing.
+UDP responses are limited to 512 bytes (no EDNS); a matching TC response is retried
+over TCP with a two-byte network-order length and a 4096-byte response ceiling.
+The parser validates source/transaction/question, header flags, every record's
+bounds, and compression chains without recursion. It only uses matching answer
+records; unrelated additional addresses do not enter the cache. TCP length-prefix
+and payload reads tolerate partial transfers. Transaction IDs mix timing/PID and
+PRNG state; this is not a cryptographic randomness guarantee.
+
+Bounds: 64 records per response, eight IPv4 addresses per result, eight in-message
+CNAME steps, four query-chain steps, 16 cache entries, two attempts per server,
+one second per exchange and six seconds for an entire resolution including CNAME
+and TCP fallback. Up to twelve effective per-interface servers can be considered
+within that total deadline. Malformed/negative replies are not cached. Positive
+TTL expiry uses the shortest participating TTL, capped at 24 hours; zero-TTL data
+is never cached. The cache is per process and follows monotonic time.
+
+EAI_NONAME means NXDOMAIN/no requested data or an invalid/non-numeric name when
+numeric-only was requested. EAI_AGAIN means unavailable servers or timeout;
+EAI_FAIL means malformed/unsupported DNS response. EAI_SYSTEM preserves errno for
+system-call interruption/failure; EAI_MEMORY, EAI_FAMILY, EAI_SOCKTYPE, EAI_SERVICE,
+EAI_BADFLAGS and EAI_OVERFLOW cover their respective API errors. Use gai_strerror
+for display. A signal interrupts waiting; all temporary sockets are closed.
+
+`make test-dns` covers packet mutations, compressed-name loops, TTL/cache changes,
+source/ID matching, fragmented TCP reads, allocation failure, configuration,
+CNAME, PTR, negative replies and timeouts. The wire parser also passes ASan/UBSan.
+`python3 scripts/qemu_dns_validation.py` runs a controlled Ethernet/DNS peer,
+checks native A/PTR and TCP fallback, counts cache/retry traffic, validates
+two-NIC source routing with competing default routes, and reloads a changed `/etc/network.conf` while the same client process remains alive.

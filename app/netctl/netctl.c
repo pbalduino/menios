@@ -8,6 +8,8 @@
 #include <string.h>
 #include <time.h>
 #include <errno.h>
+#include <netdb.h>
+#include <arpa/inet.h>
 
 int netctl_dhcp(int control, unsigned index, const char* action);
 
@@ -31,7 +33,12 @@ static void print_ip(uint32_t ip) {
 }
 static int ping_address(const char* address) {
   net_ping_t ping = {.timeout_ms = 3000, .payload_size = 32};
-  if(ipv4(address, &ping.destination)) { puts("invalid IPv4 address"); return 1; }
+  if(ipv4(address, &ping.destination)) {
+    struct addrinfo hints = {.ai_family=AF_INET,.ai_socktype=SOCK_DGRAM}, *result;
+    int error = getaddrinfo(address, NULL, &hints, &result);
+    if(error) { printf("ping: %s\n", gai_strerror(error)); return 1; }
+    ping.destination = ntohl(((struct sockaddr_in*)result->ai_addr)->sin_addr.s_addr); freeaddrinfo(result);
+  }
   int fd = open("/dev/netctl", O_RDWR);
   if(fd < 0) { perror("netctl"); return 1; }
   if(ioctl(fd, NET_PING_START, &ping)) { perror("ping"); close(fd); return 1; }
@@ -51,12 +58,30 @@ static int ping_address(const char* address) {
   printf("reply from %s: time=%llu us\n", address, (unsigned long long)ping.elapsed_us);
   return 0;
 }
+static int resolve_name(const char* name, bool reverse) {
+  if(reverse) {
+    struct sockaddr_in address = {.sin_family=AF_INET}; char host[NI_MAXHOST];
+    if(inet_pton(AF_INET, name, &address.sin_addr) != 1) { puts("invalid IPv4 address"); return 1; }
+    int rc = getnameinfo((void*)&address, sizeof(address), host, sizeof(host), NULL, 0, NI_NAMEREQD);
+    if(rc) { printf("resolve: %s\n", gai_strerror(rc)); return 1; }
+    puts(host); return 0;
+  }
+  struct addrinfo hints = {.ai_family=AF_INET,.ai_socktype=SOCK_STREAM}, *result;
+  int rc = getaddrinfo(name, NULL, &hints, &result);
+  if(rc) { printf("resolve: %s\n", gai_strerror(rc)); return 1; }
+  for(struct addrinfo* item = result; item; item = item->ai_next) {
+    print_ip(ntohl(((struct sockaddr_in*)item->ai_addr)->sin_addr.s_addr)); puts("");
+  }
+  freeaddrinfo(result); return 0;
+}
 int main(int argc, char** argv) {
+  if(argc == 3 && !strcmp(argv[1], "resolve")) { return resolve_name(argv[2], false); }
+  if(argc == 3 && !strcmp(argv[1], "reverse")) { return resolve_name(argv[2], true); }
   if(argc>1 && !strcmp(argv[1],"network")) { return netctl_network(argc,argv); }
   if(argc == 3 && !strcmp(argv[1], "ping")) { return ping_address(argv[2]); }
   if(argc < 3 || strlen(argv[2]) != 1 || argv[2][0] < '0' || argv[2][0] > '3') {
     puts("usage: netctl show|arp|routes INDEX | config INDEX ADDRESS NETMASK | "
-         "gateway INDEX ADDRESS | ping ADDRESS | dhcp INDEX [start|stop|status]");
+         "gateway INDEX ADDRESS | ping HOST | resolve NAME | reverse ADDRESS | dhcp INDEX [start|stop|status]");
     return 1;
   }
   unsigned index = argv[2][0] - '0';

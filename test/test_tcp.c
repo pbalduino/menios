@@ -180,8 +180,22 @@ static void test_tcp_malformed_and_reconfiguration(void) {
   net_config_t config = {.interface=0}; TEST_ASSERT_EQUAL_INT(0, net_configure(&config));
   net_tcp_poll(); TEST_ASSERT_EQUAL_INT(-EADDRNOTAVAIL, net_tcp_status_locked(server));
 }
+static void test_tcp_bound_source_selects_its_route(void) {
+  for(unsigned i = 0; i < 2; i++) {
+    net_route_t route = {.index=i,.interface=i,.gateway=remote(i),.metric=i};
+    TEST_ASSERT_EQUAL_INT(0, net_route_control(NET_ROUTE_SET, &route));
+    neighbors[i][0] = (arp_entry_t){.address=remote(i),.state=NET_NEIGHBOR_REACHABLE,
+      .deadline=now+ARP_LIFETIME,.mac={2,0,0,0,0,1}};
+  }
+  net_tcp_t* client = net_tcp_open_locked();
+  TEST_ASSERT_EQUAL_INT(0, net_tcp_bind_locked(client, address(1), 9000, NET_LOOPBACK));
+  TEST_ASSERT_EQUAL_INT(-EINPROGRESS, net_tcp_connect_locked(client, 0xc0000202, 53));
+  TEST_ASSERT_EQUAL_UINT(0, transmissions[0]); TEST_ASSERT_EQUAL_UINT(1, transmissions[1]);
+  TEST_ASSERT_EQUAL_HEX32(address(1), net_read32(last[1] + 26));
+}
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_tcp_bound_source_selects_its_route);
   RUN_TEST(test_tcp_loopback_stream);
   RUN_TEST(test_tcp_loss_large_transfer_and_zero_window);
   RUN_TEST(test_tcp_reorder_duplicate_wraparound_and_reset);
