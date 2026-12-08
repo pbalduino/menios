@@ -142,6 +142,8 @@ typedef struct proc_info_t {
   bool         waitpid_waiting;
   proc_info_p  next;
   int          exit_code;
+  bool         exit_pending; // Legacy forced exit deferred until an interruptible socket wait unwinds.
+  bool         syscall_defer_signals;
   int          stop_status;
   int          continue_status;
   int          err_no;

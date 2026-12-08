@@ -639,7 +639,9 @@ cpu_state_p proc_switch(cpu_state_p frame) {
       memset(current->cpu_state, 0, sizeof(cpu_state_t));
     }
 
-    proc_signal_delivery_t delivery =
+    // A suspended socket wait must unwind its buffers and file references
+    // before user handlers or termination can run. syscall_finalize delivers it.
+    proc_signal_delivery_t delivery = current->syscall_defer_signals ? PROC_SIGNAL_DELIVERY_NONE :
       proc_signal_handle_pending(current, current->cpu_state);
 
     if(delivery == PROC_SIGNAL_DELIVERY_STOPPED &&
@@ -1283,6 +1285,8 @@ proc_info_p proc_fork(proc_info_p parent, const syscall_frame_t* frame, int* err
   child->err_no = 0;
   child->exit_code = 0;
   child->sleep_until = 0;
+  child->exit_pending = false;
+  child->syscall_defer_signals = false;
   child->last_dispatch_us = 0;
   child->dispatch_count = 0;
   child->exec_time = 0;
@@ -2120,6 +2124,7 @@ static inline int encode_signal_status(int signo) {
 }
 
 static void proc_exit_with_status(int status) {
+  if(current->exit_pending) { status = current->exit_code; current->exit_pending = false; }
   current->state = PROC_STATE_ZOMBIE;
   current->exit_code = status;
   current->stopped = false;
@@ -2157,6 +2162,11 @@ int proc_kill_pid(uint32_t pid, int code) {
     return -ESRCH;
   }
 
+  if(target->syscall_defer_signals) {
+    target->exit_code = code;
+    target->exit_pending = true;
+    return proc_signal_send(target, SIGKILL);
+  }
   target->exit_code = code;
   target->state = PROC_STATE_ZOMBIE;
   target->stopped = false;

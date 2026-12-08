@@ -78,6 +78,11 @@ static void test_socket_wrappers_abi_and_errno(void) {
   TEST_ASSERT_EQUAL_PTR(&size,(void*)args[5]);
   send(7,data,8,0); TEST_ASSERT_EQUAL_INT(0,args[4]); TEST_ASSERT_EQUAL_INT(0,args[5]);
   recv(7,data,8,0); TEST_ASSERT_EQUAL_INT(0,args[4]); TEST_ASSERT_EQUAL_INT(0,args[5]);
+  struct msghdr message={0};
+  sendmsg(7,&message,MSG_DONTWAIT); TEST_ASSERT_EQUAL_INT(SYS_SENDMSG,called);
+  TEST_ASSERT_EQUAL_PTR(&message,(void*)args[1]); TEST_ASSERT_EQUAL_INT(MSG_DONTWAIT,args[2]);
+  recvmsg(7,&message,MSG_PEEK); TEST_ASSERT_EQUAL_INT(SYS_RECVMSG,called);
+  TEST_ASSERT_EQUAL_PTR(&message,(void*)args[1]); TEST_ASSERT_EQUAL_INT(MSG_PEEK,args[2]);
   returned=0; fcntl(7,F_SETFL,O_NONBLOCK);
   TEST_ASSERT_EQUAL_INT(SYS_FCNTL,called); TEST_ASSERT_EQUAL_INT(F_SETFL,args[1]); TEST_ASSERT_EQUAL_INT(O_NONBLOCK,args[2]);
 }

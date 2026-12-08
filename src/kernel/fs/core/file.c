@@ -354,7 +354,8 @@ void file_unref(file_t* file) {
 static int64_t file_packet_io(file_t* file, void* buffer, size_t length, bool writing) {
   size_t capacity = file->ops->packet_max;
   if(length == 0) {
-    return 0;
+    return file->ops->packet_empty ? (writing ? file->ops->write(file, buffer, 0) :
+      file->ops->read(file, buffer, 0)) : 0;
   }
   if(writing && length > capacity) {
     return -EMSGSIZE;
@@ -406,13 +407,13 @@ int64_t file_read(file_t* file, void* buffer, size_t length) {
     set_errno(EINVAL);
     return -EINVAL;
   }
-  if(length == 0) {
+  if(length == 0 && !(file->ops && file->ops->packet_empty)) {
     if(current) {
       current->err_no = 0;
     }
     return 0;
   }
-  if(buffer == NULL) {
+  if(buffer == NULL && length) {
     set_errno(EFAULT);
     return -EFAULT;
   }
@@ -441,12 +442,12 @@ int64_t file_read(file_t* file, void* buffer, size_t length) {
 }
 
 int64_t file_write(file_t* file, const void* buffer, size_t length) {
-  if(file && file->ops && file->ops->packet_max && length == 0) { return 0; }
-  if(file && file->ops && file->ops->packet_max && buffer == NULL) {
+  if(file && file->ops && file->ops->packet_max && length == 0 && !file->ops->packet_empty) { return 0; }
+  if(file && file->ops && file->ops->packet_max && buffer == NULL && length) {
     set_errno(EFAULT);
     return -EFAULT;
   }
-  if(file == NULL || buffer == NULL) {
+  if(file == NULL || (buffer == NULL && !(length == 0 && file->ops && file->ops->packet_empty))) {
     set_errno(EINVAL);
     return -EINVAL;
   }

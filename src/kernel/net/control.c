@@ -73,6 +73,7 @@ static int network_worker(void* argument) {
   for(;;) {
     net_stack_poll();
     net_udp_selftest_poll();
+    socket_wait_poll();
     ksleep(5);
   }
   return 0;
@@ -81,6 +82,7 @@ static int network_worker(void* argument) {
 void net_stack_start(void) {
   net_ipv4_initialize();
   net_udp_initialize();
+  socket_protocol_register(&udp_protocol);
   if(kthread_create(&network_thread, "network", network_worker, NULL)) {
     serial_printf("net: protocol worker unavailable\n");
     return;

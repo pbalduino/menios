@@ -72,9 +72,45 @@ static int udp_autobind(socket_endpoint_t* socket) {
   if(rc == -EINVAL) { socket_get_local(socket, &local); if(local.sin_port) { return 0; } }
   return rc;
 }
+static void udp_clear_queue(socket_endpoint_t* socket) {
+  spinlock_lock(&socket->queue_lock);
+  socket->queue_count = socket->queue_head = 0;
+  spinlock_unlock(&socket->queue_lock);
+  __atomic_store_n(&socket->error, 0, __ATOMIC_RELEASE);
+}
+static int udp_name(socket_endpoint_t* socket, struct sockaddr_in* address) {
+  uint64_t flags = net_lock();
+  socket_get_local(socket, address);
+  struct sockaddr_in peer;
+  int rc = 0;
+  if(!address->sin_addr.s_addr && socket_get_peer(socket, &peer)) {
+    udp_state_t* state = socket->transport;
+    net_route_t route; uint32_t source;
+    rc = net_ipv4_select_locked(host_ip(peer.sin_addr.s_addr), 0, state->interface, state->broadcast, &route, &source);
+    if(!rc) { net_write32((uint8_t*)&address->sin_addr.s_addr, source); }
+  }
+  net_unlock(flags);
+  return rc;
+}
+static int udp_option(socket_endpoint_t* socket, int option, bool set, int* value) {
+  uint64_t flags = net_lock();
+  udp_state_t* state = socket->transport;
+  int rc = 0;
+  if(option == SO_BROADCAST) {
+    if(set) { state->broadcast = *value != 0; }
+    else { *value = state->broadcast; }
+  } else if(option == SO_BINDTOIFINDEX) {
+    if(set) {
+      if(*value < 0 || (unsigned)*value > netdev_count()) { rc = -ENODEV; }
+      else { state->interface = *value ? (unsigned)*value - 1 : NET_LOOPBACK; }
+    } else { *value = state->interface == NET_LOOPBACK ? 0 : state->interface + 1; }
+  } else { rc = -ENOPROTOOPT; }
+  net_unlock(flags);
+  return rc;
+}
 static int udp_connect(socket_endpoint_t* socket, const struct sockaddr_in* peer) {
   if(peer->sin_family == AF_UNSPEC) {
-    uint64_t flags = net_lock(); socket_set_peer(socket, NULL); net_unlock(flags); return 0;
+    uint64_t flags = net_lock(); socket_set_peer(socket, NULL); udp_clear_queue(socket); net_unlock(flags); return 0;
   }
   if(!peer->sin_port) { return -EINVAL; }
   int rc = udp_autobind(socket);
@@ -85,7 +121,7 @@ static int udp_connect(socket_endpoint_t* socket, const struct sockaddr_in* peer
   net_route_t route; uint32_t source;
   rc = net_ipv4_select_locked(host_ip(peer->sin_addr.s_addr), host_ip(local.sin_addr.s_addr),
                               state->interface, state->broadcast, &route, &source);
-  if(!rc) { socket_set_peer(socket, peer); }
+  if(!rc) { socket_set_peer(socket, peer); udp_clear_queue(socket); }
   net_unlock(flags);
   return rc;
 }
@@ -128,7 +164,24 @@ static int64_t udp_receive(socket_endpoint_t* socket, void* data, size_t size, i
   int rc = udp_autobind(socket);
   if(rc) { return rc; }
   rc = -__atomic_exchange_n(&socket->error, 0, __ATOMIC_ACQ_REL);
-  return rc ? rc : socket_queue_pop(socket, data, size, options, source);
+  if(rc) { return rc; }
+  uint64_t flags = net_lock();
+  spinlock_lock(&socket->queue_lock);
+  int64_t result = -EAGAIN;
+  if(socket->queue_count) {
+    socket_message_t* message = &socket->queue[socket->queue_head];
+    size_t copied = size < message->length ? size : message->length;
+    if(copied) { memcpy(data, message->data, copied); }
+    if(source) { *source = message->address; }
+    result = options & MSG_TRUNC ? message->length : copied;
+    if(!(options & MSG_PEEK)) {
+      socket->queue_head = (socket->queue_head + 1) % SOCKET_QUEUE_DEPTH;
+      socket->queue_count--;
+    }
+  }
+  spinlock_unlock(&socket->queue_lock);
+  net_unlock(flags);
+  return result;
 }
 static int udp_input(unsigned interface, uint32_t source, uint32_t destination,
                        const uint8_t* data, size_t length) {
@@ -170,7 +223,8 @@ static void udp_error(uint32_t source, uint32_t destination, const uint8_t* quot
   }
 }
 const socket_protocol_t udp_protocol = {.type=SOCK_DGRAM,.protocol=IPPROTO_UDP,.create=udp_create,
-  .destroy=udp_destroy,.local_address=udp_local,.connect=udp_connect,.send=udp_send,.receive=udp_receive};
+  .destroy=udp_destroy,.local_address=udp_local,.connect=udp_connect,.send=udp_send,.receive=udp_receive,
+  .option=udp_option,.name=udp_name,.wait=socket_wait,.wake=socket_wake};
 void net_udp_initialize(void) {
   net_ipv4_register(IPPROTO_UDP, udp_input);
   net_ipv4_errors(IPPROTO_UDP, udp_error);

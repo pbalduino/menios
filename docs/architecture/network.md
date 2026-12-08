@@ -27,7 +27,7 @@ no initialized NIC, only the header appears. Each row is a consistent snapshot
 under its device lock; opening the file again refreshes the data.
 
 Ethernet II, ARP, host IPv4, static routing, loopback and ICMP are implemented.
-DHCP, TCP and usable Internet sockets are not implemented yet; UDP has an internal endpoint transport. A link marked `up` does not
+DHCP and TCP are not implemented yet. IPv4 UDP sockets are available to userspace. A link marked `up` does not
 mean that the guest has an IP address or Internet access.
 
 ## Raw Ethernet devices
@@ -311,8 +311,8 @@ The libc wrappers cover socket, bind, connect, listen, accept, shutdown,
 getsockname/getpeername, getsockopt/setsockopt and send[to]/recv[from]. Syscalls
 107–117 are reserved for these operations; getsockopt retains number 69.
 Socket shutdown has its own syscall and does not invoke system shutdown (105).
-No production UDP/TCP provider is registered yet: AF_INET SOCK_DGRAM/STREAM
-creation returns EPROTONOSUPPORT until #70/#433 and #434/#435 integrate them.
+The UDP provider is registered at boot: AF_INET/SOCK_DGRAM is available.
+SOCK_STREAM still returns EPROTONOSUPPORT until #434/#435 integrate TCP.
 Invalid families return EAFNOSUPPORT; invalid types return ESOCKTNOSUPPORT.
 
 Endpoints use `file_t` and the normal process descriptor table. `dup`/fork share
@@ -330,8 +330,8 @@ their own smaller MTU or stream limits. The optional message queue preserves a
 packet on a short receive (EMSGSIZE), supports MSG_PEEK, and handles empty
 messages. Transport integrations must explicitly choose/document datagram
 truncation or stream buffering semantics rather than treating this helper as a
-complete BSD transport implementation. Generic file read/write, accept and
-transport-specific connection state machines remain in #433/#435.
+complete BSD transport implementation. UDP overrides this helper with truncation
+and integrates file read/write in #433. Accept and stream state remain in #435.
 
 Binding is exclusive per provider/local address/port, with a wildcard address
 conflicting with every specific address on that port. Port zero allocates from
@@ -360,7 +360,8 @@ again and atomically enroll the waiter, returning immediately if it changed.
 Wait/wake must synchronize with scheduler signal and timer wakeups; the hook
 returns EINTR or EAGAIN as appropriate. A provider without wait/wake hooks cannot
 block and returns EOPNOTSUPP after a would-block attempt. The mock tests exercise
-this contract; actual UDP/TCP scheduler integration is required in #433/#435.
+this contract; UDP supplies the scheduler integration described below. TCP
+will reuse it in #435.
 
 A receive producer must hold a file reference or a transport lifetime guarantee
 that `destroy` synchronously revokes before freeing the endpoint. Destruction
@@ -379,8 +380,7 @@ without a NIC. This complements the ARP/IPv4 modes of the same runner.
 
 UDP is registered as IPv4 protocol 17. The internal `udp_protocol` provider uses
 shared socket endpoints, exclusive binds and ephemeral ports 49152–65535. Its
-nonblocking kernel-buffer callbacks are the transport contract for #433;
-production socket creation is enabled by that integration, not by this layer.
+nonblocking kernel-buffer callbacks are the transport contract used by #433.
 `net_udp_initialize` attaches packet/error handlers and enables bounded protocol
 RX before address assignment. `udp_interface` selects an interface and explicit
 broadcast permission; `NET_LOOPBACK` in this selector means automatic routing.
@@ -420,4 +420,72 @@ make UDP_SELFTEST=0 build
 
 The opt-in internal kernel harness exchanges bootstrap broadcast, empty and
 1472-byte datagrams through two real e1000 NICs with isolated QEMU Ethernet
-peers. Production builds contain no test ioctl or test endpoint registration.
+peers. Production builds contain no test ioctl or self-test endpoints.
+
+
+## Userspace UDP sockets (#433)
+
+`socket(AF_INET, SOCK_DGRAM, 0)` (or IPPROTO_UDP) creates a usable descriptor.
+Bind accepts wildcard, loopback or configured local addresses. Send, receive and
+connect automatically bind an ephemeral port when necessary. `connect` selects
+a default destination and filters incoming datagrams by peer; no handshake is
+performed. `connect` with AF_UNSPEC disconnects, retaining the bound port.
+Changing the connection discards queued data and pending errors from the prior
+peer. `getsockname` reports the routed source address for a connected wildcard
+socket; the underlying bind stays wildcard so the source follows routing changes.
+`getpeername` reports ENOTCONN after disconnection. An explicit sendto destination
+overrides the connected default for that send without changing the receive filter.
+
+send/sendto, recv/recvfrom, read/write and sendmsg/recvmsg each transfer exactly
+one datagram, including a zero-length operation. A short receive copies what fits
+and discards the tail; MSG_PEEK leaves the datagram queued. MSG_TRUNC on input
+returns the original datagram length while copying only the available capacity.
+recvmsg always reports MSG_TRUNC in msg_flags when the capacity was insufficient.
+Send payloads over 1472 bytes return EMSGSIZE. A missing destination returns
+EDESTADDRREQ. Unsupported flags, ancillary data, listen/accept and UDP shutdown
+return EOPNOTSUPP. Multicast, SO_REUSEADDR and general readiness APIs are deferred.
+
+msghdr/iovec are in sys/socket.h and sys/uio.h. sendmsg/recvmsg use syscall numbers
+118/119. Up to IOV_MAX (16) vectors are accepted; their combined advertised
+capacity is bounded to 64 KiB, while kernel packet allocation stays at most
+1536 bytes. All vector metadata, payload mappings, address output and message
+output are validated before transmitting or consuming a queued datagram.
+Unsupported ancillary data is rejected before effects; recvmsg clears
+msg_controllen and returns the source-address size even if its output was short.
+
+SOL_SOCKET supports SO_TYPE, SO_ERROR, SO_RCVTIMEO/SO_SNDTIMEO and UDP-specific
+integer options SO_BROADCAST and SO_BINDTOIFINDEX. Interface indices are 1-based
+(eth0 = 1, eth1 = 2); zero restores automatic routing. Broadcast sends require
+SO_BROADCAST plus an explicit interface, including DHCP bootstrap from source
+0.0.0.0. Unknown options return ENOPROTOOPT. Packet loss due to a full local RX
+queue is reported as ENOBUFS through SO_ERROR or the next transport operation;
+UDP does not promise delivery to the sender.
+
+Blocking receives enroll a stack-owned waiter under a lock shared with wakeup,
+rechecking the pre-attempt generation before marking the process WAITING.
+Data arrival wakes it immediately. The network worker also services monotonic
+deadlines and unblocked signals every 5 ms; pending ARP/TX sends retry on those
+ticks without retaining an unbounded transmit queue. O_NONBLOCK/MSG_DONTWAIT
+return EAGAIN immediately. Timeouts return EAGAIN, unblocked signals EINTR.
+Blocked signals do not interrupt a wait. A socket syscall holds its file reference
+until the waiter is unlinked and all bounce buffers have been freed.
+
+The scheduler defers user signal delivery while an interruptible socket syscall
+is suspended. This
+lets a blocked receive return EINTR and release its resources before signal
+handlers, job-control stops or termination run. Legacy SYS_PROC_KILL similarly
+defers termination of these socket waits while preserving its requested exit
+status. Final descriptor cleanup removes the UDP endpoint and releases its port.
+
+Validation adds real syscall tests for bounded vectors, truncation, malformed
+pointers, options, waiter registration/generation, timeout/signal wakeups and
+socket file I/O. Native QEMU tests cover fork/dup ownership, delayed loopback
+receive, real alarm interruption, SIGKILL and legacy-kill cleanup, and two-NIC
+UDP echo including bootstrap broadcast and maximum-size payloads:
+
+```sh
+make build
+make test
+python3 scripts/qemu_stack_validation.py --udp
+python3 scripts/qemu_stack_validation.py --sockets  # loopback, no NIC
+```

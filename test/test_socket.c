@@ -31,7 +31,7 @@ bool proc_user_copy_in(proc_info_p proc, void* dest, virt_addr_t src, size_t siz
 bool proc_user_copy_out(proc_info_p proc, virt_addr_t dest, const void* src, size_t size) {
   (void)proc; memcpy((void*)dest,src,size); return true;
 }
-bool proc_signal_pending(proc_info_p proc) { (void)proc; return pending; }
+bool proc_signal_has_unblocked(proc_info_p proc) { (void)proc; return pending; }
 useconds_t ns_from_boot(void) { return now; }
 static int mock_create(socket_endpoint_t* socket) { (void)socket; creates++; return create_error; }
 static void mock_destroy(socket_endpoint_t* socket) { (void)socket; destroys++; }

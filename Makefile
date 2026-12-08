@@ -135,6 +135,7 @@ KERNEL_SRC = \
 	src/kernel/syscall/entry.c \
 	src/kernel/syscall/syscall.c \
 	src/kernel/net/socket.c \
+	src/kernel/net/socket_wait.c \
 	src/kernel/timer/hpet.c \
 	src/kernel/timer/lapic.c \
 	src/kernel/timer/rtc.c \

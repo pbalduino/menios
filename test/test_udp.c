@@ -9,6 +9,22 @@
 #include "../src/kernel/net/ethernet.c"
 #include "../src/kernel/net/ipv4.c"
 #include "../src/kernel/net/udp.c"
+static unsigned wait_cycles, cycle_mode;
+static void socket_wait_test_cycle(void);
+#include "../src/kernel/net/socket_wait.c"
+void enable_interrupts(void) {}
+void disable_interrupts(void) {}
+void proc_request_yield(void) {}
+void proc_mark_ready(proc_info_p proc) { proc->state=PROC_STATE_READY; }
+static void socket_wait_test_cycle(void) {
+  wait_cycles++; now+=5000000;
+  if(cycle_mode==1) {
+    struct sockaddr_in source={.sin_family=AF_INET};
+    socket_queue_push(socket_waiters->socket,"wake",4,&source);
+  } else if(cycle_mode==2) { pending=true; }
+  socket_wait_poll();
+}
+
 static netdev_t nics[2];
 static uint8_t sent_frame[2][1514];
 static unsigned sent_count[2];
@@ -32,7 +48,7 @@ static socket_endpoint_t* udp_open(unsigned port) {
   return socket;
 }
 void setUp(void) {
-  socket_base_setup();
+  socket_base_setup(); wait_cycles=cycle_mode=0;
   memset(devices,0,sizeof(devices)); device_count=0;
   memset(configs,0,sizeof(configs)); memset(neighbors,0,sizeof(neighbors));
   memset(route_used,0,sizeof(route_used)); memset(handlers,0,sizeof(handlers));
@@ -59,8 +75,8 @@ static void test_udp_loopback_binding_queues_and_zero(void) {
   TEST_ASSERT_EQUAL_INT(3,udp_send(a,"abc",3,&dest));
   TEST_ASSERT_EQUAL_INT(3,udp_receive(b,buffer,sizeof(buffer),MSG_PEEK,&source));
   TEST_ASSERT_EQUAL_MEMORY("abc",buffer,3);
-  TEST_ASSERT_EQUAL_INT(-EMSGSIZE,udp_receive(b,buffer,2,0,&source));
-  TEST_ASSERT_EQUAL_INT(3,udp_receive(b,buffer,sizeof(buffer),0,&source));
+  TEST_ASSERT_EQUAL_INT(2,udp_receive(b,buffer,2,0,&source));
+  TEST_ASSERT_EQUAL_INT(-EAGAIN,udp_receive(b,buffer,sizeof(buffer),0,&source));
   TEST_ASSERT_EQUAL_HEX32(0x7f000001,host_ip(source.sin_addr.s_addr));
   TEST_ASSERT_EQUAL_INT(0,udp_send(a,NULL,0,&dest));
   TEST_ASSERT_EQUAL_INT(0,udp_receive(b,NULL,0,0,&source));
@@ -148,6 +164,74 @@ static void test_udp_closed_port_icmp_and_ephemeral_cleanup(void) {
   socket_endpoint_t* replacement=udp_open(net_read16((uint8_t*)&local.sin_port));
   TEST_ASSERT_EQUAL_INT(0,replacement->error);
 }
+static int udp_fd(void) { return call(SYS_SOCKET,AF_INET,SOCK_DGRAM,0,0,0,0); }
+static void test_udp_syscalls_iovecs_truncation_and_validation(void) {
+  int a=udp_fd(), b=udp_fd(); struct sockaddr_in dest=addr(0x7f000001,5555);
+  TEST_ASSERT_EQUAL_INT(0,call(SYS_BIND,b,(uintptr_t)&dest,sizeof(dest),0,0,0));
+  TEST_ASSERT_EQUAL_INT(0,call(SYS_CONNECT,a,(uintptr_t)&dest,sizeof(dest),0,0,0));
+  struct sockaddr_in local; socklen_t length=sizeof(local);
+  TEST_ASSERT_EQUAL_INT(0,call(SYS_GETSOCKNAME,a,(uintptr_t)&local,(uintptr_t)&length,0,0,0));
+  TEST_ASSERT_EQUAL_HEX32(0x7f000001,host_ip(local.sin_addr.s_addr));
+  struct iovec out[2]={{"abc",3},{"def",3}};
+  struct msghdr message={.msg_iov=out,.msg_iovlen=2};
+  TEST_ASSERT_EQUAL_INT(6,call(SYS_SENDMSG,a,(uintptr_t)&message,0,0,0,0));
+  char buffer[8]={0}; struct iovec in[2]={{buffer,2},{buffer+2,2}};
+  message=(struct msghdr){.msg_iov=in,.msg_iovlen=2,.msg_name=&local,.msg_namelen=sizeof(local)};
+  in[1].iov_base=(void*)0xffff800000000000ull;
+  TEST_ASSERT_EQUAL_INT(-EFAULT,call(SYS_RECVMSG,b,(uintptr_t)&message,0,0,0,0));
+  TEST_ASSERT_EQUAL_UINT(1,endpoint(b)->queue_count);
+  in[1].iov_base=buffer+2;
+  TEST_ASSERT_EQUAL_INT(4,call(SYS_RECVMSG,b,(uintptr_t)&message,MSG_PEEK,0,0,0));
+  TEST_ASSERT_EQUAL_INT(MSG_TRUNC,message.msg_flags); TEST_ASSERT_EQUAL_MEMORY("abcd",buffer,4);
+  TEST_ASSERT_EQUAL_INT(6,call(SYS_RECVMSG,b,(uintptr_t)&message,MSG_TRUNC,0,0,0));
+  TEST_ASSERT_EQUAL_UINT(0,endpoint(b)->queue_count);
+  message.msg_iovlen=17;
+  TEST_ASSERT_EQUAL_INT(-EMSGSIZE,call(SYS_SENDMSG,a,(uintptr_t)&message,0,0,0,0));
+  message.msg_iovlen=2; message.msg_controllen=1;
+  TEST_ASSERT_EQUAL_INT(-EOPNOTSUPP,call(SYS_SENDMSG,a,(uintptr_t)&message,0,0,0,0));
+  TEST_ASSERT_EQUAL_INT(0,call(SYS_SENDTO,a,0,0,0,0,0));
+  TEST_ASSERT_EQUAL_INT(0,call(SYS_RECVFROM,b,0,0,0,0,0));
+  TEST_ASSERT_EQUAL_INT(4,file_write(current->files[a].file,"file",4));
+  TEST_ASSERT_EQUAL_INT(4,file_read(current->files[b].file,buffer,sizeof(buffer)));
+  TEST_ASSERT_EQUAL_MEMORY("file",buffer,4);
+  struct sockaddr disconnect={.sa_family=AF_UNSPEC};
+  TEST_ASSERT_EQUAL_INT(0,call(SYS_CONNECT,a,(uintptr_t)&disconnect,sizeof(disconnect),0,0,0));
+  TEST_ASSERT_EQUAL_INT(-ENOTCONN,call(SYS_GETPEERNAME,a,(uintptr_t)&local,(uintptr_t)&length,0,0,0));
+  TEST_ASSERT_EQUAL_INT(-EDESTADDRREQ,call(SYS_SENDTO,a,(uintptr_t)buffer,1,0,0,0));
+}
+static void test_udp_options_and_actual_wait_deadline_signal_generation(void) {
+  int fd=udp_fd(), value=1; socklen_t size=sizeof(value); socket_endpoint_t* socket=endpoint(fd);
+  TEST_ASSERT_EQUAL_INT(0,call(SYS_SETSOCKOPT,fd,SOL_SOCKET,SO_BROADCAST,(uintptr_t)&value,size,0));
+  value=0;
+  TEST_ASSERT_EQUAL_INT(0,call(SYS_GETSOCKOPT,fd,SOL_SOCKET,SO_BROADCAST,(uintptr_t)&value,(uintptr_t)&size,0));
+  TEST_ASSERT_EQUAL_INT(1,value);
+  value=3;
+  TEST_ASSERT_EQUAL_INT(-ENODEV,call(SYS_SETSOCKOPT,fd,SOL_SOCKET,SO_BINDTOIFINDEX,(uintptr_t)&value,size,0));
+  TEST_ASSERT_EQUAL_INT(-ENOPROTOOPT,call(SYS_SETSOCKOPT,fd,SOL_SOCKET,999,(uintptr_t)&value,size,0));
+  struct timeval timeout={.tv_usec=10000};
+  TEST_ASSERT_EQUAL_INT(0,call(SYS_SETSOCKOPT,fd,SOL_SOCKET,SO_RCVTIMEO,(uintptr_t)&timeout,sizeof(timeout),0));
+  char byte;
+  TEST_ASSERT_EQUAL_INT(-EAGAIN,call(SYS_RECVFROM,fd,(uintptr_t)&byte,1,0,0,0));
+  TEST_ASSERT_EQUAL_UINT(2,wait_cycles); TEST_ASSERT_NULL(socket_waiters);
+  pending=true;
+  TEST_ASSERT_EQUAL_INT(-EINTR,call(SYS_RECVFROM,fd,(uintptr_t)&byte,1,0,0,0));
+  pending=false;
+  uint64_t generation=socket->generation; socket_notify(socket,SOCKET_EVENT_READ);
+  TEST_ASSERT_EQUAL_INT(0,socket_wait(socket,SOCKET_EVENT_READ,generation,0));
+  TEST_ASSERT_EQUAL_UINT(2,wait_cycles); TEST_ASSERT_NULL(socket_waiters);
+  TEST_ASSERT_EQUAL_INT(0,socket_file_flags(socket->file,F_SETFL,O_NONBLOCK));
+  TEST_ASSERT_EQUAL_INT(-EAGAIN,call(SYS_RECVFROM,fd,(uintptr_t)&byte,1,0,0,0));
+  TEST_ASSERT_EQUAL_UINT(2,wait_cycles);
+  socket_file_flags(socket->file,F_SETFL,0);
+  cycle_mode=1;
+  char buffer[4];
+  TEST_ASSERT_EQUAL_INT(4,call(SYS_RECVFROM,fd,(uintptr_t)buffer,sizeof(buffer),0,0,0));
+  TEST_ASSERT_EQUAL_MEMORY("wake",buffer,4); TEST_ASSERT_NULL(socket_waiters);
+  cycle_mode=2;
+  TEST_ASSERT_EQUAL_INT(-EINTR,call(SYS_RECVFROM,fd,(uintptr_t)buffer,sizeof(buffer),0,0,0));
+  TEST_ASSERT_NULL(socket_waiters);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_udp_loopback_binding_queues_and_zero);
@@ -155,5 +239,7 @@ int main(void) {
   RUN_TEST(test_udp_broadcast_bootstrap_and_peer_filter);
   RUN_TEST(test_udp_icmp_requires_recent_exact_quote_and_consumes_once);
   RUN_TEST(test_udp_closed_port_icmp_and_ephemeral_cleanup);
+  RUN_TEST(test_udp_syscalls_iovecs_truncation_and_validation);
+  RUN_TEST(test_udp_options_and_actual_wait_deadline_signal_generation);
   return UNITY_END();
 }

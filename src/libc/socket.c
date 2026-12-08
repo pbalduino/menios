@@ -43,3 +43,10 @@ ssize_t recvfrom(int fd, void* data, size_t length, int flags,
 }
 ssize_t send(int fd, const void* data, size_t length, int flags) { return sendto(fd,data,length,flags,NULL,0); }
 ssize_t recv(int fd, void* data, size_t length, int flags) { return recvfrom(fd,data,length,flags,NULL,NULL); }
+
+ssize_t sendmsg(int fd, const struct msghdr* message, int flags) {
+  return result(__menios_syscall3(SYS_SENDMSG, fd, (long)message, flags));
+}
+ssize_t recvmsg(int fd, struct msghdr* message, int flags) {
+  return result(__menios_syscall3(SYS_RECVMSG, fd, (long)message, flags));
+}

@@ -595,6 +595,8 @@ static uint64_t syscall_finalize(syscall_frame_t* frame) {
     current->cpu_state->rax = frame->rax;
   }
 
+  // Blocking socket operations have now released waiters, buffers and file refs.
+  if(current) { current->syscall_defer_signals = false; }
   proc_signal_delivery_t delivery =
       proc_signal_handle_pending(current, (cpu_state_t*)frame);
   if(delivery == PROC_SIGNAL_DELIVERY_TERMINATED ||
@@ -772,6 +774,8 @@ void syscall_initialize(void) {
   syscall_register(SYS_SETSOCKOPT, socket_syscall);
   syscall_register(SYS_SENDTO, socket_syscall);
   syscall_register(SYS_RECVFROM, socket_syscall);
+  syscall_register(SYS_SENDMSG, socket_syscall);
+  syscall_register(SYS_RECVMSG, socket_syscall);
   syscall_register(SYS_PROC_LIST, syscall_proc_list_handler);
   syscall_register(SYS_YIELD, syscall_yield_handler);
   syscall_register(SYS_SLEEP, syscall_sleep_handler);

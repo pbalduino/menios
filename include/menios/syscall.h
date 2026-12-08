@@ -77,6 +77,8 @@ extern "C" {
 #define SYS_SETSOCKOPT      115
 #define SYS_SENDTO          116
 #define SYS_RECVFROM        117
+#define SYS_SENDMSG         118
+#define SYS_RECVMSG         119
 
 #ifdef __cplusplus
 }

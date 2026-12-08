@@ -6,6 +6,9 @@
 #include "../src/kernel/proc/proc.c"
 #include "../src/kernel/proc/kcondvar.c"
 
+static unsigned second_signal_deliveries;
+static proc_info_p signaled_process;
+static int signaled_number;
 static bool irq_enabled;
 static unsigned irq_saves;
 static unsigned irq_restores;
@@ -100,9 +103,9 @@ bool fb_release_owner(uint32_t pid) {
 void shm_region_decrement_attachments(shm_region_t* region) { (void)region; }
 void shm_region_unref(shm_region_t* region) { (void)region; }
 useconds_t unix_time_us(void) { return 10000; }
-int proc_signal_send(proc_info_p proc, int signo) { (void)proc; (void)signo; return 0; }
+int proc_signal_send(proc_info_p proc, int signo) { signaled_process=proc; signaled_number=signo; return 0; }
 proc_signal_delivery_t proc_signal_handle_pending(proc_info_p proc, cpu_state_p frame) {
-  (void)proc;
+  if(proc == &second) { second_signal_deliveries++; }
   (void)frame;
   return PROC_SIGNAL_DELIVERY_NONE;
 }
@@ -177,6 +180,7 @@ void interrupts_restore(uint64_t flags) {
 }
 
 void setUp(void) {
+  second_signal_deliveries=0; signaled_process=NULL; signaled_number=0;
   memset(ready_queues, 0, sizeof(ready_queues));
   sleep_queue_head = NULL;
   scheduler_actions = 0;
@@ -372,6 +376,26 @@ void test_resumed_switch_returns_its_callers_frame_without_repairing_saved_regis
   TEST_ASSERT_EQUAL_HEX64(0x12345678, saved_r15);
 }
 
+void test_suspended_syscall_defers_user_signals_until_unwound(void) {
+  cpu_state_t user_frame = {.cs=USER_CODE_SEGMENT}, other_frame = {.cs=USER_CODE_SEGMENT};
+  cpu_state_t irq_frame = {.cs=KERNEL_CODE_SEGMENT};
+  uint64_t saved_r15=0;
+  first.cpu_state=&user_frame; first.state=PROC_STATE_WAITING;
+  first.address_space_root=pmm_get_kernel_cr3();
+  second.cpu_state=&other_frame; second.kernel_rsp=(uint64_t)&saved_r15;
+  second.state=PROC_STATE_READY; second.address_space_root=pmm_get_kernel_cr3();
+  second.syscall_gs_active=true; second.syscall_defer_signals=true;
+  current=switching_from=&first;
+  ready_queue_push(&second); scheduler_actions=SCHED_ACTION_FORCE;
+  proc_switch(&irq_frame);
+  TEST_ASSERT_EQUAL_UINT(0,second_signal_deliveries);
+  second.syscall_gs_active=false; second.syscall_defer_signals=false;
+  second.state=PROC_STATE_READY;
+  ready_queue_push(&second); scheduler_actions=SCHED_ACTION_FORCE;
+  proc_switch(&irq_frame);
+  TEST_ASSERT_EQUAL_UINT(1,second_signal_deliveries);
+}
+
 void test_initial_switch_frame_matches_assembly_and_c_stack_alignment(void) {
   proc_info_p proc = make_process(false);
   proc_prepare_switch_frame(proc);
@@ -407,8 +431,22 @@ void test_condvar_broadcast_enqueues_all_waiters_once(void) {
   TEST_ASSERT_NULL(ready_queue_pop_highest());
 }
 
+void test_legacy_kill_preserves_status_after_blocked_syscall_unwinds(void) {
+  first.pid=42; first.state=PROC_STATE_WAITING; first.syscall_gs_active=true; first.syscall_defer_signals=true;
+  procs[1]=&first;
+  TEST_ASSERT_EQUAL_INT(0,proc_kill_pid(42,7<<8));
+  TEST_ASSERT_EQUAL_PTR(&first,signaled_process); TEST_ASSERT_EQUAL_INT(SIGKILL,signaled_number);
+  TEST_ASSERT_EQUAL_INT(PROC_STATE_WAITING,first.state); TEST_ASSERT_TRUE(first.exit_pending);
+  current=&first; proc_exit_signal(SIGKILL);
+  TEST_ASSERT_EQUAL_INT(PROC_STATE_ZOMBIE,first.state); TEST_ASSERT_FALSE(first.exit_pending);
+  TEST_ASSERT_EQUAL_INT(7<<8,first.exit_code);
+  current=&kernel_process_info;
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_legacy_kill_preserves_status_after_blocked_syscall_unwinds);
+  RUN_TEST(test_suspended_syscall_defers_user_signals_until_unwound);
   RUN_TEST(test_condvar_broadcast_enqueues_all_waiters_once);
   RUN_TEST(test_initial_switch_frame_matches_assembly_and_c_stack_alignment);
   RUN_TEST(test_switch_to_same_process_preserves_kernel_interrupt_and_user_frame);

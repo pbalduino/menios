@@ -1,4 +1,9 @@
 #include <menios/net.h>
+#include <menios/syscall.h>
+#include <menios/syscall_user.h>
+#include <signal.h>
+#include <sys/time.h>
+#include <sys/wait.h>
 #include <arpa/inet.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -43,9 +48,107 @@ static int check_ping(int fd, uint32_t dest, unsigned payload, int expected) {
   }
   return 1;
 }
+static volatile int udp_alarm;
+static void udp_alarm_handler(int signal_number) { (void)signal_number; udp_alarm = 1; }
+static struct sockaddr_in udp_address(uint32_t ip, unsigned port) {
+  return (struct sockaddr_in){.sin_family=AF_INET,.sin_port=htons(port),.sin_addr={htonl(ip)}};
+}
+static int udp_loopback(void) {
+  int a=socket(AF_INET,SOCK_DGRAM,0), b=socket(AF_INET,SOCK_DGRAM,0);
+  CHECK(a>=0 && b>=0,"UDP socket creation");
+  struct sockaddr_in local=udp_address(0x7f000001,9901), peer=udp_address(0x7f000001,9902), source;
+  CHECK(bind(a,(void*)&local,sizeof(local))==0 && bind(b,(void*)&peer,sizeof(peer))==0,"UDP bind");
+  int collision=socket(AF_INET,SOCK_DGRAM,0);
+  CHECK(bind(collision,(void*)&local,sizeof(local))==-1 && errno==EADDRINUSE,"UDP port conflict");
+  close(collision);
+  int duplicate=dup(a); CHECK(duplicate>=0,"UDP dup"); close(a); a=duplicate;
+  CHECK(connect(a,(void*)&peer,sizeof(peer))==0,"UDP connect");
+  char buffer[32]={0}; socklen_t length=sizeof(source);
+  CHECK(getpeername(a,(void*)&source,&length)==0 && source.sin_port==peer.sin_port,"UDP peer name");
+  struct iovec out[2]={{.iov_base="abc",.iov_len=3},{.iov_base="def",.iov_len=3}};
+  struct msghdr message={.msg_iov=out,.msg_iovlen=2};
+  CHECK(sendmsg(a,&message,0)==6,"UDP sendmsg");
+  struct iovec in[2]={{.iov_base=buffer,.iov_len=2},{.iov_base=buffer+2,.iov_len=2}};
+  message=(struct msghdr){.msg_iov=in,.msg_iovlen=2,.msg_name=&source,.msg_namelen=sizeof(source)};
+  CHECK(recvmsg(b,&message,MSG_PEEK)==4 && message.msg_flags==MSG_TRUNC && !memcmp(buffer,"abcd",4),
+        "UDP peek truncation");
+  CHECK(recv(b,(void*)0xffff800000000000ull,32,0)==-1 && errno==EFAULT,"UDP invalid output");
+  CHECK(recv(b,buffer,sizeof(buffer),0)==6 && !memcmp(buffer,"abcdef",6),"UDP intact after invalid output");
+  CHECK(write(a,NULL,0)==0 && recv(b,NULL,0,0)==0,"UDP empty write");
+  CHECK(write(a,"read",4)==4 && read(b,buffer,sizeof(buffer))==4,"UDP descriptor read/write");
+  CHECK(fcntl(b,F_SETFL,O_NONBLOCK)==0,"UDP set nonblock");
+  CHECK(recv(b,buffer,sizeof(buffer),0)==-1 && errno==EAGAIN,"UDP nonblock");
+  CHECK(fcntl(b,F_SETFL,0)==0,"UDP clear nonblock");
+  struct timeval timeout={.tv_usec=30000};
+  CHECK(setsockopt(b,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout))==0,"UDP timeout option");
+  CHECK(recv(b,buffer,sizeof(buffer),0)==-1 && errno==EAGAIN,"UDP blocking timeout");
+  timeout=(struct timeval){0}; setsockopt(b,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
+  pid_t child=fork(); CHECK(child>=0,"UDP fork");
+  if(!child) { delay(50); int rc=send(a,"wake",4,0); _exit(rc==4?0:1); }
+  CHECK(recv(b,buffer,sizeof(buffer),0)==4 && !memcmp(buffer,"wake",4),"UDP blocking wake");
+  int status; CHECK(waitpid(child,&status,0)==child && WIFEXITED(status) && WEXITSTATUS(status)==0,"UDP child cleanup");
+  CHECK(signal(SIGALRM,udp_alarm_handler)!=SIG_ERR,"UDP signal handler");
+  alarm(1);
+  CHECK(recv(b,buffer,sizeof(buffer),0)==-1 && errno==EINTR && udp_alarm,"UDP signal interruption");
+  for(unsigned kill_mode=0;kill_mode<2;kill_mode++) {
+    child=fork(); CHECK(child>=0,"UDP fork blocked child");
+    if(!child) {
+      int blocked=socket(AF_INET,SOCK_DGRAM,0);
+      struct sockaddr_in bound=udp_address(0x7f000001,9910);
+      if(blocked<0 || bind(blocked,(void*)&bound,sizeof(bound))) { _exit(2); }
+      recv(blocked,buffer,sizeof(buffer),0); _exit(3);
+    }
+    delay(100);
+    CHECK((kill_mode ? __menios_syscall2(SYS_PROC_KILL,child,7<<8) : kill(child,SIGKILL))==0,"UDP kill blocked child");
+    CHECK(waitpid(child,&status,0)==child,"UDP killed child wait");
+    CHECK(kill_mode ? (WIFEXITED(status) && WEXITSTATUS(status)==7) :
+      (WIFSIGNALED(status) && WTERMSIG(status)==SIGKILL),"UDP killed child status");
+    int reclaimed=socket(AF_INET,SOCK_DGRAM,0);
+    struct sockaddr_in bound=udp_address(0x7f000001,9910);
+    CHECK(reclaimed>=0 && bind(reclaimed,(void*)&bound,sizeof(bound))==0,"UDP killed child releases port");
+    close(reclaimed);
+  }
+  struct sockaddr disconnect={.sa_family=AF_UNSPEC};
+  CHECK(connect(a,&disconnect,sizeof(disconnect))==0,"UDP disconnect");
+  CHECK(send(a,"x",1,0)==-1 && errno==EDESTADDRREQ,"UDP disconnected send");
+  close(a); close(b);
+  puts("UDP LOOPBACK PASS"); return 0;
+}
+static int udp_native(void) {
+  CHECK(udp_loopback()==0,"UDP loopback suite");
+  int control=open("/dev/netctl",O_RDWR); CHECK(control>=0,"UDP netctl");
+  uint8_t data[1472], reply[1472]; memset(data,42,sizeof(data));
+  for(unsigned i=0;i<2;i++) {
+    int fd=socket(AF_INET,SOCK_DGRAM,0); CHECK(fd>=0,"UDP external socket");
+    struct timeval timeout={.tv_sec=3};
+    CHECK(setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout))==0,"UDP RX timeout");
+    CHECK(setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout))==0,"UDP TX timeout");
+    int one=1, index=i+1;
+    CHECK(setsockopt(fd,SOL_SOCKET,SO_BROADCAST,&one,sizeof(one))==0,"UDP broadcast permission");
+    CHECK(setsockopt(fd,SOL_SOCKET,SO_BINDTOIFINDEX,&index,sizeof(index))==0,"UDP interface selection");
+    struct sockaddr_in peer=udp_address(0xffffffff,9001), local;
+    CHECK(sendto(fd,data,17,0,(void*)&peer,sizeof(peer))==17,"UDP bootstrap send");
+    CHECK(recv(fd,reply,sizeof(reply),0)==17 && !memcmp(data,reply,17),"UDP bootstrap receive");
+    net_config_t c={.interface=i,.address=0x0a00020f+(i<<8),.netmask=0xffffff00};
+    CHECK(ioctl(control,NET_CONFIG_SET,&c)==0,"UDP interface configuration");
+    peer=udp_address(0x0a000202+(i<<8),9001);
+    CHECK(connect(fd,(void*)&peer,sizeof(peer))==0,"UDP external connect");
+    socklen_t size=sizeof(local);
+    CHECK(getsockname(fd,(void*)&local,&size)==0 && ntohl(local.sin_addr.s_addr)==c.address &&
+          ntohs(local.sin_port)>=49152,"UDP selected source and ephemeral port");
+    CHECK(send(fd,NULL,0,0)==0 && recv(fd,NULL,0,0)==0,"UDP external empty datagram");
+    CHECK(send(fd,data,sizeof(data),0)==sizeof(data),"UDP external MTU send");
+    CHECK(recv(fd,reply,sizeof(reply),0)==sizeof(reply) && !memcmp(data,reply,sizeof(data)),"UDP external MTU echo");
+    CHECK(send(fd,data,1473,0)==-1 && errno==EMSGSIZE,"UDP oversized send");
+    close(fd);
+  }
+  close(control); puts("STACK PASS: UDP sockets"); return 0;
+}
+
 int main(int argc, char** argv) {
+  if(argc > 1 && !strcmp(argv[1], "udp")) { return udp_native(); }
   if(argc > 1 && !strcmp(argv[1], "sockets")) {
-    CHECK(socket(AF_INET, SOCK_DGRAM, 0) == -1 && errno == EPROTONOSUPPORT, "UDP unavailable");
+    CHECK(udp_loopback()==0,"UDP loopback without NIC");
     CHECK(socket(AF_INET, SOCK_STREAM, 0) == -1 && errno == EPROTONOSUPPORT, "TCP unavailable");
     CHECK(socket(99, SOCK_DGRAM, 0) == -1 && errno == EAFNOSUPPORT, "family validation");
     CHECK(bind(-1, NULL, 0) == -1 && errno == EBADF, "socket invalid descriptor");

@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <sys/types.h>
+#include <sys/uio.h>
 #include <sys/fcntl.h>
 #ifdef __cplusplus
 extern "C" {
@@ -18,15 +19,29 @@ struct sockaddr { sa_family_t sa_family; char sa_data[14]; };
 #define SOCK_NONBLOCK O_NONBLOCK
 #define SOCK_CLOEXEC O_CLOEXEC
 #define SOL_SOCKET 1
+#define SO_BROADCAST 6
+#define SO_BINDTOIFINDEX 62
 #define SO_TYPE 3
 #define SO_ERROR 4
 #define SO_RCVTIMEO 20
 #define SO_SNDTIMEO 21
+#define MSG_TRUNC 0x20
 #define MSG_PEEK 2
 #define MSG_DONTWAIT 0x40
 #define SHUT_RD 0
 #define SHUT_WR 1
 #define SHUT_RDWR 2
+struct msghdr {
+  void* msg_name;
+  socklen_t msg_namelen;
+  struct iovec* msg_iov;
+  size_t msg_iovlen;
+  void* msg_control;
+  size_t msg_controllen;
+  int msg_flags;
+};
+ssize_t sendmsg(int fd, const struct msghdr* message, int flags);
+ssize_t recvmsg(int fd, struct msghdr* message, int flags);
 int socket(int domain, int type, int protocol);
 int bind(int fd, const struct sockaddr* address, socklen_t length);
 int connect(int fd, const struct sockaddr* address, socklen_t length);

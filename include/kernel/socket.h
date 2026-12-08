@@ -22,6 +22,8 @@ typedef struct socket_protocol {
   void (*destroy)(socket_endpoint_t* socket);
   int (*local_address)(const struct sockaddr_in* address);
   int (*connect)(socket_endpoint_t* socket, const struct sockaddr_in* address);
+  int (*option)(socket_endpoint_t* socket, int option, bool set, int* value);
+  int (*name)(socket_endpoint_t* socket, struct sockaddr_in* address);
   int (*listen)(socket_endpoint_t* socket, int backlog);
   int (*shutdown)(socket_endpoint_t* socket, int how);
   int64_t (*send)(socket_endpoint_t*, const void*, size_t, const struct sockaddr_in*);
@@ -66,5 +68,8 @@ bool socket_get_peer(socket_endpoint_t* socket, struct sockaddr_in* peer);
 void socket_get_local(socket_endpoint_t* socket, struct sockaddr_in* local);
 int socket_queue_push(socket_endpoint_t*, const void*, size_t, const struct sockaddr_in*);
 int64_t socket_queue_pop(socket_endpoint_t*, void*, size_t, int, struct sockaddr_in*);
+int socket_wait(socket_endpoint_t*, unsigned events, uint64_t generation, uint64_t deadline);
+void socket_wake(socket_endpoint_t*, unsigned events);
+void socket_wait_poll(void);
 uint64_t socket_syscall(syscall_frame_t* frame);
 #endif
