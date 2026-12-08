@@ -1,4 +1,5 @@
 #include <menios/net.h>
+#include <arpa/inet.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <fcntl.h>
@@ -43,6 +44,25 @@ static int check_ping(int fd, uint32_t dest, unsigned payload, int expected) {
   return 1;
 }
 int main(int argc, char** argv) {
+  if(argc > 1 && !strcmp(argv[1], "sockets")) {
+    CHECK(socket(AF_INET, SOCK_DGRAM, 0) == -1 && errno == EPROTONOSUPPORT, "UDP unavailable");
+    CHECK(socket(AF_INET, SOCK_STREAM, 0) == -1 && errno == EPROTONOSUPPORT, "TCP unavailable");
+    CHECK(socket(99, SOCK_DGRAM, 0) == -1 && errno == EAFNOSUPPORT, "family validation");
+    CHECK(bind(-1, NULL, 0) == -1 && errno == EBADF, "socket invalid descriptor");
+    int regular = open("/dev/null", O_RDWR);
+    CHECK(regular >= 0, "regular open");
+    int type; socklen_t size = sizeof(type);
+    CHECK(getsockopt(regular, SOL_SOCKET, SO_TYPE, &type, &size) == -1 && errno == ENOTSOCK, "not socket");
+    CHECK(shutdown(regular, SHUT_RDWR) == -1 && errno == ENOTSOCK, "socket shutdown ABI");
+    close(regular);
+    struct in_addr address; char text[INET_ADDRSTRLEN];
+    CHECK(inet_pton(AF_INET, "192.0.2.255", &address) == 1, "inet_pton");
+    CHECK(ntohl(address.s_addr) == 0xc00002ff && ntohs(htons(1234)) == 1234, "byte order");
+    CHECK(inet_ntop(AF_INET, &address, text, sizeof(text)) && !strcmp(text, "192.0.2.255"), "inet_ntop");
+    CHECK(inet_pton(AF_INET, "256.1.2.3", &address) == 0, "invalid address");
+    puts("STACK PASS: socket ABI and libc helpers");
+    return 0;
+  }
   int fd = open("/dev/netctl", O_RDWR);
   CHECK(fd >= 0, "netctl open");
   CHECK(ioctl(fd, NET_CONFIG_SET, (void*)1) < 0 && errno == EFAULT, "invalid pointer");

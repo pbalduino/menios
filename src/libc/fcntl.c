@@ -29,7 +29,7 @@ int open(const char* path, int oflag, ...) {
 
 int fcntl(int fd, int cmd, ...) {
   uint64_t arg = 0;
-  if(cmd == F_SETFD) {
+  if(cmd == F_SETFD || cmd == F_SETFL) {
     va_list ap;
     va_start(ap, cmd);
     arg = (uint64_t)va_arg(ap, int);

@@ -66,6 +66,17 @@ extern "C" {
 #define SYS_UTIME         104
 #define SYS_SHUTDOWN      105
 #define SYS_MKNOD         106
+#define SYS_SOCKET          107
+#define SYS_BIND            108
+#define SYS_CONNECT         109
+#define SYS_LISTEN          110
+#define SYS_ACCEPT          111
+#define SYS_SOCKET_SHUTDOWN 112
+#define SYS_GETSOCKNAME     113
+#define SYS_GETPEERNAME     114
+#define SYS_SETSOCKOPT      115
+#define SYS_SENDTO          116
+#define SYS_RECVFROM        117
 
 #ifdef __cplusplus
 }

@@ -28,6 +28,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--ipv4', action='store_true')
     mode.add_argument('--loopback', action='store_true')
+    mode.add_argument('--sockets', action='store_true')
     mode.add_argument('--age', action='store_true', help='also wait for the real 60-second ARP expiry')
     parser.add_argument('--timeout', type=float, default=150)
     args = parser.parse_args()
@@ -43,9 +44,9 @@ def main():
                    '-device', 'ahci,id=ahci', '-device', 'ide-hd,drive=hd0,bus=ahci.0',
                    '-drive', f'file={args.image.resolve()},format=raw,if=none,id=hd0',
                    '-rtc', 'base=utc,clock=host']
-        if args.loopback:
+        if args.loopback or args.sockets:
             command += ['-nic', 'none']
-        for i in range(0 if args.loopback else 2):
+        for i in range(0 if args.loopback or args.sockets else 2):
             peer = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
             peer.bind(f'{directory}/host{i}')
             peers.append(peer)
@@ -95,7 +96,7 @@ def main():
                         raise RuntimeError('QEMU exited unexpectedly')
                     if not sent_command and ('[mosh] entering main loop' in text or '[mosh] main entry' in text):
                         time.sleep(2)
-                        mode = 'loopback' if args.loopback else 'ip' if args.ipv4 else 'age' if args.age else ''
+                        mode = 'sockets' if args.sockets else 'loopback' if args.loopback else 'ip' if args.ipv4 else 'age' if args.age else ''
                         line = '/bin/net_stack_check ' + mode + ' > /dev/ttyS0'
                         for ch in line:
                             key = {'/': 'slash', '_': 'shift-minus', ' ': 'spc', '>': 'shift-dot',
@@ -108,8 +109,8 @@ def main():
                         print('Waiting for real ARP cache expiry', flush=True)
                         aging = True
                     if 'STACK PASS:' in text:
-                        if args.loopback:
-                            print('PASS native loopback without NIC', flush=True)
+                        if args.loopback or args.sockets:
+                            print('PASS native socket ABI/libc' if args.sockets else 'PASS native loopback without NIC', flush=True)
                             return
                         if args.ipv4:
                             assert 'STACK IPv4 PASS' in text

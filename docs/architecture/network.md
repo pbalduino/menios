@@ -297,3 +297,80 @@ FAT32 write/read with the NIC present.
 
 - [Intel 8254x Software Developer's Manual](https://pdos.csail.mit.edu/6.1810/2024/readings/8254x_GBe_SDM.pdf): chapters 3, 13, and 14.
 - [QEMU network options](https://www.qemu.org/docs/master/system/invocation.html#network-options): explicit NIC selection and datagram backends.
+
+## Common socket infrastructure (#432)
+
+`<sys/socket.h>`, `<netinet/in.h>` and `<arpa/inet.h>` define the shared ABI.
+AF_INET addresses are 16-byte `sockaddr_in` values: 16-bit family and port,
+32-bit IPv4 address, and eight zero padding bytes. Ports and addresses are in
+network byte order (unlike the host-order `/dev/netctl` ABI). `socklen_t` is
+32 bits. `inet_pton` accepts exactly four decimal octets without leading zeroes;
+`inet_ntop` needs up to `INET_ADDRSTRLEN` (16) bytes. IPv6 returns EAFNOSUPPORT.
+
+The libc wrappers cover socket, bind, connect, listen, accept, shutdown,
+getsockname/getpeername, getsockopt/setsockopt and send[to]/recv[from]. Syscalls
+107–117 are reserved for these operations; getsockopt retains number 69.
+Socket shutdown has its own syscall and does not invoke system shutdown (105).
+No production UDP/TCP provider is registered yet: AF_INET SOCK_DGRAM/STREAM
+creation returns EPROTONOSUPPORT until #70/#433 and #434/#435 integrate them.
+Invalid families return EAFNOSUPPORT; invalid types return ESOCKTNOSUPPORT.
+
+Endpoints use `file_t` and the normal process descriptor table. `dup`/fork share
+the endpoint, flags, queues and options; final close invokes transport destruction
+once. FD_CLOEXEC remains a descriptor flag, while O_NONBLOCK is an endpoint flag
+shared by duplicates. SOCK_CLOEXEC/SOCK_NONBLOCK are accepted at creation;
+F_GETFL/F_SETFL support O_NONBLOCK on sockets. Unsupported status flags are
+rejected, and this does not introduce nonblocking behavior for other file types.
+
+The boot-time registry holds at most eight permanent protocol providers. Up to
+64 endpoints can exist, each owning eight bounded 1536-byte message slots.
+Queue insertion returns ENOBUFS when full; it never allocates in receive/IRQ
+context. Payloads exceeding the common limit return EMSGSIZE; transports impose
+their own smaller MTU or stream limits. The optional message queue preserves a
+packet on a short receive (EMSGSIZE), supports MSG_PEEK, and handles empty
+messages. Transport integrations must explicitly choose/document datagram
+truncation or stream buffering semantics rather than treating this helper as a
+complete BSD transport implementation. Generic file read/write, accept and
+transport-specific connection state machines remain in #433/#435.
+
+Binding is exclusive per provider/local address/port, with a wildcard address
+conflicting with every specific address on that port. Port zero allocates from
+49152–65535; final close releases the reservation. There is no privileged-port
+policy or SO_REUSEADDR yet. The provider validates specific local addresses;
+without that hook only wildcard binds are allowed. Automatic binding, route
+selection and connection transitions are transport responsibilities. Address
+helpers serialize shared local/peer snapshots. Protocol callbacks receive only
+kernel buffers and run outside common locks. Malformed sockaddr lengths,
+unsupported families, bad descriptors and non-socket descriptors return EINVAL,
+EAFNOSUPPORT, EBADF and ENOTSOCK respectively. User input/output mappings are
+validated before transmission, queue consumption or clearing SO_ERROR.
+
+send/receive callbacks are nonblocking attempts. EAGAIN is returned directly for
+O_NONBLOCK or MSG_DONTWAIT. Otherwise the common layer checks pending signals
+(EINTR) and the monotonic timeout (EAGAIN), then invokes the provider's wait hook.
+SO_RCVTIMEO/SO_SNDTIMEO accept timeval values from zero (infinite) through one day;
+SO_TYPE and SO_ERROR are read-only. Unknown options return ENOPROTOOPT. Unsupported
+operations/flags return EOPNOTSUPP. No polling loop or scheduler busy wait is
+installed as a substitute for a transport wait implementation.
+
+The wait hook receives the generation sampled **before** the attempt, the event
+mask and an absolute deadline. Under its waiter lock it must compare generation
+again and atomically enroll the waiter, returning immediately if it changed.
+`socket_notify` increments generation before invoking the paired wake hook.
+Wait/wake must synchronize with scheduler signal and timer wakeups; the hook
+returns EINTR or EAGAIN as appropriate. A provider without wait/wake hooks cannot
+block and returns EOPNOTSUPP after a would-block attempt. The mock tests exercise
+this contract; actual UDP/TCP scheduler integration is required in #433/#435.
+
+A receive producer must hold a file reference or a transport lifetime guarantee
+that `destroy` synchronously revokes before freeing the endpoint. Destruction
+also handles partially initialized create failures. Providers never retain
+syscall buffers after returning. Allocation/descriptor exhaustion unwinds all
+ownership; the common queue is freed with the endpoint. Protocol implementations
+must bound any additional retransmission, receive or accept queues separately.
+
+Validation: `make test-socket` exercises mock transport lifecycle, descriptor
+exhaustion, allocation failure, binding, queue bounds, memory permissions,
+nonblocking/signal/timeout behavior, libc conversion and wrapper ABI. Run
+`python3 scripts/qemu_stack_validation.py --sockets` for the real userspace ABI
+without a NIC. This complements the ARP/IPv4 modes of the same runner.

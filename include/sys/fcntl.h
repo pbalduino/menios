@@ -8,6 +8,8 @@ extern "C" {
 #define F_DUPFD   0
 #define F_GETFD   1
 #define F_SETFD   2
+#define F_GETFL   3
+#define F_SETFL   4
 
 #define FD_CLOEXEC (1u)
 
@@ -21,6 +23,7 @@ extern "C" {
 #define O_EXCL     0x0800
 #define O_DIRECTORY 0x1000
 #define O_CLOEXEC  0x2000
+#define O_NONBLOCK 0x4000
 
 int open(const char* path, int oflag, ...);
 int fcntl(int fd, int cmd, ...);

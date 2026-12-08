@@ -1,3 +1,4 @@
+#include <kernel/socket.h>
 #include <errno.h>
 #include <kernel/console.h>
 #include <kernel/file.h>
@@ -147,7 +148,6 @@ static uint64_t syscall_sigprocmask_handler(syscall_frame_t* frame);
 static uint64_t syscall_sigpending_handler(syscall_frame_t* frame);
 static uint64_t syscall_sigwaitinfo_handler(syscall_frame_t* frame);
 static uint64_t syscall_sigsuspend_handler(syscall_frame_t* frame);
-static uint64_t syscall_getsockopt_handler(syscall_frame_t* frame);
 static uint64_t syscall_proc_list_handler(syscall_frame_t* frame);
 static uint64_t syscall_ioctl_handler(syscall_frame_t* frame);
 static uint64_t syscall_shmget_handler(syscall_frame_t* frame);
@@ -760,7 +760,18 @@ void syscall_initialize(void) {
   syscall_register(SYS_SIGPENDING, syscall_sigpending_handler);
   syscall_register(SYS_SIGWAITINFO, syscall_sigwaitinfo_handler);
   syscall_register(SYS_SIGSUSPEND, syscall_sigsuspend_handler);
-  syscall_register(SYS_GETSOCKOPT, syscall_getsockopt_handler);
+  syscall_register(SYS_GETSOCKOPT, socket_syscall);
+  syscall_register(SYS_SOCKET, socket_syscall);
+  syscall_register(SYS_BIND, socket_syscall);
+  syscall_register(SYS_CONNECT, socket_syscall);
+  syscall_register(SYS_LISTEN, socket_syscall);
+  syscall_register(SYS_ACCEPT, socket_syscall);
+  syscall_register(SYS_SOCKET_SHUTDOWN, socket_syscall);
+  syscall_register(SYS_GETSOCKNAME, socket_syscall);
+  syscall_register(SYS_GETPEERNAME, socket_syscall);
+  syscall_register(SYS_SETSOCKOPT, socket_syscall);
+  syscall_register(SYS_SENDTO, socket_syscall);
+  syscall_register(SYS_RECVFROM, socket_syscall);
   syscall_register(SYS_PROC_LIST, syscall_proc_list_handler);
   syscall_register(SYS_YIELD, syscall_yield_handler);
   syscall_register(SYS_SLEEP, syscall_sleep_handler);
@@ -2994,6 +3005,12 @@ static uint64_t syscall_fcntl_handler(syscall_frame_t* frame) {
     return frame->rax;
   }
 
+  if(cmd == F_GETFL || cmd == F_SETFL) {
+    int rc = socket_file_flags(file, cmd, arg);
+    file_unref(file);
+    return (frame->rax = rc);
+  }
+
   file_unref(file);
 
   switch(cmd) {
@@ -3241,15 +3258,6 @@ static uint64_t syscall_shmctl_handler(syscall_frame_t* frame) {
 
   shm_region_unref(region);
   frame->rax = result;
-  return frame->rax;
-}
-
-static uint64_t syscall_getsockopt_handler(syscall_frame_t* frame) {
-  (void)frame;
-  if(current != NULL) {
-    current->err_no = ENOSYS;
-  }
-  frame->rax = (uint64_t)(-ENOSYS);
   return frame->rax;
 }
 

@@ -130,6 +130,7 @@ KERNEL_SRC = \
 	src/kernel/console/serial.c \
 	src/kernel/syscall/entry.c \
 	src/kernel/syscall/syscall.c \
+	src/kernel/net/socket.c \
 	src/kernel/timer/hpet.c \
 	src/kernel/timer/lapic.c \
 	src/kernel/timer/rtc.c \
@@ -279,7 +280,9 @@ USERLIBC_SOURCES = \
 	src/libc/time.c \
 	src/libc/signal.c \
 	src/libc/unistd.c \
-	src/libc/stat.c
+	src/libc/stat.c \
+	src/libc/inet.c \
+	src/libc/socket.c
 
 CRT_SOURCES = user/crt/crt0.S
 
@@ -940,7 +943,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-irq-entry test-heap-lifecycle test-arena-retirement test-net
+	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -956,6 +959,7 @@ endif
 		src/kernel/drivers/net/netdev.c \
 		src/kernel/fs/devfs/devfs.c \
 		src/kernel/syscall/syscall.c \
+		src/kernel/net/socket.c \
 		src/kernel/syscall/entry.c \
 			src/kernel/mem/pmm.c \
 			src/kernel/console/vprintk.c \
@@ -992,6 +996,7 @@ endif
 		src/kernel/fs/tmpfs/tmpfs.c \
 		src/kernel/fs/devfs/devfs.c \
 		src/kernel/syscall/syscall.c \
+		src/kernel/net/socket.c \
 			src/kernel/syscall/entry.c \
 		src/kernel/mem/pmm.c \
 		src/kernel/console/vprintk.c \
@@ -1028,6 +1033,7 @@ endif
 		src/kernel/fs/tmpfs/tmpfs.c \
 	src/kernel/fs/devfs/devfs.c \
 		src/kernel/syscall/syscall.c \
+		src/kernel/net/socket.c \
 			src/kernel/syscall/entry.c \
 		src/kernel/mem/pmm.c \
 		src/kernel/console/vprintk.c \
@@ -1064,6 +1070,7 @@ src/libc/errno.c \
 		src/kernel/fs/tmpfs/tmpfs.c \
 	src/kernel/fs/devfs/devfs.c \
 		src/kernel/syscall/syscall.c \
+		src/kernel/net/socket.c \
 			src/kernel/syscall/entry.c \
 		src/kernel/mem/pmm.c \
 		src/kernel/console/vprintk.c \
@@ -1100,6 +1107,7 @@ src/libc/errno.c \
 		src/kernel/fs/tmpfs/tmpfs.c \
 	src/kernel/fs/devfs/devfs.c \
 		src/kernel/syscall/syscall.c \
+		src/kernel/net/socket.c \
 			src/kernel/syscall/entry.c \
 		src/kernel/mem/pmm.c \
 		src/kernel/console/vprintk.c \
@@ -1136,6 +1144,7 @@ src/libc/errno.c \
 		src/kernel/fs/tmpfs/tmpfs.c \
 		src/kernel/fs/devfs/devfs.c \
 		src/kernel/syscall/syscall.c \
+		src/kernel/net/socket.c \
 			src/kernel/syscall/entry.c \
 		src/kernel/mem/pmm.c \
 		src/kernel/console/vprintk.c \
@@ -1182,6 +1191,7 @@ src/libc/errno.c \
 		src/kernel/fs/tmpfs/tmpfs.c \
 	src/kernel/fs/devfs/devfs.c \
 		src/kernel/syscall/syscall.c \
+		src/kernel/net/socket.c \
 			src/kernel/syscall/entry.c \
 		src/kernel/mem/pmm.c \
 		src/kernel/console/vprintk.c \
@@ -1219,6 +1229,7 @@ src/libc/errno.c \
 		src/kernel/fs/tmpfs/tmpfs.c \
 	src/kernel/fs/devfs/devfs.c \
 		src/kernel/syscall/syscall.c \
+		src/kernel/net/socket.c \
 			src/kernel/syscall/entry.c \
 		src/kernel/mem/pmm.c \
 		src/kernel/console/vprintk.c \
@@ -1547,4 +1558,20 @@ ifeq ($(OS_NAME),linux)
 	$(BUILD_DIR)/test/test_net_stack
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-net"
+endif
+
+.PHONY: test-socket
+test-socket:
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		-ffunction-sections -fdata-sections test/test_socket.c test/unity.c -Wl,--gc-sections \
+		-o $(BUILD_DIR)/test/test_socket
+	$(BUILD_DIR)/test/test_socket
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		test/test_inet.c src/libc/inet.c src/libc/socket.c src/libc/fcntl.c src/libc/errno.c test/unity.c \
+		-o $(BUILD_DIR)/test/test_inet
+	$(BUILD_DIR)/test/test_inet
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-socket"
 endif

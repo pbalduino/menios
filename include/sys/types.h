@@ -5,6 +5,7 @@
 extern "C" {
 #endif
 
+typedef long ssize_t;
 typedef long long int useconds_t;
 typedef long long int time_t;
 typedef int pid_t;
