@@ -6,6 +6,17 @@
 #include "../src/kernel/drivers/net/netdev.c"
 #include "../src/kernel/drivers/net/e1000.c"
 
+static int device_error;
+int char_device_register(char_device_t* device) {
+  device->dev = 0x100;
+  return device_error;
+}
+file_t* file_create(const file_ops_t* ops, void* data, uint32_t mode) {
+  file_t* file = malloc(sizeof(*file));
+  if(file) { *file = (file_t){.ops = ops, .private_data = data, .mode = mode, .refcount = 1}; }
+  return file;
+}
+
 static uint32_t registers[E1000_MMIO_SIZE / 4];
 static uint32_t pci_bar, pci_command, pci_irq;
 static unsigned pci_writes, allocations, releases, fail_allocation;
@@ -118,6 +129,7 @@ void setUp(void) {
   pci_irq = 0x010b;
   pci_writes = allocations = releases = fail_allocation = 0;
   register_error = 0;
+  device_error = 0;
   irq_registrations = irq_removals = 0;
   installed_handler = NULL;
   installed_context = NULL;
@@ -408,8 +420,63 @@ static void test_invalid_transmit_sizes_do_not_publish_descriptors(void) {
   TEST_ASSERT_EQUAL_UINT(0, registers[E1000_TDT / 4]);
 }
 
+static void test_devfs_failure_unwinds_driver_registration(void) {
+  device_error = -EEXIST;
+  TEST_ASSERT_EQUAL_INT(-EEXIST, e1000_pci_probe(&location, E1000_PCI_ID));
+  TEST_ASSERT_EQUAL_UINT(0, netdev_count());
+  TEST_ASSERT_EQUAL_UINT(4, releases);
+  TEST_ASSERT_EQUAL_UINT(1, irq_removals);
+  device_error = 0;
+  probe();
+  TEST_ASSERT_EQUAL_STRING("eth0", netdev_get(0)->name);
+}
+
+static void test_packet_files_share_queue_and_respect_open_modes(void) {
+  e1000_t* nic = probe();
+  file_t *reader, *writer;
+  TEST_ASSERT_EQUAL_INT(0, nic->net.device.open(&nic->net.device, O_RDONLY, &reader));
+  TEST_ASSERT_EQUAL_INT(0, nic->net.device.open(&nic->net.device, O_WRONLY, &writer));
+  TEST_ASSERT_EQUAL_UINT(FILE_MODE_READ, reader->mode);
+  TEST_ASSERT_EQUAL_UINT(FILE_MODE_WRITE, writer->mode);
+  struct stat st;
+  reader->ops->stat(reader, &st);
+  TEST_ASSERT_TRUE(S_ISCHR(st.st_mode));
+  TEST_ASSERT_EQUAL_UINT(nic->net.device.dev, st.st_rdev);
+  uint8_t data[1514] = {0};
+  TEST_ASSERT_EQUAL_INT(-EAGAIN, reader->ops->read(reader, data, sizeof(data)));
+  rx_packet(nic, 60, 3, 0, 42);
+  TEST_ASSERT_EQUAL_INT(-EMSGSIZE, reader->ops->read(reader, data, 59));
+  TEST_ASSERT_EQUAL_INT(60, reader->ops->read(reader, data, sizeof(data)));
+  TEST_ASSERT_EQUAL_INT(42, data[0]);
+  TEST_ASSERT_EQUAL_INT(-EAGAIN, reader->ops->read(reader, data, sizeof(data)));
+  TEST_ASSERT_EQUAL_INT(60, writer->ops->write(writer, data, 60));
+  TEST_ASSERT_EQUAL_INT(0, writer->ops->write(writer, data, 0));
+  free(reader); free(writer);
+  TEST_ASSERT_TRUE(nic->net.running);
+}
+
+static void test_multiple_interfaces_and_capacity(void) {
+  static netdev_t extra[NETDEV_MAX_DEVICES + 1];
+  memset(extra, 0, sizeof(extra));
+  for(unsigned i=0; i<NETDEV_MAX_DEVICES; i++) {
+    extra[i].ops = &e1000_ops;
+    extra[i].mac[0] = 2;
+    TEST_ASSERT_EQUAL_INT(0, netdev_register(&extra[i]));
+    TEST_ASSERT_EQUAL_CHAR('0'+i, extra[i].name[3]);
+    TEST_ASSERT_EQUAL_PTR(&extra[i], netdev_get(i));
+    TEST_ASSERT_EQUAL_INT(-EEXIST, netdev_register(&extra[i]));
+  }
+  extra[4].ops = &e1000_ops;
+  extra[4].mac[0] = 2;
+  TEST_ASSERT_EQUAL_INT(-ENOSPC, netdev_register(&extra[4]));
+  TEST_ASSERT_EQUAL_UINT(NETDEV_MAX_DEVICES, netdev_count());
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_multiple_interfaces_and_capacity);
+  RUN_TEST(test_devfs_failure_unwinds_driver_registration);
+  RUN_TEST(test_packet_files_share_queue_and_respect_open_modes);
   RUN_TEST(test_probe_detects_only_supported_model);
   RUN_TEST(test_probe_initializes_mac_dma_irq_and_interface);
   RUN_TEST(test_bad_bar_and_irq_are_rejected_before_dma);

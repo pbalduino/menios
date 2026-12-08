@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <kernel/spinlock.h>
+#include <kernel/fs/devfs/devfs.h>
 
 #define NETDEV_MAX_DEVICES 4
 #define NETDEV_FRAME_MAX 1514  // Ethernet header + MTU 1500; hardware supplies/removes FCS.
@@ -25,6 +26,7 @@ typedef struct {
 } netdev_ops_t;
 
 struct netdev {
+  char_device_t device;
   char name[8];
   uint8_t mac[6];
   bool link_up;

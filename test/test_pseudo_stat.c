@@ -105,6 +105,30 @@ void test_procfs_reports_network_presence_link_and_counters(void) {
   TEST_ASSERT_NOT_NULL(strstr(buffer, "eth0 02:00:00:00:00:01 yes up 7 0 0 0 0 9 "));
   file_unref(file);
 
+  TEST_ASSERT_TRUE(devfs_mount());
+  file_t *reader, *writer, *second;
+  TEST_ASSERT_EQUAL_INT(0, vfs_open("/dev/eth0", O_RDONLY, &reader));
+  TEST_ASSERT_EQUAL_INT(0, vfs_open("/dev/eth0", O_WRONLY, &writer));
+  TEST_ASSERT_EQUAL_INT(0, vfs_open("/dev/eth0", O_RDONLY, &second));
+  TEST_ASSERT_EQUAL_INT(-EBADF, file_write(reader, buffer, 60));
+  TEST_ASSERT_EQUAL_INT(-EBADF, file_read(writer, buffer, 60));
+  TEST_ASSERT_EQUAL_INT(-ESPIPE, file_seek(reader, 0, 0));
+  TEST_ASSERT_EQUAL_INT(-EMSGSIZE, file_write(writer, buffer, 1515));
+  TEST_ASSERT_EQUAL_INT(-EOPNOTSUPP, file_write(writer, buffer, 60));
+  struct stat st;
+  TEST_ASSERT_EQUAL_INT(0, reader->ops->stat(reader, &st));
+  TEST_ASSERT_TRUE(S_ISCHR(st.st_mode));
+  TEST_ASSERT_EQUAL_UINT(dev.device.dev, st.st_rdev);
+  uint64_t flags = netdev_lock(&dev);
+  netdev_rx_enqueue_locked(&dev, "abcdefghijklmn", 14);
+  netdev_unlock(&dev, flags);
+  TEST_ASSERT_EQUAL_INT(-EMSGSIZE, file_read(reader, buffer, 13));
+  TEST_ASSERT_EQUAL_INT(14, file_read(second, buffer, sizeof(buffer)));
+  TEST_ASSERT_EQUAL_MEMORY("abcdefghijklmn", buffer, 14);
+  TEST_ASSERT_EQUAL_INT(-EAGAIN, file_read(reader, buffer, sizeof(buffer)));
+  file_unref(reader); file_unref(writer); file_unref(second);
+  TEST_ASSERT_TRUE(dev.running);
+
   dev.link_up = false;
   memset(buffer, 0, sizeof(buffer));
   TEST_ASSERT_EQUAL_INT(0, vfs_open("/proc/netdev", O_RDONLY, &file));

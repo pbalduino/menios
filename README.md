@@ -124,7 +124,7 @@ See [issue #191 (CLOSED)](https://github.com/pbalduino/menios/issues/191) for th
 ## Ethernet driver
 
 `make run` includes an Intel e1000 (82540EM) virtual NIC. PCI detection registers
-it as `eth0`; run `cat /proc/netdev` to inspect its MAC, link state, and I/O
+it as `eth0` with raw packet I/O through `/dev/eth0`; run `cat /proc/netdev` to inspect its MAC, link state, and I/O
 counters. This provides Ethernet frame I/O; IP protocols and sockets are future
 work. See [network architecture and validation](docs/architecture/network.md).
 

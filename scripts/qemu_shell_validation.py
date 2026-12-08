@@ -142,7 +142,7 @@ def main():
                     if set(proc) != {"meminfo", "heapinfo", "heap_profile", "devices", "netdev"}:
                         raise AssertionError(f"Unexpected procfs entries: {proc}")
                     dev = listing("/dev", "dev")
-                    if not {"zero", "null", "tty0"}.issubset(dev) or {"tmp/", "dev/", "proc/"}.intersection(dev):
+                    if not {"zero", "null", "tty0", "eth0"}.issubset(dev) or {"tmp/", "dev/", "proc/"}.intersection(dev):
                         raise AssertionError(f"Unexpected devfs entries: {dev}")
                     capture("listings")
                     qmp("quit")

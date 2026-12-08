@@ -30,6 +30,50 @@ This is the Ethernet foundation for a future network stack. There is no ARP,
 IP, DHCP, TCP/UDP, socket API, or ping command yet. A link marked `up` does not
 mean that the guest has an IP address or Internet access.
 
+## Raw Ethernet devices
+
+Each registered interface also publishes `/dev/ethN` through devfs. Nodes exist
+only for successfully initialized supported devices; disconnecting the link
+keeps the node present. Registration failure rolls back the network registration
+and the driver's IRQ/DMA allocations. Device storage remains resident until
+shutdown, including while descriptors are open.
+
+Open with `O_RDONLY`, `O_WRONLY`, or `O_RDWR`. All operations are nonblocking,
+regardless of `O_NONBLOCK`:
+
+- `read` returns one complete Ethernet frame without FCS. An empty queue returns
+  `EAGAIN`; an insufficient buffer returns `EMSGSIZE` without consuming the frame.
+- `write` accepts one 14–1514-byte frame without FCS and returns the original
+  length when queued, never a partial frame. Short frames are padded by the
+  driver. Full queues return `EAGAIN`, disconnected interfaces `ENETDOWN`, and
+  stalled transmission `ETIMEDOUT`.
+- Zero-length operations return zero. Invalid/unwritable user buffers return
+  `EFAULT`; destinations are validated before dequeueing. Packet file operations
+  use a single bounded bounce buffer instead of the generic stream chunk loop.
+- Multiple opens share the interface RX queue: a frame is delivered to one reader
+  only. Closing a descriptor does not shut down the NIC.
+- `stat`/`fstat` report a character device and its dynamically allocated device
+  number. Seeking returns `ESPIPE`; no network-specific ioctls are introduced.
+
+This is binary packet I/O, not a text status endpoint. Use `/proc/netdev` for
+status. A future kernel protocol stack must coordinate RX ownership with these
+raw readers; no packet fan-out, hotplug, or multiuser authorization is provided.
+
+To validate actual userspace syscalls with the local Ethernet peer:
+
+```sh
+make build
+python3 scripts/qemu_net_validation.py --userspace --cpus 2
+python3 scripts/qemu_net_validation.py --userspace --mode absent
+python3 scripts/qemu_net_validation.py --userspace --mode unsupported
+```
+
+The runner launches `/bin/net_check` from Mosh, exchanges 192 frames, checks
+metadata and rejected TX requests, and verifies invalid, read-only, and short
+RX buffers do not consume packets. This mode uses the normal kernel image
+(`NET_SELFTEST=0`); the diagnostic program expects the runner's fixed guest MAC
+and Ethernet peer. Absent/unsupported modes require `open` to return `ENOENT`.
+
 ## Driver and ownership
 
 - `src/kernel/drivers/net/e1000.c` validates BAR0, checks its size and existing

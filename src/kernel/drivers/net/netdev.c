@@ -2,6 +2,8 @@
 #include <kernel/kernel.h>
 #include <errno.h>
 #include <string.h>
+#include <kernel/file.h>
+#include <sys/fcntl.h>
 
 static netdev_t* devices[NETDEV_MAX_DEVICES];
 static size_t device_count;
@@ -28,6 +30,46 @@ bool netdev_valid_mac(const uint8_t mac[6]) {
   return any != 0;
 }
 
+static int64_t netdev_file_read(file_t* file, void* buffer, size_t capacity) {
+  if(capacity == 0) { return 0; }
+  size_t length;
+  int result = netdev_receive(file->private_data, buffer, capacity, &length);
+  return result ? result : (int64_t)length;
+}
+
+static int64_t netdev_file_write(file_t* file, const void* buffer, size_t length) {
+  if(length == 0) { return 0; }
+  int result = netdev_transmit(file->private_data, buffer, length);
+  return result ? result : (int64_t)length;
+}
+
+static int netdev_file_stat(file_t* file, struct stat* out) {
+  netdev_t* dev = file->private_data;
+  memset(out, 0, sizeof(*out));
+  out->st_mode = S_IFCHR | 0666;
+  out->st_nlink = 1;
+  out->st_rdev = dev->device.dev;
+  out->st_blksize = NETDEV_FRAME_MAX;
+  return 0;
+}
+
+static const file_ops_t netdev_file_ops = {
+  .packet_max = NETDEV_FRAME_MAX,
+  .read = netdev_file_read, .write = netdev_file_write, .stat = netdev_file_stat,
+};
+
+static int netdev_device_open(char_device_t* device, int flags, file_t** out) {
+  unsigned mode;
+  switch(flags & O_ACCMODE) {
+    case O_RDONLY: mode = FILE_MODE_READ; break;
+    case O_WRONLY: mode = FILE_MODE_WRITE; break;
+    case O_RDWR: mode = FILE_MODE_READ | FILE_MODE_WRITE; break;
+    default: return -EINVAL;
+  }
+  *out = file_create(&netdev_file_ops, device->driver_data, mode);
+  return *out ? 0 : -ENOMEM;
+}
+
 int netdev_register(netdev_t* dev) {
   if(dev == NULL || dev->ops == NULL || dev->ops->transmit == NULL || !netdev_valid_mac(dev->mac)) {
     return -EINVAL;
@@ -42,6 +84,12 @@ int netdev_register(netdev_t* dev) {
   }
   memcpy(dev->name, "eth0", 5);
   dev->name[3] += (char)device_count;
+  dev->device = (char_device_t){.name = dev->name, .access_mode = FILE_MODE_READ | FILE_MODE_WRITE,
+    .open = netdev_device_open, .driver_data = dev, .minor_count = 1};
+  int result = char_device_register(&dev->device);
+  if(result != 0) {
+    return result;
+  }
   devices[device_count++] = dev;
   return 0;
 }

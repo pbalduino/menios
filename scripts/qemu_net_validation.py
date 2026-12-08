@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Validate real e1000 DMA/IRQ packet I/O against a local Ethernet peer.
 
-Build with NET_SELFTEST=1 first. Uses a disposable disk
+Build with NET_SELFTEST=1 first, or use a normal build with --userspace.
+Uses a disposable disk
 snapshot and Unix datagram sockets, without root, TAP, or external networking.
 """
 import argparse
@@ -16,6 +17,7 @@ import time
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--userspace', action='store_true')
     parser.add_argument('--image', type=Path, default=Path('menios.hdd'))
     parser.add_argument('--qemu', default='qemu-system-x86_64')
     parser.add_argument('--cpus', type=int, choices=(1, 2), default=1)
@@ -23,6 +25,8 @@ def main():
     parser.add_argument('--timeout', type=float, default=90)
     parser.add_argument('--artifacts', type=Path)
     args = parser.parse_args()
+    if args.userspace and args.mode == 'no-reply':
+        parser.error('--mode no-reply requires the kernel self-test')
     out = (args.artifacts or Path(tempfile.mkdtemp(prefix='menios-net-'))).resolve()
     out.mkdir(parents=True, exist_ok=True)
     serial = out / 'serial.log'
@@ -74,6 +78,7 @@ def main():
                                 raise RuntimeError(response['error'])
 
                     qmp('qmp_capabilities')
+                    user_started = False
                     packets = 0
                     link_changed = False
                     while time.monotonic() - start < args.timeout:
@@ -83,9 +88,25 @@ def main():
                         if re.search(r'Page fault caught|User page fault|General protection|panic|System halted', text, re.I):
                             raise AssertionError('Guest fault; see serial.log')
                         booted = '[mosh] entering main loop' in text or '[mosh] main entry' in text
-                        if args.mode in ('absent', 'unsupported') and booted:
+                        if args.userspace and booted and not user_started:
+                            time.sleep(2)
+                            command = '/bin/net_check' + (' absent' if args.mode in ('absent', 'unsupported') else '')
+                            for ch in command + ' > /dev/ttyS0':
+                                key = {'/':'slash','_':'shift-minus',' ':'spc','>':'shift-dot','S':'shift-s'}.get(ch,ch)
+                                qmp('human-monitor-command', {'command-line': f'sendkey {key} 40'})
+                                time.sleep(.08)
+                            qmp('human-monitor-command', {'command-line':'sendkey ret 40'})
+                            user_started = True
+                        if args.userspace and 'NETUSER FAIL:' in text:
+                            raise AssertionError('Userspace packet test failed; see serial.log')
+                        if args.userspace and 'NETUSER PASS:' in text:
+                            assert packets == 192
+                            print('PASS 192 userspace round trips including EFAULT/EMSGSIZE preservation', flush=True)
+                            return
+                        if args.mode in ('absent', 'unsupported') and booted and (not args.userspace or 'NETUSER ABSENT PASS' in text):
                             assert 'net: 0 interface(s) initialized' in text
-                            assert 'NETTEST FAIL: no interface' in text
+                            if not args.userspace:
+                                assert 'NETTEST FAIL: no interface' in text
                             if args.mode == 'unsupported':
                                 assert '(8086:10d3) network controller: no compatible driver' in text
                             else:
@@ -110,7 +131,7 @@ def main():
                         except socket.timeout:
                             continue
                         assert data[:6] == bytes.fromhex('020000000001')
-                        assert data[6:12] == bytes.fromhex('020000000002')
+                        assert data[6:12] == bytes.fromhex('525400123456' if args.userspace else '020000000002')
                         assert data[12:14] == b'\x88\xb5'
                         assert data[14] == packets
                         expected_length = (60, 512, 1514)[packets % 3]

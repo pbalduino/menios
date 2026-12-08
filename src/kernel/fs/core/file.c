@@ -351,6 +351,56 @@ void file_unref(file_t* file) {
   }
 }
 
+static int64_t file_packet_io(file_t* file, void* buffer, size_t length, bool writing) {
+  size_t capacity = file->ops->packet_max;
+  if(length == 0) {
+    return 0;
+  }
+  if(writing && length > capacity) {
+    return -EMSGSIZE;
+  }
+  size_t request = length < capacity ? length : capacity;
+  bool user = current != NULL && current->user_mode;
+  if(user && (!buffer || (uintptr_t)buffer >= (1ull << 47) ||
+     request > (1ull << 47) - (uintptr_t)buffer ||
+     !proc_user_touch_range(current, (virt_addr_t)buffer, request, !writing))) {
+    return -EFAULT;
+  }
+  if(user) {
+    uintptr_t start = (uintptr_t)buffer;
+    for(size_t offset = 0; offset < request;) {
+      pml4_walk_result_t walk = pmm_walk_address(current->address_space_root, start + offset);
+      if(!walk.pml4_entry || !walk.pdpt_entry || !walk.pd_entry || !walk.pt_entry ||
+         !walk.pml4_entry->user || !walk.pdpt_entry->user || !walk.pd_entry->user || !walk.pt_entry->user ||
+         (!writing && (!walk.pml4_entry->writable || !walk.pdpt_entry->writable ||
+                       !walk.pd_entry->writable || !walk.pt_entry->writable))) {
+        return -EFAULT;
+      }
+      size_t step = PAGE_SIZE - ((start + offset) & (PAGE_SIZE - 1));
+      offset += step < request - offset ? step : request - offset;
+    }
+  }
+  if(!user) {
+    return writing ? file->ops->write(file, buffer, length) : file->ops->read(file, buffer, length);
+  }
+  void* bounce = kmalloc(request);
+  if(!bounce) {
+    return -ENOMEM;
+  }
+  int64_t result;
+  if(writing) {
+    result = proc_user_copy_in(current, bounce, (virt_addr_t)buffer, request)
+      ? file->ops->write(file, bounce, request) : -EFAULT;
+  } else {
+    result = file->ops->read(file, bounce, request);
+    if(result > 0 && !proc_user_copy_out(current, (virt_addr_t)buffer, bounce, (size_t)result)) {
+      result = -EFAULT;
+    }
+  }
+  kfree(bounce);
+  return result;
+}
+
 int64_t file_read(file_t* file, void* buffer, size_t length) {
   if(file == NULL) {
     set_errno(EINVAL);
@@ -375,7 +425,9 @@ int64_t file_read(file_t* file, void* buffer, size_t length) {
     return -EBADF;
   }
   int64_t result;
-  if(buffer_needs_user_copy(buffer, length)) {
+  if(file->ops->packet_max) {
+    result = file_packet_io(file, buffer, length, false);
+  } else if(buffer_needs_user_copy(buffer, length)) {
     result = file_user_read(file, buffer, length);
   } else {
     result = file->ops->read(file, buffer, length);
@@ -389,6 +441,11 @@ int64_t file_read(file_t* file, void* buffer, size_t length) {
 }
 
 int64_t file_write(file_t* file, const void* buffer, size_t length) {
+  if(file && file->ops && file->ops->packet_max && length == 0) { return 0; }
+  if(file && file->ops && file->ops->packet_max && buffer == NULL) {
+    set_errno(EFAULT);
+    return -EFAULT;
+  }
   if(file == NULL || buffer == NULL) {
     set_errno(EINVAL);
     return -EINVAL;
@@ -398,7 +455,9 @@ int64_t file_write(file_t* file, const void* buffer, size_t length) {
     return -EBADF;
   }
   int64_t result;
-  if(buffer_needs_user_copy(buffer, length)) {
+  if(file->ops->packet_max) {
+    result = file_packet_io(file, (void*)buffer, length, true);
+  } else if(buffer_needs_user_copy(buffer, length)) {
     result = file_user_write(file, buffer, length);
   } else {
     result = file->ops->write(file, buffer, length);

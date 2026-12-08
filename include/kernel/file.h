@@ -27,6 +27,7 @@ typedef struct file_mmap_result_t {
 } file_mmap_result_t;
 
 typedef struct file_ops_t {
+  size_t packet_max; // Nonzero: one read/write is one packet, never chunked.
   int64_t (*read)(file_t* file, void* buffer, size_t length);
   int64_t (*write)(file_t* file, const void* buffer, size_t length);
   int (*close)(file_t* file);
