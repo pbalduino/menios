@@ -893,6 +893,13 @@ uint64_t fb_pitch() {
   return framebuffer->pitch;
 }
 
+void fb_console_size(unsigned short* rows, unsigned short* cols) {
+  if(visible_rows && visible_cols) {
+    *rows = (unsigned short)visible_rows;
+    *cols = (unsigned short)visible_cols;
+  }
+}
+
 void fb_get_geometry(framebuffer_geometry_t* out) {
   if(out == NULL || framebuffer == NULL) {
     return;

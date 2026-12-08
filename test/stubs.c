@@ -909,3 +909,8 @@ int __attribute__((weak)) heap_profile_snapshot(menios_alloc_profile_t* summary,
   memset(summary, 0, sizeof(*summary));
   return 0;
 }
+
+void fb_console_size(unsigned short* rows, unsigned short* cols) {
+  *rows = 25;
+  *cols = 80;
+}

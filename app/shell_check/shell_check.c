@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -60,6 +61,50 @@ static int exec_signals(int child) {
   int status;
   if(waitpid(pid, &status, 0) != pid) { return 1; }
   return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+}
+
+/* Probe ownership through the actual editor, signal delivery and scheduler. */
+static int wait_editor_claim(void) {
+  for(int tries = 0; tries < 100; tries++) {
+    if(ioctl(0, MENIOS_TTY_CLAIM, NULL) < 0) { return errno == EBUSY ? 0 : -1; }
+    ioctl(0, MENIOS_TTY_RELEASE, NULL);
+    usleep(100000);
+  }
+  return -1;
+}
+
+static int moe_signals(void) {
+  for(int pass = 0; pass < 3; pass++) {
+    pid_t pid = fork();
+    if(pid < 0) { return 1; }
+    if(pid == 0) {
+      char* args[] = { "/bin/moe", "/home/moetest", NULL };
+      char* env[] = { "PATH=/bin", NULL };
+      execve(args[0], args, env);
+      _exit(127);
+    }
+    int status = 0, failed = wait_editor_claim();
+    if(!failed && pass < 2) {
+      failed = kill(pid, pass == 0 ? SIGTSTP : SIGSTOP);
+      if(!failed) {
+        failed = waitpid(pid, &status, WUNTRACED) != pid || !WIFSTOPPED(status);
+      }
+      if(!failed) {
+        failed = ioctl(0, MENIOS_TTY_CLAIM, NULL);
+        ioctl(0, MENIOS_TTY_RELEASE, NULL);
+      }
+      if(!failed) { failed = kill(pid, SIGCONT); }
+      if(!failed) { failed = wait_editor_claim(); }
+    }
+    kill(pid, failed || pass == 2 ? SIGKILL : SIGTERM);
+    if(waitpid(pid, &status, 0) != pid) { failed = 1; }
+    if(!failed && pass < 2 && (!WIFEXITED(status) || WEXITSTATUS(status) != 128 + SIGTERM)) { failed = 1; }
+    if(ioctl(0, MENIOS_TTY_CLAIM, NULL) < 0) { failed = 1; }
+    ioctl(0, MENIOS_TTY_RELEASE, NULL);
+    if(failed) { fprintf(stderr, "moe signals FAILED: pass %d\n", pass); return 1; }
+  }
+  puts("MOE SIGNALS PASS");
+  return 0;
 }
 
 static int kill_utility(void) {
@@ -189,6 +234,7 @@ int main(int argc, char** argv) {
   if(!strcmp(argv[1], "absent") && argc == 3) { return getenv(argv[2]) != NULL; }
   if(!strcmp(argv[1], "kill-utility")) { return kill_utility(); }
   if(!strcmp(argv[1], "devices")) { return devices(); }
+  if(!strcmp(argv[1], "moe-signals")) { return moe_signals(); }
   if(!strcmp(argv[1], "exec-signals")) { return exec_signals(0); }
   if(!strcmp(argv[1], "exec-child")) { return exec_signals(1); }
   if(!strcmp(argv[1], "streams")) { puts("stdout-marker"); fputs("stderr-marker\n", stderr); return 0; }

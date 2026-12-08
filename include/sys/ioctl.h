@@ -50,6 +50,11 @@ typedef struct winsize {
 } winsize_t;
 
 #define TIOCGWINSZ _IOR('t', 104, struct winsize)
+/* meniOS raw-console reservation, owned by the calling process until release,
+ * stop, exec or exit. Other readers/pollers leave the input queue untouched. */
+#define MENIOS_TTY_CLAIM _IO('t', 120)
+#define MENIOS_TTY_RELEASE _IO('t', 121)
+
 #define TIOCSWINSZ _IOW('t', 103, struct winsize)
 
 int ioctl(int fd, unsigned long request, ...);

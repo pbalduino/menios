@@ -71,10 +71,44 @@ void test_ioctl_invalid_fd_returns_ebadf(void) {
   TEST_ASSERT_EQUAL_UINT64((uint64_t)(-EBADF), rc);
 }
 
+void test_tty_reservation_preserves_input_and_releases_on_exit_or_exec(void) {
+  proc_state.pid = 10;
+  int fd = install_tty_fd();
+  TEST_ASSERT_EQUAL_UINT64(0, dispatch_syscall(SYS_IOCTL, fd, MENIOS_TTY_CLAIM, 0));
+  stdin_enqueue_char(26);
+  proc_info_t other;
+  memset(&other, 0, sizeof(other));
+  other.pid = 11;
+  current = &other;
+  uint8_t ch = 0;
+  TEST_ASSERT_FALSE(stdin_try_pop(&ch));
+  file_t* tty = file_create_tty_console_file();
+  TEST_ASSERT_EQUAL_INT(-EBUSY, file_ioctl(tty, MENIOS_TTY_CLAIM, NULL));
+  TEST_ASSERT_EQUAL_INT(0, file_ioctl(tty, MENIOS_TTY_RELEASE, NULL));
+  TEST_ASSERT_FALSE(stdin_try_pop(&ch));
+  current = &proc_state;
+  TEST_ASSERT_TRUE(stdin_try_pop(&ch));
+  TEST_ASSERT_EQUAL_UINT8(26, ch);
+  stdin_enqueue_char(19);
+  proc_file_table_prepare_exec(&proc_state);
+  current = &other;
+  TEST_ASSERT_TRUE(stdin_try_pop(&ch));
+  TEST_ASSERT_EQUAL_UINT8(19, ch);
+  current = &proc_state;
+  TEST_ASSERT_EQUAL_INT(0, file_ioctl(tty, MENIOS_TTY_CLAIM, NULL));
+  proc_file_table_cleanup(&proc_state);
+  current = &other;
+  TEST_ASSERT_EQUAL_INT(0, file_ioctl(tty, MENIOS_TTY_CLAIM, NULL));
+  proc_file_table_cleanup(&other);
+  file_unref(tty);
+  current = &proc_state;
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_ioctl_tty_get_winsize_returns_default);
   RUN_TEST(test_ioctl_tty_unknown_command_returns_enotty);
   RUN_TEST(test_ioctl_invalid_fd_returns_ebadf);
+  RUN_TEST(test_tty_reservation_preserves_input_and_releases_on_exit_or_exec);
   return UNITY_END();
 }

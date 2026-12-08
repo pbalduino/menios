@@ -63,6 +63,7 @@ typedef struct file_descriptor_entry_t {
 #define FD_FLAG_CLOEXEC  (1u << 0)
 
 void file_system_initialize(void);
+void stdin_release_owner(uint32_t pid);
 file_t* file_create(const file_ops_t* ops, void* private_data, uint32_t mode);
 void file_ref(file_t* file);
 void file_unref(file_t* file);

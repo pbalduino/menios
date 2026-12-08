@@ -48,6 +48,7 @@ uint64_t fb_height();
 uint64_t fb_mode_count();
 uint64_t fb_pitch();
 uint64_t fb_width();
+void fb_console_size(unsigned short* rows, unsigned short* cols);
 void fb_get_geometry(framebuffer_geometry_t* out);
 phys_addr_t fb_physical_address(void);
 phys_addr_t fb_backbuffer_physical(void);

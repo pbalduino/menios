@@ -52,6 +52,7 @@ static file_t* serial_stderr_file = NULL;
 static file_t* stdin_stream_file  = NULL;
 
 #define STDIN_BUFFER_SIZE 256
+static uint32_t stdin_owner;
 
 typedef struct stdin_ring_buffer_t {
   spinlock_t lock;
@@ -235,7 +236,8 @@ static inline void stdin_buffer_initialize(void) {
 static bool stdin_buffer_pop(uint8_t* ch) {
   bool result = false;
   spinlock_lock(&stdin_buffer.lock);
-  if(stdin_buffer.head != stdin_buffer.tail) {
+  if((stdin_owner == 0 || (current && current->pid == stdin_owner)) &&
+     stdin_buffer.head != stdin_buffer.tail) {
     *ch = stdin_buffer.data[stdin_buffer.tail];
     stdin_buffer.tail = (stdin_buffer.tail + 1) % STDIN_BUFFER_SIZE;
     result = true;
@@ -256,6 +258,22 @@ static bool stdin_buffer_push(uint8_t ch) {
   stdin_buffer.head = next;
   spinlock_unlock(&stdin_buffer.lock);
   return was_empty;
+}
+
+void stdin_release_owner(uint32_t pid) {
+  spinlock_lock(&stdin_buffer.lock);
+  if(stdin_owner == pid) { stdin_owner = 0; }
+  spinlock_unlock(&stdin_buffer.lock);
+}
+
+static int stdin_claim_owner(void) {
+  if(!current || current->pid == 0) { return -EPERM; }
+  spinlock_lock(&stdin_buffer.lock);
+  int rc = 0;
+  if(stdin_owner != 0 && stdin_owner != current->pid) { rc = -EBUSY; }
+  else { stdin_owner = current->pid; }
+  spinlock_unlock(&stdin_buffer.lock);
+  return rc;
 }
 
 bool stdin_try_pop(uint8_t* ch) {
@@ -601,6 +619,7 @@ void proc_file_table_cleanup(struct proc_info_t* proc) {
   if(proc == NULL) {
     return;
   }
+  stdin_release_owner(proc->pid);
   for(size_t fd = 0; fd < PROC_MAX_FILES; fd++) {
     if(proc->files[fd].file != NULL) {
       file_unref(proc->files[fd].file);
@@ -614,6 +633,7 @@ void proc_file_table_prepare_exec(struct proc_info_t* proc) {
   if(proc == NULL) {
     return;
   }
+  stdin_release_owner(proc->pid);
   for(size_t fd = 0; fd < PROC_MAX_FILES; fd++) {
     if(proc->files[fd].file != NULL && (proc->files[fd].flags & FD_FLAG_CLOEXEC)) {
       file_unref(proc->files[fd].file);
@@ -1100,6 +1120,11 @@ static int64_t tty_write_impl(file_t* file, const void* buffer, size_t length) {
 static int tty_ioctl_impl(file_t* file, unsigned long request, void* argp) {
   (void)file;
   switch(request) {
+    case MENIOS_TTY_CLAIM:
+      return stdin_claim_owner();
+    case MENIOS_TTY_RELEASE:
+      if(current) { stdin_release_owner(current->pid); }
+      return 0;
     case TIOCGWINSZ: {
       if(argp == NULL) {
         return -EINVAL;
@@ -1113,6 +1138,7 @@ static int tty_ioctl_impl(file_t* file, unsigned long request, void* argp) {
         .ws_xpixel = 0,
         .ws_ypixel = 0,
       };
+      fb_console_size(&ws.ws_row, &ws.ws_col);
       memcpy(argp, &ws, sizeof(ws));
       return 0;
     }

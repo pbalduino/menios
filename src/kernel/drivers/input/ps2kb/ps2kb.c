@@ -318,6 +318,14 @@ void ps2kb_handler() {
           buffer_push('\x1b'); buffer_push('['); buffer_push('D'); break;
         case 0x4D: // Right
           buffer_push('\x1b'); buffer_push('['); buffer_push('C'); break;
+        case 0x47: // Home
+          buffer_push('\x1b'); buffer_push('['); buffer_push('H'); break;
+        case 0x4F: // End
+          buffer_push('\x1b'); buffer_push('['); buffer_push('F'); break;
+        case 0x49: // Page Up
+          buffer_push('\x1b'); buffer_push('['); buffer_push('5'); buffer_push('~'); break;
+        case 0x51: // Page Down
+          buffer_push('\x1b'); buffer_push('['); buffer_push('6'); buffer_push('~'); break;
         case 0x53: // Delete
           buffer_push('\x1b'); buffer_push('['); buffer_push('3'); buffer_push('~'); break;
         default:
@@ -364,7 +372,9 @@ void ps2kb_handler() {
   if(!release) {
     char ch = translate_scancode(code);
     serial_printf("ps2kb: translated '%c' (code=0x%02x)\n", ch ? ch : '?', code);
-    if(ch != 0) {
+    if(code == 0x0F && (left_shift || right_shift)) {
+      buffer_push('\x1b'); buffer_push('['); buffer_push('Z');
+    } else if(ch != 0) {
       buffer_push((uint8_t)ch);
     }
     emit_key_event(code, true, false, (uint8_t)ch);

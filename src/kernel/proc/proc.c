@@ -1195,6 +1195,7 @@ void proc_mark_stopped(proc_info_p proc, int signo) {
     ready_queue_remove(proc);
   }
 
+  stdin_release_owner(proc->pid);
   proc->state = PROC_STATE_STOPPED;
   proc->time_slice_remaining_us = 0;
 
