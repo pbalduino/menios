@@ -62,14 +62,13 @@ const net_config_t* net_config_locked(unsigned index) {
   return index < netdev_count() ? &configs[index] : NULL;
 }
 
-int net_configure(const net_config_t* config) {
+int net_configure_locked(const net_config_t* config) {
   if(!config || config->reserved) { return -EINVAL; }
   if(config->interface >= netdev_count()) { return -ENODEV; }
   if(config->address ? (!net_mask_valid(config->netmask) || !net_on_link(config, config->address))
                      : config->netmask != 0) {
     return -EINVAL;
   }
-  uint64_t flags = net_lock();
   unsigned index = config->interface;
   configs[index] = *config;
   memset(neighbors[index], 0, sizeof(neighbors[index]));
@@ -79,8 +78,15 @@ int net_configure(const net_config_t* config) {
   dev->protocol_head = dev->protocol_count = 0;
   netdev_unlock(dev, dev_flags);
   if(config_changed) { config_changed(index); }
-  net_unlock(flags);
   return 0;
+}
+
+int net_configure(const net_config_t* config) {
+  if(!config) { return -EINVAL; }
+  uint64_t flags = net_lock();
+  int rc = net_dhcp_owned_locked(config->interface) ? -EBUSY : net_configure_locked(config);
+  net_unlock(flags);
+  return rc;
 }
 
 void net_bootstrap_enable(void) {

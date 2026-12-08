@@ -27,7 +27,7 @@ no initialized NIC, only the header appears. Each row is a consistent snapshot
 under its device lock; opening the file again refreshes the data.
 
 Ethernet II, ARP, host IPv4, static routing, loopback and ICMP are implemented.
-DHCP and TCP are not implemented yet. IPv4 UDP sockets are available to userspace. A link marked `up` does not
+DHCPv4 and IPv4 UDP sockets are available to userspace. TCP is not implemented yet. A link marked `up` does not
 mean that the guest has an IP address or Internet access.
 
 ## Raw Ethernet devices
@@ -333,8 +333,11 @@ truncation or stream buffering semantics rather than treating this helper as a
 complete BSD transport implementation. UDP overrides this helper with truncation
 and integrates file read/write in #433. Accept and stream state remain in #435.
 
-Binding is exclusive per provider/local address/port, with a wildcard address
-conflicting with every specific address on that port. Port zero allocates from
+Binding is exclusive per provider/interface/local address/port. Two explicitly
+selected, distinct interfaces can bind the same port; automatic interface selection
+conflicts with either. Within overlapping interfaces, a wildcard address conflicts
+with every specific address on that port. Changing SO_BINDTOIFINDEX after binding
+checks collisions and preserves the previous selection on failure. Port zero allocates from
 49152–65535; final close releases the reservation. There is no privileged-port
 policy or SO_REUSEADDR yet. The provider validates specific local addresses;
 without that hook only wildcard binds are allowed. Automatic binding, route
@@ -489,3 +492,99 @@ make test
 python3 scripts/qemu_stack_validation.py --udp
 python3 scripts/qemu_stack_validation.py --sockets  # loopback, no NIC
 ```
+
+
+## DHCPv4 client (#436)
+
+Start one long-running client per interface from Mosh:
+
+```sh
+netctl dhcp 0 &
+netctl dhcp 0 status
+netctl ping 10.0.2.2
+netctl dhcp 0 stop
+```
+
+`netctl dhcp 0 start` is equivalent to `netctl dhcp 0`. The client runs in the
+foreground unless the shell's `&` is used. Keep it running: it owns renewal and
+rebinding. Ctrl+C/SIGTERM requests a best-effort DHCPRELEASE and clean exit;
+`stop` requests the same operation and waits at most three seconds. RELEASE
+allows up to 500 ms for a pending ARP resolution before cleaning up. A stopped
+(SIGSTOP/job-control) client must be resumed to process that request, or killed.
+Final close, including SIGKILL, removes its effective configuration. No orphan
+process/daemon support is required; #444 can launch and supervise these clients
+from init when boot-time configuration is implemented.
+
+Existing static configuration is not replaced silently. To switch to DHCP:
+
+```sh
+netctl config 0 0.0.0.0 0.0.0.0
+netctl dhcp 0 &
+```
+
+The default QEMU user network normally supplies address `10.0.2.15/24`, gateway
+`10.0.2.2`, and DNS `10.0.2.3`. `status` reports state, link, effective address,
+mask, gateway, server, up to three DNS addresses and remaining lease time.
+DNS addresses are stored and exposed, but name resolution still belongs to
+#437. `/etc/network.conf` and automatic startup belong to #444; leases are not
+persisted or acquired automatically in this version.
+
+The portable client engine in `app/netctl/dhcp_client.c` performs
+DISCOVER/OFFER/REQUEST/ACK/NAK, unicast renewal at T1, broadcast rebinding at T2,
+and acquisition again after lease expiry or link changes. Correlated ICMP network
+errors leave retry/rebinding policy with the client instead of terminating it. It binds UDP port 68
+on the selected NIC, accepts only replies from UDP port 67, and checks BOOTP
+identity, transaction ID, client MAC, server identity and message/state match.
+Bootstrap broadcasts use source 0.0.0.0. Separate clients can run on eth0–eth3;
+use distinct QEMU subnets/MACs for independent NICs. Explicit-interface unicast
+routing selects that interface's routes, including its DHCP default route.
+
+Packets are bounded to 576 DHCP bytes. Option parsing checks every length,
+requires END, supports file/sname option overload, ignores unknown options,
+and rejects duplicate supported options. ACKs must include a valid address,
+mask, server and lease of at least four seconds. Missing T1/T2 default to half
+and seven-eighths of the lease; invalid ordering is rejected. Infinite leases
+are supported. Option concatenation, retained leases/INIT-REBOOT, DHCPDECLINE
+and ARP duplicate-address detection are outside this initial client.
+
+Acquisition/request phases send at most four attempts, with 4/8/16/32-second
+backoff plus up to one second of jitter, then wait 60 seconds before retrying.
+NAK clears the configuration and waits at least ten seconds before restarting.
+Renewal/rebinding retries use half the remaining phase time, clamped to 1–60
+seconds. There are no unbounded packet queues or blocking network waits. The
+client polls at 100 ms and processes at most eight datagrams per iteration.
+
+The `/dev/netctl` DHCP ABI in `<menios/net.h>` separates negotiation from
+configuration lifetime. CLAIM grants exclusive ownership to an open file
+(description shared by dup/fork), reserves a route slot and rejects duplicate
+clients or static addresses. APPLY validates the complete lease and atomically
+installs address/mask, a default route (metric `100 + interface index`) and DNS.
+The lowest index wins among DHCP defaults; existing static route metrics are
+preserved. STATE/GET expose progress and effective configuration, STOP requests
+shutdown, and CLEAR removes a lease while retaining the claim for retries.
+Static configuration/route edits cannot overwrite a claimed interface or its
+reserved route. Invalid APPLY leaves the previous configuration intact.
+
+The network worker enforces the effective lease deadline and link generation,
+independently of client scheduling. Expiry or down/up clears address, route,
+ARP state and DNS even if the client is suspended; final file close also releases
+the claim and route reservation. Another NIC's lease and static routes survive.
+Renewing an unchanged address/mask keeps the ARP cache and in-flight traffic.
+
+Validation:
+
+```sh
+make test-socket       # DHCP parser/timers and kernel configuration lifetime
+make build
+python3 scripts/qemu_dhcp_validation.py --usernet
+python3 scripts/qemu_dhcp_validation.py
+```
+
+The usernet run verifies acquisition against QEMU's DHCP server, gateway ping,
+duplicate-client rejection, stop/restart and SIGKILL cleanup. The two-server
+run verifies independent NICs, malformed replies, a missing server followed by
+retry, renewal, forced rebinding, expiry/route failover, link down/up, release
+and process cleanup. All native runs use a disposable disk snapshot.
+
+Protocol references: [RFC 2131](https://www.rfc-editor.org/rfc/rfc2131) and
+[RFC 2132](https://www.rfc-editor.org/rfc/rfc2132).

@@ -48,6 +48,7 @@ static socket_endpoint_t* udp_open(unsigned port) {
   return socket;
 }
 void setUp(void) {
+  memset(leases,0,sizeof(leases)); memset(route_owner,0,sizeof(route_owner));
   socket_base_setup(); wait_cycles=cycle_mode=0;
   memset(devices,0,sizeof(devices)); device_count=0;
   memset(configs,0,sizeof(configs)); memset(neighbors,0,sizeof(neighbors));
@@ -232,8 +233,97 @@ static void test_udp_options_and_actual_wait_deadline_signal_generation(void) {
   TEST_ASSERT_NULL(socket_waiters);
 }
 
+static void test_udp_per_interface_port_namespace(void) {
+  socket_endpoint_t* a=endpoint(call(SYS_SOCKET,AF_INET,SOCK_DGRAM,0,0,0,0));
+  socket_endpoint_t* b=endpoint(call(SYS_SOCKET,AF_INET,SOCK_DGRAM,0,0,0,0));
+  struct sockaddr_in local=addr(0,68);
+  TEST_ASSERT_EQUAL_INT(0,udp_interface(a,0,true));
+  TEST_ASSERT_EQUAL_INT(0,udp_interface(b,1,true));
+  TEST_ASSERT_EQUAL_INT(0,socket_bind_endpoint(a,&local));
+  TEST_ASSERT_EQUAL_INT(0,socket_bind_endpoint(b,&local));
+  int index=1;
+  TEST_ASSERT_EQUAL_INT(-EADDRINUSE,udp_option(b,SO_BINDTOIFINDEX,true,&index));
+  index=0; TEST_ASSERT_EQUAL_INT(-EADDRINUSE,udp_option(b,SO_BINDTOIFINDEX,true,&index));
+  TEST_ASSERT_EQUAL_INT(0,udp_option(b,SO_BINDTOIFINDEX,false,&index)); TEST_ASSERT_EQUAL_INT(2,index);
+  socket_endpoint_t* wildcard=endpoint(call(SYS_SOCKET,AF_INET,SOCK_DGRAM,0,0,0,0));
+  TEST_ASSERT_EQUAL_INT(-EADDRINUSE,socket_bind_endpoint(wildcard,&local));
+  uint8_t packet[9]={0}; net_write16(packet,67); net_write16(packet+2,68); net_write16(packet+4,9);
+  packet[8]=42; udp_input(1,0x0a000302,UINT32_MAX,packet,9);
+  TEST_ASSERT_EQUAL_UINT(0,a->queue_count); TEST_ASSERT_EQUAL_UINT(1,b->queue_count);
+}
+static net_dhcp_t lease_for(unsigned index) {
+  return (net_dhcp_t){.interface=index,.address=0x0a00020f+(index<<8),.netmask=0xffffff00,
+    .gateway=0x0a000202+(index<<8),.server=0x0a000202+(index<<8),.dns={0x08080808},.dns_count=1,
+    .lease_seconds=8,.renewal_seconds=4,.rebinding_seconds=7};
+}
+static void claim_lease(unsigned index, void* owner) {
+  net_config_t empty={.interface=index}; TEST_ASSERT_EQUAL_INT(0,net_configure(&empty));
+  net_dhcp_t data={.interface=index}; TEST_ASSERT_EQUAL_INT(0,net_dhcp_control(owner,NET_DHCP_CLAIM,&data));
+  TEST_ASSERT_EQUAL_UINT(NET_DHCP_WAITING,data.state); TEST_ASSERT_TRUE(data.link_up);
+}
+static void test_dhcp_atomic_configuration_ownership_and_close(void) {
+  int a,b; net_dhcp_t data={0};
+  TEST_ASSERT_EQUAL_INT(-EADDRINUSE,net_dhcp_control(&a,NET_DHCP_CLAIM,&data));
+  claim_lease(0,&a); claim_lease(1,&b);
+  data=(net_dhcp_t){0}; TEST_ASSERT_EQUAL_INT(-EBUSY,net_dhcp_control(&b,NET_DHCP_CLAIM,&data));
+  data=lease_for(0); TEST_ASSERT_EQUAL_INT(-EPERM,net_dhcp_control(&b,NET_DHCP_APPLY,&data));
+  TEST_ASSERT_EQUAL_INT(0,net_dhcp_control(&a,NET_DHCP_APPLY,&data));
+  TEST_ASSERT_EQUAL_HEX32(data.address,configs[0].address); TEST_ASSERT_TRUE(route_used[leases[0].route]);
+  net_config_t manual={.interface=0}; TEST_ASSERT_EQUAL_INT(-EBUSY,net_configure(&manual));
+  net_route_t route={.index=leases[0].route}; TEST_ASSERT_EQUAL_INT(-EBUSY,net_route_control(NET_ROUTE_DELETE,&route));
+  route=(net_route_t){.index=10,.interface=0,.gateway=0x0a000202};
+  TEST_ASSERT_EQUAL_INT(-EBUSY,net_route_control(NET_ROUTE_SET,&route));
+  data=lease_for(1); TEST_ASSERT_EQUAL_INT(0,net_dhcp_control(&b,NET_DHCP_APPLY,&data));
+  uint32_t source;
+  TEST_ASSERT_EQUAL_INT(0,net_ipv4_select_locked(0xc0000201,0,1,false,&route,&source));
+  TEST_ASSERT_EQUAL_UINT(1,route.interface); TEST_ASSERT_EQUAL_HEX32(0x0a00030f,source);
+  net_dhcp_close(&a); TEST_ASSERT_EQUAL_UINT(0,configs[0].address); TEST_ASSERT_EQUAL_UINT(0,leases[0].data.dns_count);
+  TEST_ASSERT_EQUAL_HEX32(0x0a00030f,configs[1].address); TEST_ASSERT_TRUE(leases[1].owner==&b);
+  TEST_ASSERT_EQUAL_INT(0,net_configure(&manual));
+  net_dhcp_close(&b); TEST_ASSERT_EQUAL_UINT(0,configs[1].address);
+}
+static void test_dhcp_watchdog_expiry_and_link_generation(void) {
+  int owner; claim_lease(0,&owner); net_dhcp_t data=lease_for(0);
+  TEST_ASSERT_EQUAL_INT(0,net_dhcp_control(&owner,NET_DHCP_APPLY,&data));
+  now+=8000000000ull; net_dhcp_poll();
+  TEST_ASSERT_EQUAL_UINT(0,configs[0].address); TEST_ASSERT_FALSE(route_used[leases[0].route]);
+  TEST_ASSERT_TRUE(leases[0].owner==&owner);
+  data=lease_for(0); nics[0].stats.link_changes++;
+  TEST_ASSERT_EQUAL_INT(-ENETDOWN,net_dhcp_control(&owner,NET_DHCP_APPLY,&data));
+  data.link_changes=1; TEST_ASSERT_EQUAL_INT(0,net_dhcp_control(&owner,NET_DHCP_APPLY,&data));
+  nics[0].stats.link_changes+=2; net_dhcp_poll(); // Down/up between polls still revokes the lease.
+  TEST_ASSERT_EQUAL_UINT(0,configs[0].address);
+  data=lease_for(0); data.link_changes=3;
+  TEST_ASSERT_EQUAL_INT(0,net_dhcp_control(&owner,NET_DHCP_APPLY,&data));
+  nics[0].link_up=false; net_dhcp_poll(); TEST_ASSERT_EQUAL_UINT(0,configs[0].address);
+  net_dhcp_close(&owner);
+}
+static void test_dhcp_invalid_apply_preserves_lease_and_stop(void) {
+  int owner,other; claim_lease(0,&owner); net_dhcp_t data=lease_for(0);
+  TEST_ASSERT_EQUAL_INT(0,net_dhcp_control(&owner,NET_DHCP_APPLY,&data));
+  uint64_t expiry=leases[0].expires;
+  data=lease_for(0); data.gateway=0x0a000402;
+  TEST_ASSERT_EQUAL_INT(-EINVAL,net_dhcp_control(&owner,NET_DHCP_APPLY,&data));
+  data=lease_for(0); data.dns_count=4;
+  TEST_ASSERT_EQUAL_INT(-EINVAL,net_dhcp_control(&owner,NET_DHCP_APPLY,&data));
+  data=lease_for(0); data.rebinding_seconds=9;
+  TEST_ASSERT_EQUAL_INT(-EINVAL,net_dhcp_control(&owner,NET_DHCP_APPLY,&data));
+  TEST_ASSERT_EQUAL_UINT64(expiry,leases[0].expires); TEST_ASSERT_EQUAL_HEX32(0x0a00020f,configs[0].address);
+  data=(net_dhcp_t){0}; TEST_ASSERT_EQUAL_INT(0,net_dhcp_control(&other,NET_DHCP_STOP,&data));
+  TEST_ASSERT_TRUE(data.stop_requested);
+  data=lease_for(0); TEST_ASSERT_EQUAL_INT(-ENETDOWN,net_dhcp_control(&owner,NET_DHCP_APPLY,&data));
+  TEST_ASSERT_EQUAL_INT(0,net_dhcp_control(&owner,NET_DHCP_CLEAR,&data));
+  TEST_ASSERT_EQUAL_UINT(0,data.dns_count); TEST_ASSERT_EQUAL_UINT(0,data.address);
+  net_dhcp_close(&owner);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_udp_per_interface_port_namespace);
+  RUN_TEST(test_dhcp_atomic_configuration_ownership_and_close);
+  RUN_TEST(test_dhcp_watchdog_expiry_and_link_generation);
+  RUN_TEST(test_dhcp_invalid_apply_preserves_lease_and_stop);
+
   RUN_TEST(test_udp_loopback_binding_queues_and_zero);
   RUN_TEST(test_udp_checksum_lengths_and_two_interfaces);
   RUN_TEST(test_udp_broadcast_bootstrap_and_peer_filter);

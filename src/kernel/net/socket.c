@@ -122,10 +122,20 @@ static bool port_used(socket_endpoint_t* socket, const struct sockaddr_in* addre
     socket_endpoint_t* other = endpoints[i];
     if(other && other != socket && other->bound && other->protocol == socket->protocol &&
        other->local.sin_port == address->sin_port &&
+       (!other->bound_interface || !socket->bound_interface || other->bound_interface == socket->bound_interface) &&
        (!other->local.sin_addr.s_addr || !address->sin_addr.s_addr ||
         other->local.sin_addr.s_addr == address->sin_addr.s_addr)) { return true; }
   }
   return false;
+}
+int socket_bind_interface(socket_endpoint_t* socket, unsigned interface) {
+  uint64_t flags = lock(&registry_lock);
+  unsigned previous = socket->bound_interface;
+  socket->bound_interface = interface;
+  int rc = socket->bound && port_used(socket, &socket->local) ? -EADDRINUSE : 0;
+  if(rc) { socket->bound_interface = previous; }
+  unlock(&registry_lock, flags);
+  return rc;
 }
 int socket_bind_endpoint(socket_endpoint_t* socket, const struct sockaddr_in* address) {
   if(!socket || !address || address->sin_family != AF_INET) { return -EAFNOSUPPORT; }

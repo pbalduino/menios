@@ -59,7 +59,8 @@ int udp_interface(socket_endpoint_t* socket, unsigned interface, bool broadcast)
   if(interface != NET_LOOPBACK && !net_config_locked(interface)) { rc = -ENODEV; }
   else {
     udp_state_t* state = socket->transport;
-    state->interface = interface; state->broadcast = broadcast;
+    rc = socket_bind_interface(socket, interface == NET_LOOPBACK ? 0 : interface + 1);
+    if(!rc) { state->interface = interface; state->broadcast = broadcast; }
   }
   net_unlock(flags);
   return rc;
@@ -102,7 +103,10 @@ static int udp_option(socket_endpoint_t* socket, int option, bool set, int* valu
   } else if(option == SO_BINDTOIFINDEX) {
     if(set) {
       if(*value < 0 || (unsigned)*value > netdev_count()) { rc = -ENODEV; }
-      else { state->interface = *value ? (unsigned)*value - 1 : NET_LOOPBACK; }
+      else {
+        rc = socket_bind_interface(socket, *value);
+        if(!rc) { state->interface = *value ? (unsigned)*value - 1 : NET_LOOPBACK; }
+      }
     } else { *value = state->interface == NET_LOOPBACK ? 0 : state->interface + 1; }
   } else { rc = -ENOPROTOOPT; }
   net_unlock(flags);

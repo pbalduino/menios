@@ -14,6 +14,33 @@
 #define NET_PING_START 0x4e08ul
 #define NET_PING_GET 0x4e09ul
 #define NET_ROUTE_LOOKUP 0x4e0aul
+#define NET_DHCP_CLAIM 0x4e0bul
+#define NET_DHCP_APPLY 0x4e0cul
+#define NET_DHCP_CLEAR 0x4e0dul
+#define NET_DHCP_GET 0x4e0eul
+#define NET_DHCP_STOP 0x4e0ful
+#define NET_DHCP_STATE 0x4e10ul
+#define NET_DHCP_OFF 0
+#define NET_DHCP_SELECTING 1
+#define NET_DHCP_REQUESTING 2
+#define NET_DHCP_BOUND 3
+#define NET_DHCP_RENEWING 4
+#define NET_DHCP_REBINDING 5
+#define NET_DHCP_WAITING 6
+#define NET_DHCP_DNS_MAX 3
+// CLAIM owns the interface until the final close of this /dev/netctl file.
+// APPLY atomically installs the lease, its default route and effective DNS.
+// CLEAR removes the lease but retains ownership; STOP requests owner shutdown.
+// GET is readable by any caller. STATE/APPLY/CLEAR require the owning file.
+typedef struct {
+  uint32_t interface, state, address, netmask, gateway, server;
+  uint32_t dns[NET_DHCP_DNS_MAX];
+  uint32_t dns_count, lease_seconds, renewal_seconds, rebinding_seconds;
+  uint32_t stop_requested, link_up, reserved;
+  uint64_t link_changes, remaining_ms;
+  uint8_t mac[6], padding[2];
+} net_dhcp_t;
+
 #define NET_ROUTES 16
 #define NET_LOOPBACK 0xffffffffu
 #define NET_ARP_ENTRIES 16

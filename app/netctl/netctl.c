@@ -8,6 +8,8 @@
 #include <time.h>
 #include <errno.h>
 
+int netctl_dhcp(int control, unsigned index, const char* action);
+
 static int ipv4(const char* s, uint32_t* value) {
   uint32_t result = 0;
   for(unsigned i = 0; i < 4; i++) {
@@ -51,7 +53,8 @@ static int ping_address(const char* address) {
 int main(int argc, char** argv) {
   if(argc == 3 && !strcmp(argv[1], "ping")) { return ping_address(argv[2]); }
   if(argc < 3 || strlen(argv[2]) != 1 || argv[2][0] < '0' || argv[2][0] > '3') {
-    puts("usage: netctl show|arp|routes INDEX | config INDEX ADDRESS NETMASK | gateway INDEX ADDRESS | ping ADDRESS");
+    puts("usage: netctl show|arp|routes INDEX | config INDEX ADDRESS NETMASK | "
+         "gateway INDEX ADDRESS | ping ADDRESS | dhcp INDEX [start|stop|status]");
     return 1;
   }
   unsigned index = argv[2][0] - '0';
@@ -59,7 +62,9 @@ int main(int argc, char** argv) {
   if(fd < 0) { perror("netctl"); return 1; }
   net_config_t config = {.interface = index};
   int result = 0;
-  if(!strcmp(argv[1], "config") && argc == 5) {
+  if(!strcmp(argv[1], "dhcp") && (argc == 3 || argc == 4)) {
+    result = netctl_dhcp(fd, index, argc == 4 ? argv[3] : "start");
+  } else if(!strcmp(argv[1], "config") && argc == 5) {
     if(ipv4(argv[3], &config.address) || ipv4(argv[4], &config.netmask)) {
       puts("invalid IPv4 address or mask"); result = 1;
     } else if(ioctl(fd, NET_CONFIG_SET, &config)) { perror("config"); result = 1; }

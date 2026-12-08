@@ -145,7 +145,11 @@ static int udp_native(void) {
   close(control); puts("STACK PASS: UDP sockets"); return 0;
 }
 
+#include "dhcp_check.h"
+
 int main(int argc, char** argv) {
+  if(argc>1 && !strcmp(argv[1],"dhcp")) { return dhcp_check(false); }
+  if(argc>1 && !strcmp(argv[1],"dhcp-user")) { return dhcp_check(true); }
   if(argc > 1 && !strcmp(argv[1], "udp")) { return udp_native(); }
   if(argc > 1 && !strcmp(argv[1], "sockets")) {
     CHECK(udp_loopback()==0,"UDP loopback without NIC");

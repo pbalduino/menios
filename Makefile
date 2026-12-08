@@ -629,12 +629,12 @@ else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' $@"
 endif
 
-$(NETCTL_ELF): app/netctl/netctl.c
-$(NET_STACK_CHECK_ELF): app/net_stack_check/net_stack_check.c
+$(NETCTL_ELF): app/netctl/netctl.c app/netctl/dhcp.c app/netctl/dhcp_client.c app/netctl/dhcp_client.h
+$(NET_STACK_CHECK_ELF): app/net_stack_check/net_stack_check.c app/net_stack_check/dhcp_check.h
 $(NETCTL_ELF) $(NET_STACK_CHECK_ELF): | sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(dir $@)
-	$(SDK_BIN_DIR)/menios-gcc $(EXTRA_CFLAGS) $< -o $@
+	$(SDK_BIN_DIR)/menios-gcc $(EXTRA_CFLAGS) $(filter %.c,$^) -o $@
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' $@"
 endif
@@ -1589,6 +1589,9 @@ ifeq ($(OS_NAME),linux)
 		test/test_inet.c src/libc/inet.c src/libc/socket.c src/libc/fcntl.c src/libc/errno.c test/unity.c \
 		-o $(BUILD_DIR)/test/test_inet
 	$(BUILD_DIR)/test/test_inet
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		test/test_dhcp.c test/unity.c -o $(BUILD_DIR)/test/test_dhcp
+	$(BUILD_DIR)/test/test_dhcp
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-socket"
 endif

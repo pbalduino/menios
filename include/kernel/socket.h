@@ -48,6 +48,7 @@ struct socket_endpoint {
   // Common address fields are private to the registry lock; use the helpers.
   struct sockaddr_in local, peer;
   bool bound, connected;
+  unsigned bound_interface; // 0 = any, otherwise one-based NIC index (registry lock).
   unsigned status_flags;
   int error;
   uint64_t receive_timeout, send_timeout, generation;
@@ -59,6 +60,7 @@ struct socket_endpoint {
 int socket_protocol_register(const socket_protocol_t* protocol);
 int socket_file_create(int family, int type, int protocol, file_t** out);
 int socket_file_flags(file_t* file, int command, unsigned flags);
+int socket_bind_interface(socket_endpoint_t* socket, unsigned interface);
 int socket_bind_endpoint(socket_endpoint_t* socket, const struct sockaddr_in* address);
 // A producer must hold a file reference, or a transport lifetime guarantee which
 // destroy synchronously revokes before returning. No use after final close.
