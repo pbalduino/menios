@@ -1,4 +1,5 @@
 #include <kernel/net.h>
+#include <kernel/ipv4.h>
 #include <kernel/file.h>
 #include <kernel/thread.h>
 #include <kernel/serial.h>
@@ -12,18 +13,24 @@ static char_device_t control_device;
 
 static int control_ioctl(file_t* file, unsigned long op, void* user) {
   bool config_op = op == NET_CONFIG_SET || op == NET_CONFIG_GET;
-  if(!config_op && op != NET_ARP_GET && op != NET_ARP_RESOLVE) { return -ENOTTY; }
-  if((op == NET_CONFIG_SET || op == NET_ARP_RESOLVE) && !(file->mode & FILE_MODE_WRITE)) { return -EBADF; }
-  union { net_config_t config; net_neighbor_t neighbor; } data;
-  size_t size = config_op ? sizeof(data.config) : sizeof(data.neighbor);
-  if(!user_buffer_valid(user, size, op != NET_CONFIG_SET) || !user_buffer_in(&data, user, size)) {
+  bool route_op = op == NET_ROUTE_SET || op == NET_ROUTE_GET || op == NET_ROUTE_DELETE || op == NET_ROUTE_LOOKUP;
+  bool ping_op = op == NET_PING_START || op == NET_PING_GET;
+  bool input_only = op == NET_CONFIG_SET || op == NET_ROUTE_SET || op == NET_ROUTE_DELETE || op == NET_PING_START;
+  if(!config_op && !route_op && !ping_op && op != NET_ARP_GET && op != NET_ARP_RESOLVE) { return -ENOTTY; }
+  if((input_only || op == NET_ARP_RESOLVE) && !(file->mode & FILE_MODE_WRITE)) { return -EBADF; }
+  union { net_config_t config; net_neighbor_t neighbor; net_route_t route; net_ping_t ping; } data;
+  size_t size = config_op ? sizeof(data.config) : route_op ? sizeof(data.route) :
+                ping_op ? sizeof(data.ping) : sizeof(data.neighbor);
+  if(!user_buffer_valid(user, size, !input_only) || !user_buffer_in(&data, user, size)) {
     return -EFAULT;
   }
   int rc;
   if(op == NET_CONFIG_SET) { return net_configure(&data.config); }
   if(op == NET_CONFIG_GET) { rc = net_configuration(&data.config); }
+  else if(route_op) { rc = net_route_control(op, &data.route); }
+  else if(ping_op) { rc = net_ping_control(file->private_data, op, &data.ping); }
   else { rc = net_neighbor(&data.neighbor, op == NET_ARP_RESOLVE); }
-  if(rc == 0 && !user_buffer_out(user, &data, size)) { return -EFAULT; }
+  if(rc == 0 && !input_only && !user_buffer_out(user, &data, size)) { return -EFAULT; }
   return rc;
 }
 
@@ -36,7 +43,12 @@ static int control_stat(file_t* file, struct stat* st) {
   return 0;
 }
 
-static const file_ops_t control_ops = {.ioctl = control_ioctl, .stat = control_stat};
+static int control_close(file_t* file) {
+  net_ping_close(file->private_data);
+  return 0;
+}
+
+static const file_ops_t control_ops = {.ioctl = control_ioctl, .stat = control_stat, .close = control_close};
 
 static int control_open(char_device_t* device, int flags, file_t** out) {
   (void)device;
@@ -47,7 +59,10 @@ static int control_open(char_device_t* device, int flags, file_t** out) {
     case O_RDWR: mode = FILE_MODE_READ | FILE_MODE_WRITE; break;
     default: return -EINVAL;
   }
-  *out = file_create(&control_ops, NULL, mode);
+  void* ping = net_ping_open();
+  if(!ping) { return -ENFILE; }
+  *out = file_create(&control_ops, ping, mode);
+  if(!*out) { net_ping_close(ping); }
   return *out ? 0 : -ENOMEM;
 }
 
@@ -61,6 +76,7 @@ static int network_worker(void* argument) {
 }
 
 void net_stack_start(void) {
+  net_ipv4_initialize();
   if(kthread_create(&network_thread, "network", network_worker, NULL)) {
     serial_printf("net: protocol worker unavailable\n");
     return;

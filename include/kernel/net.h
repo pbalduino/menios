@@ -29,8 +29,9 @@ const net_config_t* net_config_locked(unsigned index);
 int net_arp_resolve_locked(unsigned index, uint32_t address, uint8_t mac[6]);
 int net_ethernet_send_locked(unsigned index, const uint8_t mac[6], uint16_t type,
                              const void* payload, size_t length);
-typedef void (*net_ipv4_input_fn)(unsigned index, const uint8_t* packet, size_t length);
+typedef void (*net_ipv4_input_fn)(unsigned index, const uint8_t* packet, size_t length, bool link_broadcast);
 typedef void (*net_config_changed_fn)(unsigned index);
 void net_protocol_attach(net_ipv4_input_fn input, net_config_changed_fn changed);
+void net_protocol_timer(void (*tick)(void));
 
 #endif

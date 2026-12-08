@@ -320,7 +320,7 @@ static int devfs_open(void* fs_ctx, const char* path, int flags, file_t** out_fi
   }
 
   file->mode = requested;
-  file->private_data = device;
+  // The open callback owns per-file state; replacing it destroys session data.
   *out_file = file;
   return 0;
 }

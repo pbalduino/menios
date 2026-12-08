@@ -3,6 +3,7 @@
 #include <string.h>
 #include "../src/kernel/drivers/net/netdev.c"
 #include "../src/kernel/net/ethernet.c"
+#include "../src/kernel/net/ipv4.c"
 
 static netdev_t nic[2];
 static uint64_t now;
@@ -35,8 +36,12 @@ void setUp(void) {
   memset(transmissions, 0, sizeof(transmissions));
   device_count = 0;
   now = 1;
-  ipv4_input = NULL;
-  config_changed = NULL;
+  memset(routes, 0, sizeof(routes));
+  memset(route_used, 0, sizeof(route_used));
+  memset(pings, 0, sizeof(pings));
+  memset(handlers, 0, sizeof(handlers));
+  memset(next_error, 0, sizeof(next_error));
+  net_ipv4_initialize();
   for(unsigned i = 0; i < 2; i++) {
     nic[i].ops = &operations;
     nic[i].running = nic[i].link_up = true;
@@ -163,6 +168,168 @@ static void test_raw_queue_pressure_does_not_block_protocols(void) {
   for(unsigned i = 0; i <= NETDEV_RX_QUEUE_SIZE; i++) { netdev_rx_enqueue_locked(&nic[0], f, 60); }
   TEST_ASSERT_EQUAL_UINT(1, nic[0].protocol_dropped);
 }
+
+static void learn(unsigned n) {
+  uint8_t f[60];
+  arp_frame(f, n, 1, remote(n)); input(n, f, 60);
+}
+static size_t ip_frame(uint8_t* f, unsigned n, uint8_t protocol) {
+  memset(f, 0, 64);
+  memcpy(f, nic[n].mac, 6); memcpy(f + 6, peer, 6);
+  net_write16(f + 12, NET_ETH_IPV4);
+  uint8_t* p = f + 14;
+  p[0] = 0x45; p[8] = 64; p[9] = protocol;
+  net_write16(p + 2, 32);
+  net_write32(p + 12, remote(n)); net_write32(p + 16, address(n));
+  p[20] = 8; p[24] = 1; p[28] = 42;
+  net_write16(p + 22, net_checksum(p + 20, 12));
+  net_write16(p + 10, net_checksum(p, 20));
+  return 46;
+}
+static void fix_ip_checksum(uint8_t* f) {
+  f[24] = f[25] = 0;
+  net_write16(f + 24, net_checksum(f + 14, 20));
+}
+static void test_ipv4_checksum_and_echo(void) {
+  uint8_t f[64];
+  TEST_ASSERT_EQUAL_HEX16(0xedff, net_checksum("\x12", 1));
+  for(unsigned n = 0; n < 2; n++) {
+    learn(n);
+    size_t len = ip_frame(f, n, 1);
+    unsigned before = transmissions[n];
+    input(n, f, len);
+    TEST_ASSERT_EQUAL_UINT(before + 1, transmissions[n]);
+    TEST_ASSERT_EQUAL_HEX16(NET_ETH_IPV4, net_read16(last[n] + 12));
+    TEST_ASSERT_EQUAL_HEX32(address(n), net_read32(last[n] + 26));
+    TEST_ASSERT_EQUAL_HEX32(remote(n), net_read32(last[n] + 30));
+    TEST_ASSERT_EQUAL_UINT(0, last[n][34]);
+    TEST_ASSERT_EQUAL_UINT(42, last[n][42]);
+    TEST_ASSERT_EQUAL_UINT(0, net_checksum(last[n] + 14, 20));
+    TEST_ASSERT_EQUAL_UINT(0, net_checksum(last[n] + 34, 12));
+  }
+}
+static void test_ipv4_rejects_malformed_fragments_and_foreign_packets(void) {
+  uint8_t f[64];
+  learn(0);
+  unsigned before = transmissions[0];
+  for(unsigned v = 0; v < 12; v++) {
+    size_t len = ip_frame(f, 0, 1);
+    switch(v) {
+      case 0: f[14] = 0x46; break;
+      case 1: f[20] = 0x20; break;
+      case 2: f[21] = 1; break;
+      case 3: f[20] = 0x80; break;
+      case 4: f[22] = 0; break;
+      case 5: f[17] = 19; break;
+      case 6: f[17] = 100; break;
+      case 7: f[26] = 127; break;
+      case 8: f[33] = 99; break;
+      case 9: f[29] = 255; break;
+      case 10: f[35] = 1; break;
+      case 11: break;
+    }
+    fix_ip_checksum(f);
+    if(v == 11) { f[24] ^= 1; }
+    input(0, f, len);
+    TEST_ASSERT_EQUAL_UINT(before, transmissions[0]);
+  }
+}
+static void test_routes_longest_prefix_default_and_reconfiguration(void) {
+  net_route_t r = {.destination = remote(1)};
+  TEST_ASSERT_EQUAL_INT(0, net_route_control(NET_ROUTE_LOOKUP, &r));
+  TEST_ASSERT_EQUAL_UINT(1, r.interface);
+  r = (net_route_t){.index = 0, .interface = 0, .gateway = remote(0)};
+  TEST_ASSERT_EQUAL_INT(0, net_route_control(NET_ROUTE_SET, &r));
+  r = (net_route_t){.index = 1, .interface = 1, .gateway = remote(1),
+    .destination = 0xc0000200, .netmask = 0xffffff00, .metric = 10};
+  TEST_ASSERT_EQUAL_INT(0, net_route_control(NET_ROUTE_SET, &r));
+  r.destination = 0xc0000201;
+  TEST_ASSERT_EQUAL_INT(0, net_route_control(NET_ROUTE_LOOKUP, &r));
+  TEST_ASSERT_EQUAL_UINT(1, r.interface);
+  r.destination = 0x08080808;
+  TEST_ASSERT_EQUAL_INT(0, net_route_control(NET_ROUTE_LOOKUP, &r));
+  TEST_ASSERT_EQUAL_UINT(0, r.interface);
+  r.destination = 0x0a0002ff;
+  TEST_ASSERT_EQUAL_INT(-ENETUNREACH, net_route_control(NET_ROUTE_LOOKUP, &r));
+  net_config_t c = {.interface = 1, .address = address(1), .netmask = 0xffffff00};
+  TEST_ASSERT_EQUAL_INT(0, net_configure(&c));
+  r.index = 1;
+  TEST_ASSERT_EQUAL_INT(-ENOENT, net_route_control(NET_ROUTE_GET, &r));
+  r = (net_route_t){.interface = 1, .gateway = remote(0)};
+  TEST_ASSERT_EQUAL_INT(-EINVAL, net_route_control(NET_ROUTE_SET, &r));
+}
+static void test_loopback_diagnostics_without_nic_and_lifetime(void) {
+  device_count = 0;
+  void* handle = net_ping_open();
+  TEST_ASSERT_NOT_NULL(handle);
+  net_ping_t ping = {.destination = IP_LOCAL, .timeout_ms = 100, .payload_size = 17};
+  TEST_ASSERT_EQUAL_INT(0, net_ping_control(handle, NET_PING_START, &ping));
+  TEST_ASSERT_EQUAL_INT(0, net_ping_control(handle, NET_PING_GET, &ping));
+  TEST_ASSERT_EQUAL_INT(0, ping.result);
+  TEST_ASSERT_EQUAL_UINT(0, transmissions[0]);
+  net_ping_close(handle);
+  void* slots[PING_SLOTS];
+  for(unsigned i = 0; i < PING_SLOTS; i++) { slots[i] = net_ping_open(); TEST_ASSERT_NOT_NULL(slots[i]); }
+  TEST_ASSERT_NULL(net_ping_open());
+  for(unsigned i = 0; i < PING_SLOTS; i++) { net_ping_close(slots[i]); }
+}
+static void test_ping_timeout_mtu_and_configuration_cancel(void) {
+  void* handle = net_ping_open();
+  net_ping_t ping = {.destination = remote(0), .timeout_ms = 100, .payload_size = 1473};
+  TEST_ASSERT_EQUAL_INT(-EINVAL, net_ping_control(handle, NET_PING_START, &ping));
+  TEST_ASSERT_EQUAL_INT(-EMSGSIZE, net_ipv4_send(remote(0), 17, NULL, 1481));
+  ping.payload_size = 12;
+  TEST_ASSERT_EQUAL_INT(0, net_ping_control(handle, NET_PING_START, &ping));
+  TEST_ASSERT_EQUAL_INT(-EAGAIN, net_ping_control(handle, NET_PING_GET, &ping));
+  now += 100000000; net_stack_poll();
+  TEST_ASSERT_EQUAL_INT(0, net_ping_control(handle, NET_PING_GET, &ping));
+  TEST_ASSERT_EQUAL_INT(-ETIMEDOUT, ping.result);
+  TEST_ASSERT_EQUAL_INT(0, net_ping_control(handle, NET_PING_START, &ping));
+  net_config_t c = {.interface = 0};
+  TEST_ASSERT_EQUAL_INT(0, net_configure(&c));
+  TEST_ASSERT_EQUAL_INT(0, net_ping_control(handle, NET_PING_GET, &ping));
+  TEST_ASSERT_EQUAL_INT(-ENETRESET, ping.result);
+  net_ping_close(handle);
+}
+static void test_unknown_protocol_errors_are_rate_limited_and_not_broadcast(void) {
+  uint8_t f[64];
+  learn(0);
+  size_t len = ip_frame(f, 0, 99);
+  unsigned before = transmissions[0];
+  input(0, f, len);
+  TEST_ASSERT_EQUAL_UINT(before + 1, transmissions[0]);
+  TEST_ASSERT_EQUAL_UINT(3, last[0][34]);
+  TEST_ASSERT_EQUAL_UINT(2, last[0][35]);
+  input(0, f, len);
+  TEST_ASSERT_EQUAL_UINT(before + 1, transmissions[0]);
+  now += 100000000;
+  memset(f, 255, 6); input(0, f, len);
+  TEST_ASSERT_EQUAL_UINT(before + 1, transmissions[0]);
+}
+
+static void test_ping_to_remote_prefix_matches_reply(void) {
+  learn(0); learn(1);
+  net_route_t r = {.index = 0, .interface = 0, .gateway = remote(0)};
+  TEST_ASSERT_EQUAL_INT(0, net_route_control(NET_ROUTE_SET, &r));
+  r = (net_route_t){.index = 1, .interface = 1, .gateway = remote(1),
+    .destination = 0xc0000200, .netmask = 0xffffff00};
+  TEST_ASSERT_EQUAL_INT(0, net_route_control(NET_ROUTE_SET, &r));
+  void* handle = net_ping_open();
+  net_ping_t ping = {.destination = 0xc0000263, .timeout_ms = 500, .payload_size = 63};
+  TEST_ASSERT_EQUAL_INT(0, net_ping_control(handle, NET_PING_START, &ping));
+  uint8_t f[1514];
+  memcpy(f, last[1], last_length[1]);
+  memcpy(f, nic[1].mac, 6); memcpy(f + 6, peer, 6);
+  net_write32(f + 26, ping.destination); net_write32(f + 30, address(1));
+  f[34] = 0; f[36] = f[37] = 0;
+  net_write16(f + 36, net_checksum(f + 34, 71));
+  fix_ip_checksum(f);
+  input(1, f, last_length[1]);
+  TEST_ASSERT_EQUAL_INT(0, net_ping_control(handle, NET_PING_GET, &ping));
+  TEST_ASSERT_EQUAL_INT(0, ping.result);
+  net_ping_close(handle);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_config_validation_and_reset);
@@ -171,5 +338,12 @@ int main(void) {
   RUN_TEST(test_request_reply_probe_and_unsolicited_reply);
   RUN_TEST(test_expiry_retry_failure_and_capacity_are_bounded);
   RUN_TEST(test_raw_queue_pressure_does_not_block_protocols);
+  RUN_TEST(test_ipv4_checksum_and_echo);
+  RUN_TEST(test_ipv4_rejects_malformed_fragments_and_foreign_packets);
+  RUN_TEST(test_routes_longest_prefix_default_and_reconfiguration);
+  RUN_TEST(test_loopback_diagnostics_without_nic_and_lifetime);
+  RUN_TEST(test_ping_timeout_mtu_and_configuration_cancel);
+  RUN_TEST(test_unknown_protocol_errors_are_rate_limited_and_not_broadcast);
+  RUN_TEST(test_ping_to_remote_prefix_matches_reply);
   return UNITY_END();
 }

@@ -97,6 +97,7 @@ KERNEL_SRC = \
 	src/kernel/drivers/net/netdev.c \
 	src/kernel/drivers/net/selftest.c \
 	src/kernel/net/ethernet.c \
+	src/kernel/net/ipv4.c \
 	src/kernel/net/control.c \
 	src/kernel/fs/core/file.c \
 	src/kernel/fs/core/pipe.c \

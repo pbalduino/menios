@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <errno.h>
 
 static int ipv4(const char* s, uint32_t* value) {
   uint32_t result = 0;
@@ -24,9 +26,32 @@ static int ipv4(const char* s, uint32_t* value) {
 static void print_ip(uint32_t ip) {
   printf("%u.%u.%u.%u", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
 }
+static int ping_address(const char* address) {
+  net_ping_t ping = {.timeout_ms = 3000, .payload_size = 32};
+  if(ipv4(address, &ping.destination)) { puts("invalid IPv4 address"); return 1; }
+  int fd = open("/dev/netctl", O_RDWR);
+  if(fd < 0) { perror("netctl"); return 1; }
+  if(ioctl(fd, NET_PING_START, &ping)) { perror("ping"); close(fd); return 1; }
+  int rc;
+  do {
+    rc = ioctl(fd, NET_PING_GET, &ping);
+    if(rc < 0 && errno == EAGAIN) {
+      nanosleep(&(struct timespec){.tv_nsec = 10000000}, NULL);
+    } else { break; }
+  } while(1);
+  close(fd);
+  if(rc < 0 || ping.result) {
+    if(rc == 0) { errno = -ping.result; }
+    perror("ping");
+    return 1;
+  }
+  printf("reply from %s: time=%llu us\n", address, (unsigned long long)ping.elapsed_us);
+  return 0;
+}
 int main(int argc, char** argv) {
+  if(argc == 3 && !strcmp(argv[1], "ping")) { return ping_address(argv[2]); }
   if(argc < 3 || strlen(argv[2]) != 1 || argv[2][0] < '0' || argv[2][0] > '3') {
-    puts("usage: netctl show|arp INDEX | netctl config INDEX ADDRESS NETMASK");
+    puts("usage: netctl show|arp|routes INDEX | config INDEX ADDRESS NETMASK | gateway INDEX ADDRESS | ping ADDRESS");
     return 1;
   }
   unsigned index = argv[2][0] - '0';
@@ -53,6 +78,27 @@ int main(int argc, char** argv) {
       printf(" state=%u mac=%02x:%02x:%02x:%02x:%02x:%02x ttl_ms=%llu\n", n.state,
              n.mac[0], n.mac[1], n.mac[2], n.mac[3], n.mac[4], n.mac[5],
              (unsigned long long)n.remaining_ms);
+    }
+  } else if(!strcmp(argv[1], "gateway") && argc == 4) {
+    net_route_t route = {.index = index, .interface = index};
+    if(ipv4(argv[3], &route.gateway)) { puts("invalid gateway"); result = 1; }
+    else if(ioctl(fd, NET_ROUTE_SET, &route)) { perror("gateway"); result = 1; }
+  } else if(!strcmp(argv[1], "routes") && argc == 3) {
+    if(ioctl(fd, NET_CONFIG_GET, &config)) { perror("routes"); result = 1; }
+    else if(config.address) {
+      print_ip(config.address & config.netmask); printf(" mask="); print_ip(config.netmask);
+      printf(" connected eth%u\n", index);
+    }
+    for(unsigned i = 0; i < NET_ROUTES; i++) {
+      net_route_t route = {.index = i};
+      if(ioctl(fd, NET_ROUTE_GET, &route)) {
+        if(errno == ENOENT) { continue; }
+        perror("routes"); result = 1; break;
+      }
+      if(route.interface != index) { continue; }
+      print_ip(route.destination); printf(" mask="); print_ip(route.netmask);
+      printf(" gateway="); print_ip(route.gateway);
+      printf(" eth%u metric=%u\n", index, route.metric);
     }
   } else { puts("invalid arguments"); result = 1; }
   close(fd);

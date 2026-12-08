@@ -20,6 +20,7 @@ static net_config_t configs[NETDEV_MAX_DEVICES];
 static arp_entry_t neighbors[NETDEV_MAX_DEVICES][NET_ARP_ENTRIES];
 static net_ipv4_input_fn ipv4_input;
 static net_config_changed_fn config_changed;
+static void (*protocol_tick)(void);
 static const uint8_t broadcast[6] = {255, 255, 255, 255, 255, 255};
 
 uint64_t net_lock(void) {
@@ -95,6 +96,12 @@ void net_protocol_attach(net_ipv4_input_fn input, net_config_changed_fn changed)
   uint64_t flags = net_lock();
   ipv4_input = input;
   config_changed = changed;
+  net_unlock(flags);
+}
+
+void net_protocol_timer(void (*tick)(void)) {
+  uint64_t flags = net_lock();
+  protocol_tick = tick;
   net_unlock(flags);
 }
 
@@ -249,7 +256,9 @@ void net_stack_poll(void) {
         if(ours && netdev_valid_mac(frame + 6)) {
           uint16_t type = net_read16(frame + 12);
           if(type == NET_ETH_ARP) { arp_input(index, frame, length); }
-          else if(type == NET_ETH_IPV4 && ipv4_input) { ipv4_input(index, frame + 14, length - 14); }
+          else if(type == NET_ETH_IPV4 && ipv4_input) {
+            ipv4_input(index, frame + 14, length - 14, !memcmp(frame, broadcast, 6));
+          }
         }
       }
       net_unlock(flags);
@@ -261,4 +270,7 @@ void net_stack_poll(void) {
     }
     net_unlock(flags);
   }
+  uint64_t flags = net_lock();
+  if(protocol_tick) { protocol_tick(); }
+  net_unlock(flags);
 }

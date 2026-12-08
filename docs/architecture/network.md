@@ -26,8 +26,8 @@ backpressure events, overruns, interrupt count, link changes, and resets. With
 no initialized NIC, only the header appears. Each row is a consistent snapshot
 under its device lock; opening the file again refreshes the data.
 
-Ethernet II and IPv4 ARP are implemented above the driver. There is no IP
-packet processing, DHCP, TCP/UDP, socket API, or ping command yet. A link marked `up` does not
+Ethernet II, ARP, host IPv4, static routing, loopback and ICMP are implemented.
+DHCP, TCP/UDP and Internet sockets are not implemented yet. A link marked `up` does not
 mean that the guest has an IP address or Internet access.
 
 ## Raw Ethernet devices
@@ -129,6 +129,65 @@ The QEMU runner uses two e1000 NICs and isolated local Ethernet peers. It starts
 three unanswered requests per interface. `--age` also verifies the real
 60-second cache lifetime. Raw Ethernet regression remains available through
 `qemu_net_validation.py --userspace`.
+
+## Host IPv4, routes and ICMP
+
+IPv4 currently accepts only the 20-byte header (no options), valid header and
+ICMP checksums, nonzero TTL and unfragmented packets up to the 1500-byte MTU.
+Malformed lengths, fragments (including first fragments with MF), reserved
+flags, unsupported options and foreign destinations are dropped. Packets are
+never forwarded between NICs. The sender uses DF and reports `EMSGSIZE` above
+1480 bytes of IP payload; fragmentation/reassembly is tracked in #438 and
+router mode in #439. This is an intentionally limited host IPv4 subset.
+
+Connected routes derive from interface configuration. Sixteen explicit routes
+support prefixes, gateways and metrics; lookup selects the longest prefix and
+then the lowest metric, with stable first-match ties. Gateways must be reachable
+on the selected interface. Reconfiguration removes that interface's explicit
+routes and cancels in-flight diagnostics. Loopback (`127.0.0.1`) and locally
+configured addresses are delivered without Ethernet/ARP. Loopback works even
+with `-nic none`.
+
+`NET_ROUTE_SET/GET/DELETE/LOOKUP` expose fixed-size route records through netctl.
+`NET_CONFIG_GET` supplies connected-route information. For the usual QEMU user
+network, Mosh can run:
+
+```sh
+netctl config 0 10.0.2.15 255.255.255.0
+netctl gateway 0 10.0.2.2
+netctl routes 0
+netctl ping 10.0.2.2
+netctl ping 127.0.0.1
+```
+
+ICMP echo requests are answered and unknown IP protocols generate protocol-
+unreachable errors, limited to ten errors per second per interface. Errors and
+echo replies are suppressed for Ethernet broadcasts; ICMP errors do not trigger
+further ICMP errors. No general raw-IP socket API is introduced.
+
+`NET_PING_START/GET` is a minimal nonblocking diagnostic ABI. Each open netctl
+file owns one of sixteen slots; dup shares that slot, final close/exit releases
+it. Start accepts up to 1472 payload bytes and a 1–10000 ms timeout. Get returns
+`EAGAIN` while pending, then a result and RTT in microseconds. Pending neighbor
+resolution is retried within that timeout. Replies must match the peer, unique
+identifier/sequence, length and diagnostic payload; ICMP unreachable/time-exceeded
+errors are matched using the quoted request. No indefinitely sleeping syscall
+or per-ping heap allocation is required.
+
+The kernel IPv4 transport interface allows future UDP/TCP handlers to register
+at boot. Callbacks execute under the stack lock and must not reenter public
+network APIs; asynchronous outbound work must occur after returning.
+
+```sh
+make test-net
+python3 scripts/qemu_stack_validation.py --ipv4
+python3 scripts/qemu_stack_validation.py --loopback
+```
+
+The two-NIC peer checks ICMP in both directions, full-MTU messages, default and
+more-specific routes, and missing-reply timeouts. Host regressions cover malformed
+headers/checksums, fragments/options, rate limiting, diagnostic lifetime and route
+reconfiguration. The no-NIC mode validates native loopback independently.
 
 ## Driver and ownership
 

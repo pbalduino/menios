@@ -29,6 +29,19 @@ static int lookup(int fd, int raw, unsigned index, uint32_t target) {
   return ETIMEDOUT;
 }
 #define CHECK(condition, message) do { if(!(condition)) { puts("STACK FAIL: " message); return 1; } } while(0)
+static int check_ping(int fd, uint32_t dest, unsigned payload, int expected) {
+  net_ping_t ping = {.destination = dest, .timeout_ms = 500, .payload_size = payload};
+  if(ioctl(fd, NET_PING_START, &ping)) { printf("ping start errno=%d\n", errno); return 1; }
+  for(unsigned i = 0; i < 200; i++) {
+    if(ioctl(fd, NET_PING_GET, &ping) == 0) {
+      if(ping.result != expected) { printf("ping result=%d expected=%d\n", ping.result, expected); }
+      return ping.result != expected;
+    }
+    if(errno != EAGAIN) { printf("ping get errno=%d\n", errno); return 1; }
+    delay(10);
+  }
+  return 1;
+}
 int main(int argc, char** argv) {
   int fd = open("/dev/netctl", O_RDWR);
   CHECK(fd >= 0, "netctl open");
@@ -38,6 +51,10 @@ int main(int argc, char** argv) {
   (void)*(volatile char*)ro;
   CHECK(ioctl(fd, NET_CONFIG_GET, ro) < 0 && errno == EFAULT, "readonly output");
   munmap(ro, 4096);
+  CHECK(check_ping(fd, 0x7f000001, 17, 0) == 0, "loopback");
+  if(argc > 1 && !strcmp(argv[1], "loopback")) {
+    close(fd); puts("STACK PASS: loopback without NIC"); return 0;
+  }
   int raw[2];
   for(unsigned index = 0; index < 2; index++) {
     net_config_t c = {.interface = index, .address = 0x0a00020f + (index << 8), .netmask = 0xffffff00};
@@ -56,6 +73,20 @@ int main(int argc, char** argv) {
     for(unsigned i = 0; i < 2; i++) {
       CHECK(lookup(fd, raw[i], i, 0x0a000202 + (i << 8)) == 0, "resolve after expiry");
     }
+  }
+  if(argc > 1 && !strcmp(argv[1], "ip")) {
+    CHECK(check_ping(fd, 0x0a000202, 32, 0) == 0, "ICMP eth0");
+    CHECK(check_ping(fd, 0x0a000302, 1472, 0) == 0, "ICMP eth1 MTU");
+    net_route_t route = {.index = 0, .interface = 0, .gateway = 0x0a000202};
+    CHECK(ioctl(fd, NET_ROUTE_SET, &route) == 0, "default route");
+    route = (net_route_t){.index = 1, .interface = 1, .destination = 0xc0000200,
+      .netmask = 0xffffff00, .gateway = 0x0a000302};
+    CHECK(ioctl(fd, NET_ROUTE_SET, &route) == 0, "specific route");
+    CHECK(check_ping(fd, 0xc0000263, 63, 0) == 0, "longest prefix");
+    CHECK(check_ping(fd, 0xc6336401, 16, 0) == 0, "default gateway");
+    CHECK(check_ping(fd, 0xc63364fa, 16, -ETIMEDOUT) == 0, "ICMP timeout");
+    delay(100);
+    puts("STACK IPv4 PASS");
   }
   close(raw[0]); close(raw[1]); close(fd);
   puts("STACK PASS: ARP two interfaces, raw coexistence, retry and expiry");

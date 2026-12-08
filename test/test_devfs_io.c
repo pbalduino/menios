@@ -127,6 +127,38 @@ void test_tty_handle_keeps_requested_access_mode(void) {
   TEST_ASSERT_EQUAL_UINT(FILE_MODE_WRITE, proc.files[fd].file->mode);
 }
 
+static unsigned session_state[2], session_count;
+static int session_close(file_t* file) {
+  unsigned* state = file->private_data;
+  (*state)++;
+  return 0;
+}
+static const file_ops_t session_ops = {.close = session_close};
+static int session_open(char_device_t* device, int flags, file_t** out) {
+  (void)device; (void)flags;
+  if(session_count == 2) { return -ENFILE; }
+  *out = file_create(&session_ops, &session_state[session_count++], FILE_MODE_READ);
+  return *out ? 0 : -ENOMEM;
+}
+static void test_devfs_preserves_per_open_state_and_shared_descriptor_lifetime(void) {
+  static char_device_t device = {.name = "session-test", .minor_count = 1,
+    .access_mode = FILE_MODE_READ, .open = session_open};
+  TEST_ASSERT_EQUAL_INT(0, char_device_register(&device));
+  int first = open_device("/dev/session-test", O_RDONLY);
+  int second = open_device("/dev/session-test", O_RDONLY);
+  TEST_ASSERT_EQUAL_PTR(&session_state[0], proc.files[first].file->private_data);
+  TEST_ASSERT_EQUAL_PTR(&session_state[1], proc.files[second].file->private_data);
+  int duplicate = proc_file_dup(&proc, first, -1, false);
+  TEST_ASSERT_GREATER_OR_EQUAL_INT(0, duplicate);
+  TEST_ASSERT_EQUAL_INT(0, proc_file_close(&proc, first));
+  TEST_ASSERT_EQUAL_UINT(0, session_state[0]);
+  TEST_ASSERT_EQUAL_INT(0, proc_file_close(&proc, duplicate));
+  TEST_ASSERT_EQUAL_UINT(1, session_state[0]);
+  TEST_ASSERT_EQUAL_UINT(0, session_state[1]);
+  TEST_ASSERT_EQUAL_INT(0, proc_file_close(&proc, second));
+  TEST_ASSERT_EQUAL_UINT(1, session_state[1]);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_zero_repeated_reads_fill_requested_bytes_without_eof);
@@ -135,5 +167,6 @@ int main(void) {
   RUN_TEST(test_null_and_zero_accept_writes_and_readwrite_opens);
   RUN_TEST(test_device_handles_enforce_requested_access);
   RUN_TEST(test_tty_handle_keeps_requested_access_mode);
+  RUN_TEST(test_devfs_preserves_per_open_state_and_shared_descriptor_lifetime);
   return UNITY_END();
 }

@@ -11,11 +11,24 @@ import tempfile
 import time
 
 
+def checksum(data):
+    data = bytes(data)  # Padding for the checksum must not extend the packet itself.
+    if len(data) % 2:
+        data += b'\x00'
+    value = sum(struct.unpack('!' + 'H' * (len(data) // 2), data))
+    while value >> 16:
+        value = (value & 65535) + (value >> 16)
+    return (~value) & 65535
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', type=Path, default=Path('menios.hdd'))
     parser.add_argument('--cpus', type=int, choices=(1, 2), default=2)
-    parser.add_argument('--age', action='store_true', help='also wait for the real 60-second ARP expiry')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--ipv4', action='store_true')
+    mode.add_argument('--loopback', action='store_true')
+    mode.add_argument('--age', action='store_true', help='also wait for the real 60-second ARP expiry')
     parser.add_argument('--timeout', type=float, default=150)
     args = parser.parse_args()
     out = Path(tempfile.mkdtemp(prefix='menios-stack-')).resolve()
@@ -30,7 +43,9 @@ def main():
                    '-device', 'ahci,id=ahci', '-device', 'ide-hd,drive=hd0,bus=ahci.0',
                    '-drive', f'file={args.image.resolve()},format=raw,if=none,id=hd0',
                    '-rtc', 'base=utc,clock=host']
-        for i in range(2):
+        if args.loopback:
+            command += ['-nic', 'none']
+        for i in range(0 if args.loopback else 2):
             peer = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
             peer.bind(f'{directory}/host{i}')
             peers.append(peer)
@@ -70,6 +85,7 @@ def main():
                 sent_command = False
                 requests, missing, replies = [0, 0], [0, 0], [0, 0]
                 aging = False
+                echo_sent, echo_replies = [0, 0], [0, 0]
                 while time.monotonic() - start < args.timeout:
                     text = serial.read_text(errors='replace') if serial.exists() else ''
                     if any(word in text for word in ('STACK FAIL:', 'Page fault caught', 'User page fault',
@@ -79,7 +95,8 @@ def main():
                         raise RuntimeError('QEMU exited unexpectedly')
                     if not sent_command and ('[mosh] entering main loop' in text or '[mosh] main entry' in text):
                         time.sleep(2)
-                        line = '/bin/net_stack_check' + (' age' if args.age else '') + ' > /dev/ttyS0'
+                        mode = 'loopback' if args.loopback else 'ip' if args.ipv4 else 'age' if args.age else ''
+                        line = '/bin/net_stack_check ' + mode + ' > /dev/ttyS0'
                         for ch in line:
                             key = {'/': 'slash', '_': 'shift-minus', ' ': 'spc', '>': 'shift-dot',
                                    'S': 'shift-s'}.get(ch, ch)
@@ -91,21 +108,75 @@ def main():
                         print('Waiting for real ARP cache expiry', flush=True)
                         aging = True
                     if 'STACK PASS:' in text:
+                        if args.loopback:
+                            print('PASS native loopback without NIC', flush=True)
+                            return
+                        if args.ipv4:
+                            assert 'STACK IPv4 PASS' in text
+                            if echo_replies != [1, 1]:
+                                time.sleep(.05)
+                            else:
+                                assert echo_sent == [3, 2], echo_sent
                         assert requests == ([3, 3] if args.age else [2, 2]), requests
                         assert missing == [3, 3], missing
                         assert replies == [1, 1], replies
                         print('PASS two NICs: ARP requests/replies, malformed frames, raw coexistence, '
                               'bounded no-reply retries, reconfiguration' + (' and expiry' if args.age else ''), flush=True)
-                        return
+                        if not args.ipv4 or echo_replies == [1, 1]:
+                            if args.ipv4:
+                                print('PASS ICMP, MTU, longest-prefix/default routes and timeouts', flush=True)
+                            return
+                    if not peers:
+                        time.sleep(.1)
+                        continue
                     readable, _, _ = select.select(peers, [], [], .1)
                     for peer in readable:
                         i = peers.index(peer)
                         frame = peer.recv(65536)
-                        assert len(frame) >= 42 and frame[12:14] == b'\x08\x06', frame.hex()
+                        assert len(frame) >= 42, frame.hex()
                         guest_mac = bytes.fromhex(f'5254001234{0x56+i:02x}')
                         peer_mac = bytes([2, 0, 0, 0, 0, i + 1])
                         guest_ip = bytes([10, 0, i + 2, 15])
                         peer_ip = bytes([10, 0, i + 2, 2])
+                        if frame[12:14] == b'\x08\x00':
+                            assert args.ipv4
+                            ip = frame[14:]
+                            total = int.from_bytes(ip[2:4], 'big')
+                            assert ip[0] == 0x45 and checksum(ip[:20]) == 0 and ip[9] == 1
+                            assert ip[12:16] == guest_ip and frame[:6] == peer_mac
+                            icmp = ip[20:total]
+                            assert checksum(icmp) == 0
+                            if icmp[0] == 0:
+                                assert icmp[4:] == b'\x12\x34\x00\x09peer'
+                                echo_replies[i] += 1
+                                continue
+                            assert icmp[0] == 8
+                            echo_sent[i] += 1
+                            print(f"ICMP TX nic={i} destination={list(ip[16:20])} payload={len(icmp)}", flush=True)
+                            if ip[16:20] == bytes([198, 51, 100, 250]):
+                                continue
+                            expected_dest = (peer_ip, bytes([192, 0, 2, 99]) if i else bytes([198, 51, 100, 1]))
+                            assert ip[16:20] in expected_dest
+
+                            def send_ip(message, source):
+                                header = bytearray(ip[:20])
+                                header[12:16], header[16:20] = source, guest_ip
+                                header[2:4] = struct.pack('!H', 20 + len(message))
+                                header[10:12] = b'\x00\x00'
+                                header[10:12] = struct.pack('!H', checksum(header))
+                                peer.sendto(guest_mac + peer_mac + b'\x08\x00' + header + message, guest_paths[i])
+
+                            reply = bytearray(icmp)
+                            reply[0] = 0
+                            reply[2:4] = b'\x00\x00'
+                            reply[2:4] = struct.pack('!H', checksum(reply))
+                            send_ip(reply, ip[16:20])
+                            if echo_sent[i] == 1:
+                                request = bytearray(b'\x08\x00\x00\x00\x12\x34\x00\x09peer')
+                                request[2:4] = struct.pack('!H', checksum(request))
+                                send_ip(request, peer_ip)
+                            continue
+                        assert frame[12:14] == b'\x08\x06'
                         assert frame[6:12] == frame[22:28] == guest_mac
                         assert frame[28:32] == guest_ip
                         op = int.from_bytes(frame[20:22], 'big')
