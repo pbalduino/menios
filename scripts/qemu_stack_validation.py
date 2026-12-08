@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Validate the protocol stack with two isolated Ethernet peers and a disposable QEMU disk."""
+import argparse
+import json
+from pathlib import Path
+import select
+import socket
+import struct
+import subprocess
+import tempfile
+import time
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--image', type=Path, default=Path('menios.hdd'))
+    parser.add_argument('--cpus', type=int, choices=(1, 2), default=2)
+    parser.add_argument('--age', action='store_true', help='also wait for the real 60-second ARP expiry')
+    parser.add_argument('--timeout', type=float, default=150)
+    args = parser.parse_args()
+    out = Path(tempfile.mkdtemp(prefix='menios-stack-')).resolve()
+    serial = out / 'serial.log'
+    print(f'Artifacts: {out}', flush=True)
+    with tempfile.TemporaryDirectory(prefix='mst-', dir='/tmp') as directory:
+        peers = []
+        guest_paths = []
+        command = ['qemu-system-x86_64', '-M', 'q35,hpet=on', '-m', '2G', '-smp', str(args.cpus),
+                   '-vga', 'std', '-no-reboot', '-snapshot', '-display', 'none', '-monitor', 'none',
+                   '-serial', f'file:{serial}', '-qmp', f'unix:{directory}/qmp,server=on,wait=off',
+                   '-device', 'ahci,id=ahci', '-device', 'ide-hd,drive=hd0,bus=ahci.0',
+                   '-drive', f'file={args.image.resolve()},format=raw,if=none,id=hd0',
+                   '-rtc', 'base=utc,clock=host']
+        for i in range(2):
+            peer = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            peer.bind(f'{directory}/host{i}')
+            peers.append(peer)
+            guest_paths.append(f'{directory}/guest{i}')
+            command += ['-netdev', f'dgram,id=net{i},local.type=unix,local.path={guest_paths[i]},'
+                        f'remote.type=unix,remote.path={directory}/host{i}',
+                        '-device', f'e1000,id=nic{i},netdev=net{i},mac=52:54:00:12:34:{0x56+i:02x}']
+        (out / 'command.json').write_text(json.dumps(command, indent=2))
+        with (out / 'qemu.stderr').open('w') as errors:
+            process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors)
+            monitor = None
+            try:
+                start = time.monotonic()
+                while not Path(f'{directory}/qmp').exists():
+                    if process.poll() is not None or time.monotonic() - start > 10:
+                        raise RuntimeError('QEMU startup failed')
+                    time.sleep(.05)
+                monitor = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                monitor.settimeout(5)
+                monitor.connect(f'{directory}/qmp')
+                stream = monitor.makefile('rwb', buffering=0)
+                stream.readline()
+
+                def qmp(name, arguments=None):
+                    request = {'execute': name}
+                    if arguments is not None:
+                        request['arguments'] = arguments
+                    stream.write((json.dumps(request) + '\n').encode())
+                    while True:
+                        response = json.loads(stream.readline())
+                        if 'return' in response:
+                            return response['return']
+                        if 'error' in response:
+                            raise RuntimeError(response['error'])
+
+                qmp('qmp_capabilities')
+                sent_command = False
+                requests, missing, replies = [0, 0], [0, 0], [0, 0]
+                aging = False
+                while time.monotonic() - start < args.timeout:
+                    text = serial.read_text(errors='replace') if serial.exists() else ''
+                    if any(word in text for word in ('STACK FAIL:', 'Page fault caught', 'User page fault',
+                                                     'General protection', 'System halted')):
+                        raise AssertionError('Guest failure; see serial.log')
+                    if process.poll() is not None:
+                        raise RuntimeError('QEMU exited unexpectedly')
+                    if not sent_command and ('[mosh] entering main loop' in text or '[mosh] main entry' in text):
+                        time.sleep(2)
+                        line = '/bin/net_stack_check' + (' age' if args.age else '') + ' > /dev/ttyS0'
+                        for ch in line:
+                            key = {'/': 'slash', '_': 'shift-minus', ' ': 'spc', '>': 'shift-dot',
+                                   'S': 'shift-s'}.get(ch, ch)
+                            qmp('human-monitor-command', {'command-line': f'sendkey {key} 40'})
+                            time.sleep(.08)
+                        qmp('human-monitor-command', {'command-line': 'sendkey ret 40'})
+                        sent_command = True
+                    if 'STACK aging neighbors' in text and not aging:
+                        print('Waiting for real ARP cache expiry', flush=True)
+                        aging = True
+                    if 'STACK PASS:' in text:
+                        assert requests == ([3, 3] if args.age else [2, 2]), requests
+                        assert missing == [3, 3], missing
+                        assert replies == [1, 1], replies
+                        print('PASS two NICs: ARP requests/replies, malformed frames, raw coexistence, '
+                              'bounded no-reply retries, reconfiguration' + (' and expiry' if args.age else ''), flush=True)
+                        return
+                    readable, _, _ = select.select(peers, [], [], .1)
+                    for peer in readable:
+                        i = peers.index(peer)
+                        frame = peer.recv(65536)
+                        assert len(frame) >= 42 and frame[12:14] == b'\x08\x06', frame.hex()
+                        guest_mac = bytes.fromhex(f'5254001234{0x56+i:02x}')
+                        peer_mac = bytes([2, 0, 0, 0, 0, i + 1])
+                        guest_ip = bytes([10, 0, i + 2, 15])
+                        peer_ip = bytes([10, 0, i + 2, 2])
+                        assert frame[6:12] == frame[22:28] == guest_mac
+                        assert frame[28:32] == guest_ip
+                        op = int.from_bytes(frame[20:22], 'big')
+                        if op == 2:
+                            assert frame[:6] == frame[32:38] == peer_mac
+                            assert frame[38:42] == peer_ip
+                            replies[i] += 1
+                            continue
+                        assert op == 1 and frame[:6] == b'\xff' * 6
+                        if frame[38:42] == bytes([10, 0, i + 2, 250]):
+                            missing[i] += 1
+                            continue
+                        assert frame[38:42] == peer_ip
+                        requests[i] += 1
+                        header = guest_mac + peer_mac + b'\x08\x06'
+                        payload = struct.pack('!HHBBH', 1, 0x800, 6, 4, 2)
+                        reply = header + payload + peer_mac + peer_ip + guest_mac + guest_ip
+                        malformed = bytearray(reply)
+                        malformed[18] = 5
+                        peer.sendto(malformed, guest_paths[i])
+                        peer.sendto(reply[:30], guest_paths[i])
+                        peer.sendto(reply, guest_paths[i])
+                        if requests[i] == 1:
+                            request = bytearray(reply)
+                            request[:6] = b'\xff' * 6
+                            request[20:22] = b'\x00\x01'
+                            request[32:38] = b'\x00' * 6
+                            peer.sendto(request, guest_paths[i])
+                raise TimeoutError('Protocol validation timed out; see serial.log')
+            finally:
+                if monitor is not None:
+                    monitor.close()
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+                for peer in peers:
+                    peer.close()
+
+
+if __name__ == '__main__':
+    main()

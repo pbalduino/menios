@@ -122,6 +122,18 @@ void netdev_rx_enqueue_locked(netdev_t* dev, const void* frame, size_t length) {
   }
   dev->stats.rx_packets++;
   dev->stats.rx_bytes += length;
+  // Protocol delivery is independent of raw readers, including raw queue pressure.
+  if(dev->protocol_enabled && ((frame && ((const uint8_t*)frame)[12] == 8) &&
+     (((const uint8_t*)frame)[13] == 0 || ((const uint8_t*)frame)[13] == 6))) {
+    if(dev->protocol_count == NETDEV_RX_QUEUE_SIZE) {
+      dev->protocol_dropped++;
+    } else {
+      unsigned tail = (dev->protocol_head + dev->protocol_count) % NETDEV_RX_QUEUE_SIZE;
+      memcpy(dev->protocol_queue[tail].data, frame, length);
+      dev->protocol_queue[tail].length = length;
+      dev->protocol_count++;
+    }
+  }
   if(dev->rx_count == NETDEV_RX_QUEUE_SIZE) {
     dev->stats.rx_dropped++;
     return;
@@ -152,6 +164,20 @@ int netdev_receive(netdev_t* dev, void* frame, size_t capacity, size_t* length) 
   }
   netdev_unlock(dev, flags);
   return result;
+}
+
+int netdev_protocol_receive(netdev_t* dev, void* frame, size_t* length) {
+  uint64_t flags = netdev_lock(dev);
+  if(!dev->protocol_count) {
+    netdev_unlock(dev, flags);
+    return -EAGAIN;
+  }
+  *length = dev->protocol_queue[dev->protocol_head].length;
+  memcpy(frame, dev->protocol_queue[dev->protocol_head].data, *length);
+  dev->protocol_head = (dev->protocol_head + 1) % NETDEV_RX_QUEUE_SIZE;
+  dev->protocol_count--;
+  netdev_unlock(dev, flags);
+  return 0;
 }
 
 int netdev_set_mac(netdev_t* dev, const uint8_t mac[6]) {

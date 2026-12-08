@@ -96,6 +96,8 @@ KERNEL_SRC = \
 	src/kernel/drivers/net/e1000.c \
 	src/kernel/drivers/net/netdev.c \
 	src/kernel/drivers/net/selftest.c \
+	src/kernel/net/ethernet.c \
+	src/kernel/net/control.c \
 	src/kernel/fs/core/file.c \
 	src/kernel/fs/core/pipe.c \
 	src/kernel/fs/devfs/devfs.c \
@@ -211,8 +213,11 @@ MKNOD_ELF = $(OBJDIR)/usermode/mknod.elf
 
 NET_CHECK_ELF = $(OBJDIR)/usermode/net_check.elf
 
-USER_PROGRAM_ELFS = $(NET_CHECK_ELF) $(SHELL_CHECK_ELF) $(MOSH_ELF) $(ECHO_ELF) $(CAT_ELF) $(ENV_ELF) $(TRUE_ELF) $(FALSE_ELF) $(LS_ELF) $(KILL_ELF) $(PS_ELF) $(STAT_ELF) $(REALPATH_ELF) $(MALLOC_STRESS_ELF) $(MEM_ELF) $(ALARM_DEMO_ELF) $(TOUCH_ELF) $(MKNOD_ELF) $(SHUTDOWN_ELF)
-USERLAND_BINS = net_check shell_check mosh echo cat env true false ls kill ps stat realpath malloc_stress mem alarm_demo touch mknod shutdown
+NETCTL_ELF = $(OBJDIR)/usermode/netctl.elf
+NET_STACK_CHECK_ELF = $(OBJDIR)/usermode/net_stack_check.elf
+
+USER_PROGRAM_ELFS = $(NETCTL_ELF) $(NET_STACK_CHECK_ELF) $(NET_CHECK_ELF) $(SHELL_CHECK_ELF) $(MOSH_ELF) $(ECHO_ELF) $(CAT_ELF) $(ENV_ELF) $(TRUE_ELF) $(FALSE_ELF) $(LS_ELF) $(KILL_ELF) $(PS_ELF) $(STAT_ELF) $(REALPATH_ELF) $(MALLOC_STRESS_ELF) $(MEM_ELF) $(ALARM_DEMO_ELF) $(TOUCH_ELF) $(MKNOD_ELF) $(SHUTDOWN_ELF)
+USERLAND_BINS = netctl net_stack_check net_check shell_check mosh echo cat env true false ls kill ps stat realpath malloc_stress mem alarm_demo touch mknod shutdown
 
 
 BINUTILS_TOOLS = as ld objdump nm ar ranlib readelf objcopy strip strings size addr2line
@@ -607,6 +612,16 @@ else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' $@"
 endif
 
+$(NETCTL_ELF): app/netctl/netctl.c
+$(NET_STACK_CHECK_ELF): app/net_stack_check/net_stack_check.c
+$(NETCTL_ELF) $(NET_STACK_CHECK_ELF): | sdk
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(dir $@)
+	$(SDK_BIN_DIR)/menios-gcc $(EXTRA_CFLAGS) $< -o $@
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' $@"
+endif
+
 $(NET_CHECK_ELF): app/net_check/net_check.c | sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(dir $@)
@@ -850,6 +865,8 @@ ifeq ($(OS_NAME),linux)
 	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/user_demo ::/bin/user_demo
 	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/mosh ::/bin/mosh
 	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/shell_check ::/bin/shell_check
+	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/netctl ::/bin/netctl
+	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/net_stack_check ::/bin/net_stack_check
 	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/net_check ::/bin/net_check
 	mcopy -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/home/shell_validation.mosh ::/home/shell_validation.mosh
 	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/echo ::/bin/echo
@@ -1524,6 +1541,9 @@ ifeq ($(OS_NAME),linux)
 		-ffunction-sections -fdata-sections test/test_packet_file.c test/unity.c -Wl,--gc-sections \
 		-o $(BUILD_DIR)/test/test_packet_file
 	$(BUILD_DIR)/test/test_packet_file
+	gcc $(GCOV_FLAGS) -std=gnu11 -Wall -Wextra -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		test/test_net_stack.c test/unity.c -o $(BUILD_DIR)/test/test_net_stack
+	$(BUILD_DIR)/test/test_net_stack
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-net"
 endif

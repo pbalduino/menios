@@ -36,6 +36,13 @@ struct netdev {
   void* driver;
   netdev_stats_t stats;
   unsigned rx_head, rx_count;
+  bool protocol_enabled;
+  unsigned protocol_head, protocol_count;
+  uint64_t protocol_dropped;
+  struct {
+    size_t length;
+    uint8_t data[NETDEV_FRAME_MAX];
+  } protocol_queue[NETDEV_RX_QUEUE_SIZE];
   struct {
     size_t length;
     uint8_t data[NETDEV_FRAME_MAX];
@@ -52,6 +59,7 @@ void netdev_unlock(netdev_t* dev, uint64_t flags);
 int netdev_transmit(netdev_t* dev, const void* frame, size_t length);
 // Nonblocking dequeue for a future protocol stack. A short buffer does not consume the frame.
 int netdev_receive(netdev_t* dev, void* frame, size_t capacity, size_t* length);
+int netdev_protocol_receive(netdev_t* dev, void* frame, size_t* length);
 int netdev_set_mac(netdev_t* dev, const uint8_t mac[6]);
 int netdev_reset(netdev_t* dev);
 void netdev_get_stats(netdev_t* dev, netdev_stats_t* stats);

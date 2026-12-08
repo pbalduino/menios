@@ -1,3 +1,4 @@
+#include <kernel/net.h>
 /*
  * meniOS - An operating system project written from scratch for fun.
  *
@@ -190,6 +191,7 @@ void _start() {
   workqueue_start();
 
   hardware_initialize();
+  net_stack_start();
   netdev_selftest_start();
 
   user_init_launch();

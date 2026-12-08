@@ -1,0 +1,73 @@
+#include <kernel/net.h>
+#include <kernel/file.h>
+#include <kernel/thread.h>
+#include <kernel/serial.h>
+#include <string.h>
+#include <kernel/user_buffer.h>
+#include <sys/fcntl.h>
+#include <errno.h>
+
+static kthread_t network_thread;
+static char_device_t control_device;
+
+static int control_ioctl(file_t* file, unsigned long op, void* user) {
+  bool config_op = op == NET_CONFIG_SET || op == NET_CONFIG_GET;
+  if(!config_op && op != NET_ARP_GET && op != NET_ARP_RESOLVE) { return -ENOTTY; }
+  if((op == NET_CONFIG_SET || op == NET_ARP_RESOLVE) && !(file->mode & FILE_MODE_WRITE)) { return -EBADF; }
+  union { net_config_t config; net_neighbor_t neighbor; } data;
+  size_t size = config_op ? sizeof(data.config) : sizeof(data.neighbor);
+  if(!user_buffer_valid(user, size, op != NET_CONFIG_SET) || !user_buffer_in(&data, user, size)) {
+    return -EFAULT;
+  }
+  int rc;
+  if(op == NET_CONFIG_SET) { return net_configure(&data.config); }
+  if(op == NET_CONFIG_GET) { rc = net_configuration(&data.config); }
+  else { rc = net_neighbor(&data.neighbor, op == NET_ARP_RESOLVE); }
+  if(rc == 0 && !user_buffer_out(user, &data, size)) { return -EFAULT; }
+  return rc;
+}
+
+static int control_stat(file_t* file, struct stat* st) {
+  (void)file;
+  memset(st, 0, sizeof(*st));
+  st->st_mode = S_IFCHR | 0666;
+  st->st_nlink = 1;
+  st->st_rdev = control_device.dev;
+  return 0;
+}
+
+static const file_ops_t control_ops = {.ioctl = control_ioctl, .stat = control_stat};
+
+static int control_open(char_device_t* device, int flags, file_t** out) {
+  (void)device;
+  unsigned mode;
+  switch(flags & O_ACCMODE) {
+    case O_RDONLY: mode = FILE_MODE_READ; break;
+    case O_WRONLY: mode = FILE_MODE_WRITE; break;
+    case O_RDWR: mode = FILE_MODE_READ | FILE_MODE_WRITE; break;
+    default: return -EINVAL;
+  }
+  *out = file_create(&control_ops, NULL, mode);
+  return *out ? 0 : -ENOMEM;
+}
+
+static int network_worker(void* argument) {
+  (void)argument;
+  for(;;) {
+    net_stack_poll();
+    ksleep(5);
+  }
+  return 0;
+}
+
+void net_stack_start(void) {
+  if(kthread_create(&network_thread, "network", network_worker, NULL)) {
+    serial_printf("net: protocol worker unavailable\n");
+    return;
+  }
+  control_device = (char_device_t){.name = "netctl", .minor_count = 1,
+    .access_mode = FILE_MODE_READ | FILE_MODE_WRITE, .open = control_open};
+  if(char_device_register(&control_device)) {
+    serial_printf("net: configuration device unavailable\n");
+  }
+}

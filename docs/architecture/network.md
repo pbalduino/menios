@@ -26,8 +26,8 @@ backpressure events, overruns, interrupt count, link changes, and resets. With
 no initialized NIC, only the header appears. Each row is a consistent snapshot
 under its device lock; opening the file again refreshes the data.
 
-This is the Ethernet foundation for a future network stack. There is no ARP,
-IP, DHCP, TCP/UDP, socket API, or ping command yet. A link marked `up` does not
+Ethernet II and IPv4 ARP are implemented above the driver. There is no IP
+packet processing, DHCP, TCP/UDP, socket API, or ping command yet. A link marked `up` does not
 mean that the guest has an IP address or Internet access.
 
 ## Raw Ethernet devices
@@ -56,8 +56,9 @@ regardless of `O_NONBLOCK`:
   number. Seeking returns `ESPIPE`; no network-specific ioctls are introduced.
 
 This is binary packet I/O, not a text status endpoint. Use `/proc/netdev` for
-status. A future kernel protocol stack must coordinate RX ownership with these
-raw readers; no packet fan-out, hotplug, or multiuser authorization is provided.
+status. The protocol stack uses a separate bounded receive queue; raw readers cannot
+consume its frames. Raw readers still share their own queue. No hotplug or
+multiuser authorization is provided.
 
 To validate actual userspace syscalls with the local Ethernet peer:
 
@@ -73,6 +74,61 @@ metadata and rejected TX requests, and verifies invalid, read-only, and short
 RX buffers do not consume packets. This mode uses the normal kernel image
 (`NET_SELFTEST=0`); the diagnostic program expects the runner's fixed guest MAC
 and Ethernet peer. Absent/unsupported modes require `open` to return `ENOENT`.
+
+## Ethernet II and ARP
+
+A protocol worker drains a separate 32-frame queue per configured NIC every
+5 ms. The IRQ path copies ARP/IPv4 frames into that queue before attempting the
+raw queue, so a full raw queue cannot block the stack. Protocol queue overflow
+is bounded and counted separately in `netdev_t.protocol_dropped`. Protocol
+callbacks run in process context under the stack lock; lock order is stack then
+netdev, and callbacks may not sleep or reenter public stack APIs.
+
+Interfaces start unconfigured. Configure them explicitly through `/dev/netctl`
+using the fixed-size ioctl structures in `include/menios/net.h`, or from Mosh:
+
+```sh
+netctl config 0 10.0.2.15 255.255.255.0
+netctl show 0
+netctl arp 0
+```
+
+Addresses in this control ABI are host-order integers. Setting address and mask
+to zero disables protocol reception. Changes clear queued protocol frames and
+the interface's neighbor cache. Configuration is not persisted across reboot.
+Only contiguous nonzero masks and valid unicast interface addresses are accepted.
+The control device validates all input/output user pages before changing state.
+
+ARP accepts Ethernet/IPv4 packets addressed to the local interface, validates
+hardware/protocol types and lengths and cross-checks the sender Ethernet MAC.
+Requests for the configured address are answered, including probes with sender
+IP zero (which are not cached). Replies are accepted only for an existing
+neighbor entry and the local target MAC/IP. Gratuitous ARP and general learning
+from unrelated traffic are intentionally excluded. This validation does not
+provide cryptographic authentication of neighbors on the local network.
+
+Each interface has 16 entries. Reachable entries expire after 60 seconds.
+Resolution sends at most three requests one second apart, followed by a
+five-second failed-entry cooldown. Unresolved sends return `EAGAIN`; failures
+return `EHOSTUNREACH`, and full caches return `ENOBUFS`. No outgoing payloads are
+retained while waiting for ARP: callers own their data and retry within their
+own timeout. Thus pending traffic storage is zero and pending neighbor state
+is bounded. `NET_ARP_GET` exposes state and remaining lifetime by index.
+
+Tests exercise independent interfaces, malformed packets, expiration, retries,
+queue pressure and raw-reader coexistence:
+
+```sh
+make test-net
+make build
+python3 scripts/qemu_stack_validation.py --age
+```
+
+The QEMU runner uses two e1000 NICs and isolated local Ethernet peers. It starts
+`/bin/net_stack_check`, validates ARP requests and replies and requires exactly
+three unanswered requests per interface. `--age` also verifies the real
+60-second cache lifetime. Raw Ethernet regression remains available through
+`qemu_net_validation.py --userspace`.
 
 ## Driver and ownership
 
