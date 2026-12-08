@@ -8,11 +8,12 @@ reproducible.
 ## Top-Level Layout
 
 ```
-app/          # User programs built into the image (e.g. mosh, ps, kill)
+app/          # User programs built into the image (e.g. mosh, moe, ls, netctl)
 build/        # Generated artifacts (kernel, userland binaries, disk images)
 docs/         # Architecture notes, roadmaps, design discussions
 include/      # Public headers exported to kernel and userland
 src/          # Kernel and shared libc sources
+lib/lwip/     # Pinned TCP engine used by the network subsystem
 test/         # Unity-based host tests and stubs
 user/         # libc implementation and runtime support objects
 vendor/       # Third-party code (toolchains, Doom helper, etc.)
@@ -37,6 +38,7 @@ All kernel code lives under `src/kernel/` and is split by responsibility:
 | `input/` | Higher-level input processing (keyboard event queue, etc.) |
 | `ipc/` | Shared-memory manager and related primitives |
 | `mem/` | Physical and virtual memory managers, heap implementation, DMA helpers |
+| `net/` | Ethernet/ARP, IPv4/ICMP, UDP/TCP transport, socket lifecycle and network policy control |
 | `proc/` | Process lifecycle, scheduler, signals, kernel threading primitives |
 | `syscall/` | Syscall dispatch table and ABI entry plumbing |
 | `timer/` | HPET, PIT, LAPIC timer drivers and generic timer services |
@@ -71,7 +73,17 @@ Userland support code is split between:
 - `user/libc/` – User-mode entry glue, stdio shims, and libc-facing helpers.
 - `user/crt/` – Startup/termination objects linked into every program.
 - `app/` – Standalone programs that are installed into `/bin` at build time.
-- `src/usermode/` – Boot-time userland payloads (`init`, `user_demo`).
+- `src/kernel/user/` – Boot-time userland payloads (`init`, `user_demo`) and loaders.
+- `src/libc/` – Shared libc helpers, socket wrappers and the DNS resolver.
+
+`app/moe/` separates bounded text-buffer operations, escape-key decoding,
+verified file saves and console rendering. `app/ls/` owns display ordering;
+filesystem drivers retain their enumeration order. `app/netctl/` contains the
+network CLI, portable DHCP engine and persistent configuration service. The
+kernel e1000 driver is under `src/kernel/drivers/net/`; TCP uses the pinned
+lwIP core from `lib/lwip/`, while meniOS retains its own IPv4 and socket layers.
+Guest usage is documented under `docs/userspace/`, with implementation contracts
+under `docs/architecture/`.
 
 ## Build Output Expectations
 

@@ -236,10 +236,22 @@ arena entirely in userspace.
 
 ### IPC status
 
-Beyond shared memory the kernel does not yet expose sockets, message queues, or
-other IPC surfaces.  Future milestones (issues #105–#107) will extend the ABI;
-for now userland should rely on pipes, signals, shared memory, and the
-supervision helpers documented above.
+Pipes, signals, shared memory and IPv4 UDP/TCP sockets are available. Socket
+syscalls 107–119 cover creation, addressing, connection/listener lifecycle,
+shutdown, options and datagram/scatter-gather I/O; `SYS_GETSOCKOPT` retains
+number 69. Socket descriptors also support `read`, `write`, `dup`, `close` and
+fork/exec lifetime rules. Socket shutdown (112) is distinct from system power-off
+(105). See [network architecture](network.md) for byte order, supported flags,
+blocking/nonblocking behavior, deadlines and resource bounds.
+
+DNS resolution is a libc service (`getaddrinfo`/`getnameinfo` in `<netdb.h>`)
+using UDP/TCP sockets and effective settings from `/dev/netctl`; there is no DNS
+syscall. AF_UNIX, message queues and other IPC extensions remain separate work.
+
+`SYS_STDIN_POLL` and console reads honor the process input reservation exposed
+by `MENIOS_TTY_CLAIM`/`MENIOS_TTY_RELEASE` through ioctl. This lets `moe` receive
+control keys without Mosh consuming them. Stop, exec and exit release ownership;
+see [file descriptors](file_descriptors.md#console-input-ownership).
 
 ## Example: making a six-argument call
 

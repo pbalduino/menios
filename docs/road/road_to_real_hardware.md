@@ -61,14 +61,14 @@
 ### 🚧 **Partially Implemented**
 - **Graphics**: Framebuffer exists but only character-mode, no pixel-addressable mmap (#301)
 - **Input**: PS/2 keyboard works but only ASCII key-down events, no scan codes/key-up (#302)
-- **Network**: None implemented
+- **Network**: e1000/82540EM (`8086:100e`) validated in QEMU, with IPv4/ARP/ICMP, UDP/TCP sockets, DHCP and DNS; physical NIC support remains unvalidated. See [network architecture](../architecture/network.md).
 - **USB**: None implemented (critical for MacBook)
 - **WiFi**: None implemented
 
 ### ❌ **Missing / Not Implemented**
 - **USB Host Controllers** (UHCI/OHCI/EHCI/xHCI)
 - **USB HID drivers** (keyboard, mouse, trackpad)
-- **Network drivers** (Ethernet, WiFi)
+- **Additional network drivers** (physical Ethernet models beyond the validated QEMU 82540EM, WiFi)
 - **GPU acceleration** (Intel GMA, NVIDIA)
 - **Audio drivers** (HD Audio, AC'97)
 - **Power management** (ACPI S3/S4, CPU frequency scaling)

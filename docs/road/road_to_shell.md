@@ -4,6 +4,20 @@ This roadmap captures every dependency for shipping a **minimally functional int
 
 > **✅ MILESTONE COMPLETE:** Achieved in v0.1.0 (2025-10-13) and refined through v0.1.666 (2025-10-20). All 27 shell issues complete (100%). The mosh shell now includes enhanced stability, .moshrc support, and robust process management.
 
+## Console utilities added after the shell milestone (2026-12-08)
+
+- #443: `ls` now sorts bare names by default; `-U` preserves filesystem/VFS order.
+  See [directory listings](../userspace/ls.md).
+- #445: `moe` (meniOS editor) provides multiline file editing, arrow scrolling,
+  one-step undo and verified saves/backups. This is distinct from Mosh's line
+  editing and the future GUI editor. See [moe](../userspace/moe.md).
+- Network setup belongs to the init-supervised service and `/etc/network.conf`,
+  including DHCP/static policy and DNS. Use `moe` to edit it and `netctl network
+  reload` to apply it; `.moshrc` is not needed for boot networking. See
+  [network usage](../userspace/network.md).
+- Full termios remains open in #336. The editor uses raw console bytes and
+  process input reservation; Ctrl+Z is undo in moe and job suspension in Mosh.
+
 ## Definition of "Minimal Shell"
 
 A release that meets this milestone must satisfy all of the following:
@@ -116,7 +130,7 @@ Keep this document updated whenever shell-related PRs merge or new blockers appe
 
 ---
 
-**Last Updated**: 2025-10-20
+**Last Updated**: 2026-12-08
 **Status**: ✅ **MILESTONE COMPLETE - 27/27 issues (100%)**
 **Current Release**: v0.1.666 "DOOM READY" includes all shell features plus enhanced stability and .moshrc support
 **Achievement**: Delivered in v0.1.0, refined through v0.1.666 with robust process lifecycle management

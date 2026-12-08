@@ -6,6 +6,26 @@ This document tracks the major milestones for meniOS development.
 
 > **Release v0.1.0 "SHELL READY" (2025-10-13):** First public release celebrating the completion of the Mosh shell milestone with a polished interactive shell experience.
 
+## Recent Deliveries (2026-12-08)
+
+These deliveries extend the released milestones below; historical release
+counts are retained as release snapshots.
+
+| Area | Delivered | Tracking |
+| --- | --- | --- |
+| Directory listings | Default C/POSIX name order and `ls -U` for VFS order | #443; [usage](userspace/ls.md) |
+| Console editor | `moe` (meniOS editor): multiline edits, scrolling, undo, verified saves/backups and reboot persistence | #445; [usage](userspace/moe.md) |
+| Ethernet and IPv4 | e1000 discovery/raw devices, Ethernet II/ARP, IPv4 routes, ICMP and loopback | #67, #430, #68, #69 |
+| Sockets | Shared descriptor ABI, UDP datagrams and TCP streams | #432, #70, #433, #434, #435; tracker #71 complete |
+| Boot configuration | DHCP, `/etc/network.conf`, service supervision and validated reload | #436, #444 |
+| DNS | libc A/PTR/CNAME resolution, cache, UDP/TCP fallback and netctl hostname commands | #437 |
+
+See [network usage](userspace/network.md), [network architecture](architecture/network.md)
+and [roadmap #431](https://github.com/pbalduino/menios/issues/431). #72 diagnostics
+and #73 extensions remain open. Full termios (#336) was reopened after checking
+the source; moe uses the existing raw console with process input reservation.
+It is independent of the graphical editor planned in #410.
+
 ## 📊 Milestone Overview
 
 ### 1. **Mosh** (Shell Milestone)
@@ -879,7 +899,7 @@ Active work:
 
 ---
 
-**Last Updated**: 2025-11-03
+**Last Updated**: 2026-12-08
 **See Also**:
 - [Road to Shell](road/road_to_shell.md)
 - [Road to Buddy Allocator](road/road_to_buddy_allocator.md)

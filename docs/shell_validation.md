@@ -36,7 +36,8 @@ negative control, checks all expected assertion counts, exercises PATH completio
 and history, then runs `cat /dev/zero`, Ctrl+Z, jobs, bg, fg and Ctrl+C. It checks
 stopped state with ps, renewed reads after bg, SIGINT exit and shell recovery.
 `--interactive-only` skips the scripts for focused keyboard/job-control testing.
-`--listings-only` checks directory contents and mount-point isolation; see
+`--listings-only` checks directory contents, mount-point isolation, default
+name sorting and `ls -U` enumeration order; see
 [VFS directory listings](architecture/vfs_directory_listing.md).
 It rejects guest exceptions, imposes timeouts, terminates its own QEMU process,
 and retains serial output, screenshots and LAPIC samples in the printed artifact
@@ -106,3 +107,27 @@ above. After that correction, the syscall/signal suite passed (17 passed,
 both one and two configured CPUs: PATH completion, history, continuous zero
 reads, stopped state in ps, jobs, bg, fg, SIGINT termination and shell recovery.
 No guest exception occurred in those final focused runs.
+
+## Editor and configuration workflows
+
+[moe](userspace/moe.md) is a standalone console editor, separate from Mosh's
+command-line editor. Its keybindings include Ctrl+S/Q for save/quit, Ctrl+Z for
+undo, arrows with scrolling, Tab/Shift+Tab and whole-line deletion. Console input
+reservation keeps Mosh from consuming these keys while waiting for moe.
+
+```sh
+make test-ls test-moe
+python3 scripts/qemu_moe_validation.py
+```
+
+The native editor runner uses a disposable persistent disk, real PS/2 keys and
+framebuffer captures. It verifies save/reopen, explicit discard, vertical and
+horizontal scrolling, unchanged file bytes after navigation, return to Mosh,
+external stop/resume/termination and persistence after reboot. `shell_check
+moe-signals` is its guest-side signal/ownership assertion. This does not replace
+the shell job-control regression above.
+
+Use `moe /etc/network.conf` followed by `netctl network validate` and
+`netctl network reload` for guest-side network tests. The init-supervised
+network service, rather than `.moshrc`, owns boot configuration. See
+[network usage](userspace/network.md) for DHCP, static settings and DNS.

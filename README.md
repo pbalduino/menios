@@ -9,7 +9,8 @@
 - Limine-based boot, SMP-ready kernel, and uACPI hardware discovery.
 - Preemptive scheduler with fork/exec/wait, signals, shared memory, and fast syscalls.
 - Virtual file system with FAT32 read/write, block cache, and `/dev` nodes (`null`, `zero`, `tty0`, `fb0`).
-- Mosh interactive shell (history, completion, job control) plus a small `/bin`.
+- Mosh interactive shell (history, completion, job control), moe text editor, and core `/bin` utilities.
+- e1000 networking with IPv4/ARP/ICMP, UDP/TCP sockets, DHCP, DNS and persistent boot configuration.
 - doomgeneric port bundled as a userland game target.
 - Vendored [Tiny C Compiler (TCC) 0.9.24](https://bellard.org/tcc/) under `vendor/tcc-0.9.24/`.
 - Vendored [GNU binutils 2.45](https://www.gnu.org/software/binutils/) under `vendor/binutils-2.45/` for native assembler/linker work.
@@ -54,12 +55,20 @@ MeniOS ships with a growing collection of userland utilities in `/bin`:
 
 ### Shell & Core Utilities
 - **mosh** — Interactive shell with history, tab completion, and job control
+- **[moe](docs/userspace/moe.md)** — meniOS editor: multiline editing, scrolling, undo and verified saves with backups
+- **[ls](docs/userspace/ls.md)** — Sort names by default; `ls -U` preserves directory enumeration order
 - **cat**, **echo**, **env**, **true**, **false** — Standard POSIX utilities
 - **touch** — Create files and update timestamps
 - **realpath** — Canonicalize file paths
 - **head** — Display first lines of files
 - **stat** — Display detailed file metadata (validated)
 - **shutdown** — Clean ACPI power-off (#372)
+
+### Networking
+
+- **[netctl](docs/userspace/network.md)** — Inspect interfaces/routes/ARP, manage DHCP and network policy, resolve DNS names, and ping an address or hostname
+- **`/etc/network.conf`** — Persistent per-interface DHCP/static/disabled configuration and DNS servers, applied by an init-supervised service
+- **IPv4 sockets** — UDP datagrams and TCP streams through libc's BSD-style socket API; see the [network architecture](docs/architecture/network.md) for supported operations and bounds
 
 ### Development Tools (binutils 2.45) ✅
 - **as** — GNU assembler (x86-64)
@@ -115,24 +124,53 @@ See [issue #191 (CLOSED)](https://github.com/pbalduino/menios/issues/191) for th
 
 - [Roadmaps](docs/road/) — milestone breakdowns for shell, buddy allocator, GCC toolchain, Doom integration, **GUI stack**, and more.
   - [docs/road/road_to_gui.md](docs/road/road_to_gui.md) — complete GUI roadmap (Cairo, compositor, window manager, desktop environment)
+- [moe](docs/userspace/moe.md), [ls](docs/userspace/ls.md), and [network usage](docs/userspace/network.md) — guest commands, examples and limits.
+- [Network architecture](docs/architecture/network.md) — driver, protocol/socket APIs, DHCP/DNS policy and validation.
 - [docs/tools.md](docs/tools.md) — overview of the Menios toolchain wrapper scripts.
 - [docs/MILESTONES.md](docs/MILESTONES.md) — high-level progress tracker.
 - [docs/architecture/code_structure.md](docs/architecture/code_structure.md) — reference for the current kernel/userland layout and naming conventions.
-- [scheduler_issues.md](scheduler_issues.md) — notes on ready-queue redesign.
+- [Scheduler](docs/architecture/scheduler.md) — scheduling, ready queues and process lifecycle.
 - [CONTRIBUTING.md](CONTRIBUTING.md) & [CODING.md](CODING.md) — contribution workflow and style guide.
 
-## Ethernet driver
+## Networking
 
-`make run` includes an Intel e1000 (82540EM) virtual NIC. PCI detection registers
-it as `eth0` with raw packet I/O through `/dev/eth0`; run `cat /proc/netdev` to inspect its MAC, link state, and I/O
-counters. This provides Ethernet frame I/O; IP protocols and sockets are future
-work. See [network architecture and validation](docs/architecture/network.md).
+`make run` includes an Intel e1000 (82540EM) NIC. Supported devices appear as
+`eth0`–`eth3`, with raw frames at `/dev/ethN` and statistics at `/proc/netdev`.
+The default image uses DHCP on eth0 at boot; no `.moshrc` command is needed.
+
+```sh
+# Inside meniOS, after the lease is acquired
+netctl network status
+netctl dhcp 0 status
+netctl ping 10.0.2.2
+netctl resolve example.com
+netctl ping example.com
+
+# Edit persistent policy; Ctrl+S saves and Ctrl+Q exits moe
+moe /etc/network.conf
+netctl network validate
+netctl network reload
+```
+
+The file also holds DNS settings. Omitting `dns=` in a DHCP section uses the
+leased servers; specifying it overrides them. No `/etc/resolv.conf` is needed.
+Saved changes survive reboot of the same disk; `make build` creates a fresh
+image from `config/network.conf`. See [network usage](docs/userspace/network.md)
+for static configuration, multiple NICs, manual DHCP and troubleshooting.
+
+IPv4 UDP and TCP sockets and libc A/PTR DNS resolution are implemented. IPv6,
+fragmentation, forwarding, TLS and general-purpose connection tools remain
+outside this delivery; [issue #431](https://github.com/pbalduino/menios/issues/431)
+tracks the remaining work. Physical hardware has not yet been validated.
 
 ## Testing
 
 - `make test` — build and run the host Unity suite (uses Docker automatically on macOS).
 - `make coverage` — rerun the suite with `gcov` instrumentation and write a summary to `build/gcov/summary.txt`.
 - `make coverage-report` — regenerate the coverage summary from existing `.gcda/.gcno` data.
+- `make test-ls test-moe` — focused directory-ordering and editor tests.
+- `make test-net test-socket test-tcp test-dns` — protocol, socket, DHCP/policy and resolver regressions.
+- `python3 scripts/qemu_moe_validation.py` — real keyboard/editor workflow and same-disk reboot persistence on a disposable copy.
 - Boot with `make run` after kernel, IPC, filesystem, or other low-level changes to catch runtime regressions that host tests will miss.
 
 ## Repository Layout

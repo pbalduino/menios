@@ -2,6 +2,19 @@
 
 The meniOS project has grown to over 100+ tracked issues with complex interdependencies. To maintain readability, the dependency visualization has been split into multiple focused diagrams.
 
+## Current network and console status (2026-12-08)
+
+The PNG diagrams described below are historical snapshots. For the current
+network dependency graph, use [issue #431](https://github.com/pbalduino/menios/issues/431).
+e1000/raw Ethernet, ARP/IPv4/ICMP, UDP/TCP sockets, DHCP, persistent policy and
+DNS are implemented (#67/#430/#68/#69/#432/#70/#433/#434/#435/#436/#444/#437).
+#72 diagnostics and #73 extensions still have outstanding work.
+
+`ls` ordering (#443) and the independent `moe` console editor (#445) are delivered.
+Full termios (#336) remains open; it is not a hard dependency of moe's initial
+raw-console implementation. See [network usage](userspace/network.md),
+[moe](userspace/moe.md) and [milestone updates](MILESTONES.md).
+
 ## Available Diagrams
 
 ### 1. Critical Path (`issue_dependencies_critical.png`) 🔴
@@ -50,7 +63,7 @@ The meniOS project has grown to over 100+ tracked issues with complex interdepen
   - ❌ gets() (deliberately not implemented - security vulnerability)
 - Thread safety: #339 (depends on pthread #109)
 - Extended features: stdio, math, regex, TTY helpers, multiplexing
-- Future work: sockets, locale, wide-char, dynamic loader
+- IPv4 UDP/TCP sockets and DNS are now implemented; AF_UNIX, locale, wide-char and dynamic loader work remain separate.
 
 **Use this for:**
 - Understanding libc completeness
@@ -90,17 +103,17 @@ The meniOS project has grown to over 100+ tracked issues with complex interdepen
 - UACPI integration: #276 (complete ✅ – 22/22 primitives)
 - Work queue / IRQ / I/O port infrastructure (#278/#279/#281) marked complete ✅
 - Drivers ready to implement:
-  - #67 (e1000 network)
+  - #67 (e1000 network) — now completed; see the current graph above
   - #336 (termios)
   - #382 / #383 (audio stack)
-- Networking stack (future)
+- Networking stack — the snapshot predates the completed IPv4/UDP/TCP/DHCP/DNS deliveries
 
 **Use this for:**
 - Planning driver bring-up now that ACPI infrastructure is done
 - Prioritising networking vs. audio milestones
 - Tracking remaining hardware-focused work after UACPI
 
-**Key Insight:** Infrastructure is finished; the next milestones are the e1000 network driver and the Doom audio stack.
+**Current network note:** e1000 and the host IPv4 stack are delivered. Remaining network work is tracked in #431.
 
 ---
 
@@ -180,15 +193,16 @@ When updating diagrams:
 
 ---
 
-**Last Updated:** 2025-10-31
+**Diagram Snapshot:** 2025-10-31
+**Documentation Updated:** 2026-12-08
 **Total Issues Tracked:** 100+
 **Diagrams:** 4 (3 focused + 1 complete)
 
 ---
 
-## Critical Blocking Issue: #279
+## Historical Blocking Issue: #279
 
-**Issue #279 (Dynamic IRQ handler registration)** is currently the highest priority blocker in the project, blocking 5 open issues across 3 major subsystems:
+**Issue #279 (Dynamic IRQ handler registration)** was a blocker in the original snapshot. IRQ registration and e1000 are now implemented; the following list records the earlier dependency rationale.
 
 ### Blocked Issues
 
@@ -208,7 +222,7 @@ Without #279:
 
 ### Recommendation
 
-**Prioritize #279 as the highest priority task** to unblock:
+**Historical dependency rationale for #279:**
 - ACPI infrastructure (1 issue)
 - Networking stack (1 issue)
 - Audio subsystem (3 issues + Doom milestone)

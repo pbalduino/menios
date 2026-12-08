@@ -23,7 +23,7 @@ opaque `file_t` handles with reference counting and close-on-exec semantics.
 
 ## Pipes
 
-`src/kernel/fs/pipe.c` implements an anonymous pipe using a shared
+`src/kernel/fs/core/pipe.c` implements an anonymous pipe using a shared
 `pipe_shared_t` backing structure:
 
 - **Locking & wake-ups** – a `kmutex` guards the ring buffer while a pair of
@@ -43,12 +43,37 @@ clones stdout with `dup`, and streams data from the parent to the forked child.
 
 ## Debugging & Testing
 
-- `make test` covers the descriptor helpers indirectly via the kmutex suite.
-- `make run` boots the kernel, starts three user demo processes, fork/exec the
-  demo elf, and prints messages proving the pipe round-trip works.
+- `make test` covers descriptor access modes, cloning/close, pipes, ioctl,
+  streaming devices, shell execution and signal cleanup.
+- `make test-socket test-tcp` covers UDP/TCP descriptor lifetime, partial I/O,
+  nonblocking calls, signal interruption and receive/send deadlines.
+- `make run` boots init, its supervised network service and Mosh. Native shell,
+  editor and network runners exercise the same descriptor API in QEMU.
 
-This subsystem unlocks richer IPC primitives and sets the stage for higher
-level facilities (sockets, stdio, shell) built atop the same descriptor API.
+## Sockets and raw network devices
+
+IPv4 UDP/TCP sockets use reference-counted `file_t` endpoints. Duplicated or
+inherited descriptors share state; final close destroys the endpoint. Stream
+reads/writes may be partial, while UDP operations preserve datagram boundaries.
+`/dev/ethN` provides separate nonblocking raw-frame queues; `/dev/netctl` exposes
+configuration/diagnostic ioctls. See [network architecture](network.md) for bounds,
+flags, queue ownership and interruption semantics.
+
+## Console input ownership
+
+The existing console is raw: input bytes are delivered without line buffering,
+echo, software flow control or kernel-generated Ctrl+C/Ctrl+Z signals. Full
+termios remains open in #336. `moe` reserves input with `MENIOS_TTY_CLAIM` on a
+TTY descriptor; `MENIOS_TTY_RELEASE` relinquishes it. Another process receives
+`EBUSY` when claiming. While reserved, other reads and `SYS_STDIN_POLL` cannot
+consume queued bytes. The owner can still poll/read normally.
+
+Reservation is process-owned, not inherited by fork. It ends explicitly or on
+stop, exec or exit, including forced termination. Closing a descriptor alone
+does not release it. The editor handles resume by reacquiring and redrawing.
+No termios mode is changed. `TIOCGWINSZ` reports the actual framebuffer text
+geometry. Host ioctl tests and the [moe native runner](../userspace/moe.md#validation)
+cover ownership and cleanup.
 
 ## Null/zero devices and streaming cat
 

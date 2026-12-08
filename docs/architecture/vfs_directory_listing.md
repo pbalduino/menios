@@ -15,7 +15,12 @@ For example, with mounts at `/tmp`, `/dev`, `/proc`, `/tmp/tools` and
 Nested mounts also appear under ordinary subdirectories of a filesystem.
 Only immediate children are synthesized: mounting `/a/b` alone does not create
 an implicit `/a` directory. Entries use basenames, and a mount shadows a
-same-named underlying entry without producing duplicates. Ordering is unspecified.
+same-named underlying entry without producing duplicates. VFS ordering is unspecified.
+
+The userspace `ls` command sorts by bare name in C/POSIX byte order by default
+(#443), ignoring the display suffix `/` when comparing names. `ls -U [DIR]`
+preserves the VFS order, including mount points. Sorting belongs to the utility,
+not to the VFS or filesystem drivers. See [ls usage](../userspace/ls.md).
 
 Direct mount entries are snapshotted under the VFS lock. Filesystem listing and
 consumer callbacks run after releasing that lock. A consumer's request to stop
@@ -39,7 +44,7 @@ python3 scripts/qemu_shell_validation.py --listings-only --cpus 1
 ```
 
 This verifies root mount entries exactly once, empty tmpfs, a file created with
-`touch`, and isolated procfs/devfs listings. The controller retains serial logs
+`touch`, isolated procfs/devfs listings, default name sorting, and `-U` enumeration order. The controller retains serial logs
 and a screenshot, then terminates its VM. The fixture exists only in that VM's
 tmpfs. Nested mounts are covered by the host tests because the shell has no mount
 command for constructing them.

@@ -1,4 +1,13 @@
-# Ethernet device layer
+# Network subsystem
+
+For guest commands, boot configuration and troubleshooting, see
+[Network usage](../userspace/network.md). This reference describes the driver,
+protocols, descriptor ABI, policy lifecycle and validation limits. The current
+stack includes Ethernet II/ARP, host IPv4/ICMP/loopback, UDP/TCP sockets, DHCPv4
+and libc DNS resolution. [Issue #431](https://github.com/pbalduino/menios/issues/431)
+tracks remaining diagnostics and extensions.
+
+## Ethernet device layer
 
 meniOS supports the QEMU **e1000 / Intel 82540EM** PCI device (`8086:100e`) on
 x86-64. PCI enumeration detects the device; no fixed PCI slot is assumed. Other
@@ -27,8 +36,8 @@ no initialized NIC, only the header appears. Each row is a consistent snapshot
 under its device lock; opening the file again refreshes the data.
 
 Ethernet II, ARP, host IPv4, static routing, loopback and ICMP are implemented.
-DHCPv4 and IPv4 UDP sockets are available to userspace. IPv4 TCP stream sockets are also available. A link marked `up` does not
-mean that the guest has an IP address or Internet access.
+DHCPv4, IPv4 UDP/TCP sockets and DNS A/PTR resolution are available to userspace.
+A link marked `up` does not mean that the guest has an IP address or Internet access.
 
 ## Raw Ethernet devices
 
@@ -84,7 +93,9 @@ is bounded and counted separately in `netdev_t.protocol_dropped`. Protocol
 callbacks run in process context under the stack lock; lock order is stack then
 netdev, and callbacks may not sleep or reenter public stack APIs.
 
-Interfaces start unconfigured. Configure them explicitly through `/dev/netctl`
+Interfaces begin unconfigured at the driver layer; the boot policy service
+configures managed interfaces (DHCP on eth0 by default). Unmanaged interfaces
+can be configured explicitly through `/dev/netctl`
 using the fixed-size ioctl structures in `include/menios/net.h`, or from Mosh:
 
 ```sh
@@ -95,7 +106,9 @@ netctl arp 0
 
 Addresses in this control ABI are host-order integers. Setting address and mask
 to zero disables protocol reception. Changes clear queued protocol frames and
-the interface's neighbor cache. Configuration is not persisted across reboot.
+the interface's neighbor cache. These direct ioctl/CLI changes are temporary;
+use `/etc/network.conf` for persistent policy. Stop/relinquish managed DHCP
+before trying to change its address manually.
 Only contiguous nonzero masks and valid unicast interface addresses are accepted.
 The control device validates all input/output user pages before changing state.
 
@@ -174,9 +187,8 @@ identifier/sequence, length and diagnostic payload; ICMP unreachable/time-exceed
 errors are matched using the quoted request. No indefinitely sleeping syscall
 or per-ping heap allocation is required.
 
-The kernel IPv4 transport interface allows future UDP/TCP handlers to register
-at boot. Callbacks execute under the stack lock and must not reenter public
-network APIs; asynchronous outbound work must occur after returning.
+The kernel IPv4 transport interface registers UDP and TCP handlers at boot.
+Callbacks execute under the stack lock and must not reenter public network APIs; asynchronous outbound work must occur after returning.
 
 ```sh
 make test-net
@@ -217,7 +229,7 @@ reconfiguration. The no-NIC mode validates native loopback independently.
   are not implemented. Unicast MAC filtering and broadcast reception are enabled.
 - The IRQ handler drains at most one ring per invocation. It performs no
   allocations, sleeps, or protocol callbacks. IRQ moderation limits interrupt
-  frequency; the future stack can dequeue frames in process context.
+  frequency; the protocol worker dequeues frames in process context.
 - Locks shared with IRQ handlers disable/restore local interrupts. Lock order
   is per-interface only. The generic workqueue is not used on this IRQ path,
   avoiding its allocation and sleeping synchronization requirements.
@@ -311,8 +323,9 @@ The libc wrappers cover socket, bind, connect, listen, accept, shutdown,
 getsockname/getpeername, getsockopt/setsockopt and send[to]/recv[from]. Syscalls
 107–117 are reserved for these operations; getsockopt retains number 69.
 Socket shutdown has its own syscall and does not invoke system shutdown (105).
-The UDP provider is registered at boot: AF_INET/SOCK_DGRAM is available.
-SOCK_STREAM still returns EPROTONOSUPPORT until #434/#435 integrate TCP.
+UDP and TCP providers are registered at boot: AF_INET/SOCK_DGRAM and
+AF_INET/SOCK_STREAM are available. Their protocol-specific behavior is described
+below; AF_UNIX remains separate work.
 Invalid families return EAFNOSUPPORT; invalid types return ESOCKTNOSUPPORT.
 
 Endpoints use `file_t` and the normal process descriptor table. `dup`/fork share
@@ -331,7 +344,8 @@ packet on a short receive (EMSGSIZE), supports MSG_PEEK, and handles empty
 messages. Transport integrations must explicitly choose/document datagram
 truncation or stream buffering semantics rather than treating this helper as a
 complete BSD transport implementation. UDP overrides this helper with truncation
-and integrates file read/write in #433. Accept and stream state remain in #435.
+and integrates file read/write (#433). TCP supplies accept and stream state
+through the implementation delivered in #435.
 
 Binding is exclusive per provider/interface/local address/port. Two explicitly
 selected, distinct interfaces can bind the same port; automatic interface selection
@@ -363,8 +377,7 @@ again and atomically enroll the waiter, returning immediately if it changed.
 Wait/wake must synchronize with scheduler signal and timer wakeups; the hook
 returns EINTR or EAGAIN as appropriate. A provider without wait/wake hooks cannot
 block and returns EOPNOTSUPP after a would-block attempt. The mock tests exercise
-this contract; UDP supplies the scheduler integration described below. TCP
-will reuse it in #435.
+this contract; UDP and TCP use the scheduler integration described below.
 
 A receive producer must hold a file reference or a transport lifetime guarantee
 that `destroy` synchronously revokes before freeing the endpoint. Destruction
@@ -526,8 +539,7 @@ netctl dhcp 0 &
 The default QEMU user network normally supplies address `10.0.2.15/24`, gateway
 `10.0.2.2`, and DNS `10.0.2.3`. `status` reports state, link, effective address,
 mask, gateway, server, up to three DNS addresses and remaining lease time.
-DNS addresses are stored and exposed, but name resolution still belongs to
-#437. `/etc/network.conf` supplies automatic startup through #444, described below.
+DNS addresses feed the libc resolver implemented by #437. `/etc/network.conf` supplies automatic startup through #444, described below.
 Leases themselves are not persisted; each boot negotiates a new lease.
 
 The portable client engine in `app/netctl/dhcp_client.c` performs
@@ -682,7 +694,7 @@ restart budget is exhausted.
 ```sh
 netctl network validate                  # parse /etc/network.conf, no changes
 netctl network apply                     # submit the default file
-netctl network reload                    # same operation, useful after editing
+netctl network reload                    # same operation, useful after editing with moe
 netctl network validate /tmp/test.conf
 netctl network apply /tmp/test.conf       # temporary policy, does not rewrite /etc
 netctl network status                    # effective address/DNS and request state
@@ -715,8 +727,8 @@ up to three effective servers per interface and their source: none, static,
 DHCP or file override. A DHCP `dns=` override wins over leased servers while that
 lease has an effective address; lease loss removes effective DNS. The DHCP lease
 query still reports the server's advertised addresses. Static DNS is removed
-when the interface is cleared/reconfigured. This supplies configuration for
-#437 and does not implement hostname resolution.
+when the interface is cleared/reconfigured. This supplies configuration to the libc resolver (#437), which performs
+hostname resolution above the policy layer.
 
 ### Validation
 
