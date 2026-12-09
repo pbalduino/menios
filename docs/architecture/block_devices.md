@@ -18,11 +18,27 @@ to higher layers.
 - **Synchronous helpers** – Kernel clients can use
   `block_device_read()`/`block_device_write()` and `block_device_flush()` to
   issue simple operations without worrying about the driver details.
-- **Block cache** – `block_cache.c` tracks a small LRU of recently accessed
-  sectors (currently 256 entries) and performs write-through updates. Reads hit
-  the cache first and fall back to the driver on a miss; successful reads or
-  writes refresh the cached copy. Devices with sector sizes larger than 4 KiB
-  bypass the cache automatically.
+- **Block cache** – `block_cache.c` provides up to 512 buffers with blocks up to
+  4 KiB. Each device/LBA has one reservation, including while its first read is
+  pending. Competing readers and writers wait for that reservation.
+
+## Buffer Ownership and Writeback
+
+`bread()` and `bget()` grant exclusive ownership until `brelse()`. The owner may
+read or change the bytes, mark them with `bdirty()`, or persist them immediately
+with `bwrite()`. Normal block-device writes mark the cache dirty; FAT32 also uses
+owner-held `bwrite()` for synchronous persistence.
+
+Pressure and device flushes reserve each buffer throughout backend I/O. Device
+flush and invalidation wait for active owners; callers must release their own
+buffers before invoking these operations. An older flush therefore cannot
+clear a later write's dirty state or complete against a reused cache slot.
+
+A failed eviction retains the old key, data and dirty count and returns a failed
+acquisition. Failed writeback during invalidation or shutdown also retains the
+recoverable dirty copy. A failed read removes its reservation and wakes waiters
+so they can retry. `make test-block-cache` exercises these paths with controlled
+concurrent I/O and injected backend errors.
 
 ## Initialization Flow
 
@@ -45,8 +61,5 @@ to higher layers.
   writes, with interrupts unmasking completion on vector `0x40`. During boot the
   VFS mounts the FAT32 volume at `/`, and `user_demo_launch()` logs a
   depth-limited directory tree to the serial console as a smoke test.
-- Block cache already reduces redundant reads for FAT32 and future filesystems;
-  once write-back policies are needed we can extend the current write-through
-  implementation.
 - Extend the API with asynchronous I/O and request queues once drivers require
   higher throughput.

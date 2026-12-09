@@ -46,6 +46,20 @@ higher-priority task becomes ready.
   `proc_mark_ready`, so waiters sleep in the normal queues instead of busy
   looping on spinlocks.
 
+## Blocking Primitive Handoffs
+
+`proc_mark_ready()` owns the state transition and ready-queue insertion; mutex
+unlock must not preassign `READY`. Internal mutex spinlocks mask interrupts so
+preemption cannot park a task while it still holds one.
+
+Condition waits mask interrupts across waiter registration, publishing
+`WAITING`, releasing the predicate mutex and requesting a yield. Their nodes
+live on the blocked stack, so allocation failure cannot leave a retry loop
+holding the predicate mutex. Notifications dequeue before waking; spurious
+wakeups unlink the node before return. Every valid wait reacquires the mutex.
+`make test-scheduler` covers these handoffs with the real scheduler, including
+signal/broadcast, duplicate wakes and allocation failure.
+
 ## Kernel Interaction
 
 * The kernel process acts as the idle task with the lowest priority and is never

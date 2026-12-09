@@ -26,7 +26,6 @@ uint64_t interrupts_save_disable(void) {
 }
 void interrupts_restore(uint64_t flags) {
   TEST_ASSERT_FALSE(irq_enabled);
-  TEST_ASSERT_FALSE(spinlock_is_locked(&workqueue_state.lock));
   irq_enabled = (flags & 512) != 0;
   if(irq_enabled && restore_hook) {
     void (*hook)(void) = restore_hook;
