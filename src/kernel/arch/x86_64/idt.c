@@ -1,4 +1,5 @@
 #include <kernel/console.h>
+#include <kernel/framebuffer.h>
 #include <kernel/arch/x86_64/gdt.h>
 #include <kernel/arch/x86_64/idt.h>
 #include <kernel/kernel.h>
@@ -28,15 +29,17 @@ static void idt_set_entry(int interruption, void* handler, uint8_t type_attr) {
 }
 
 static void exception_log(const char *fmt, ...) {
+  // Diagnostics must bypass process stdout (which can be redirected or a
+  // serial+framebuffer TTY), and reach each physical destination exactly once.
+  char buffer[2048];
   va_list args;
-
   va_start(args, fmt);
-  vprintf(fmt, args);
+  vsnprintk(buffer, sizeof(buffer), fmt, args);
   va_end(args);
-
-  va_start(args, fmt);
-  serial_vprintf(fmt, args);
-  va_end(args);
+  serial_puts(buffer);
+  for(const char* ch = buffer; *ch; ch++) {
+    fb_putchar(*ch);
+  }
 }
 
 static const char *gpf_table_name(idt_gpf_table_t table) {

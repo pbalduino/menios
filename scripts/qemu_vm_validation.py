@@ -85,6 +85,9 @@ def main():
                     print(result, name, flush=True)
                 if not cases or any(result != 'PASS' for result, _ in cases) or 'VM_CHECK PASS failures=0' not in text:
                     raise AssertionError('VM regression failed; inspect serial.log')
+                faults = re.findall(r'User page fault at .*terminating pid=(\d+)', text)
+                if len(faults) != 5 or len(set(faults)) != 5:
+                    raise AssertionError('Expected one diagnostic for each of five fatal user faults')
                 qmp('screendump', {'filename': str(out / 'screen.ppm')})
                 print(f'PASS native VM validation ({len(cases)} checks)', flush=True)
             finally:
