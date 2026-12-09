@@ -27,10 +27,71 @@
 
 | Platform | Requirements |
 |----------|--------------|
-| Linux    | `gcc`, `make`, `ld`, `qemu-system-x86_64` |
-| macOS    | `docker`, `make`, `qemu-system-x86_64`, optional `x86_64-elf` toolchain via Homebrew |
+| Linux x86-64 | GCC, GNU Make/binutils, Git, NASM, `sgdisk`, mtools, `xorriso`, and the Limine binary release prepared below; QEMU for running the image |
+| macOS | Docker, Make, Git and `qemu-system-x86_64`; the Docker build installs NASM, disk-image tools and Limine |
 
-An `x86_64-elf` cross-compiler is preferred; the build falls back to the host compiler when unavailable.
+The native kernel build uses `/usr/bin/gcc`, `/usr/bin/ld` and `/usr/bin/nasm`
+by default (`GCC_DIR` can override this directory). Userland prefers an
+`x86_64-elf` cross-compiler when available and otherwise uses host GCC.
+All target C sources explicitly use GNU C11. Python 3 is needed for the native
+QEMU validation scripts; `cppcheck` is optional for `make check`.
+
+#### Arch Linux
+
+Install the build and run dependencies:
+
+```sh
+sudo pacman -Syu --needed base-devel git nasm gptfdisk mtools libisoburn qemu-system-x86 qemu-ui-gtk python
+```
+
+`base-devel` supplies GCC, Make and GNU binutils. The image tools are supplied by
+[`gptfdisk`](https://archlinux.org/packages/extra/x86_64/gptfdisk/files/)
+(`sgdisk`), `mtools` (`mformat`, `mmd`, `mcopy`) and
+[`libisoburn`](https://archlinux.org/packages/extra/x86_64/libisoburn/files/)
+(`xorriso`). `qemu-ui-gtk` supplies a graphical display backend for `make run`.
+Then prepare Limine as described below.
+
+#### Debian / Ubuntu (x86-64)
+
+```sh
+sudo apt-get update
+sudo apt-get install build-essential binutils git nasm gdisk mtools xorriso qemu-system-x86 qemu-system-gui python3
+```
+
+The package containing `sgdisk` is named `gdisk` on these distributions.
+Then prepare Limine as described below.
+
+#### Limine for native Linux builds
+
+Prepare the same `v10.x-binary` release branch used by the Docker build. The
+binary release includes BIOS/UEFI assets; `make` builds its host utility. Keep
+this checkout outside the project's generated `build/` directory:
+
+```sh
+mkdir -p "$HOME/.local/share/menios"
+git clone --depth=1 --branch=v10.x-binary https://codeberg.org/Limine/Limine.git "$HOME/.local/share/menios/limine-v10"
+make -C "$HOME/.local/share/menios/limine-v10"
+export LIMINE_PATH="$HOME/.local/share/menios/limine-v10/limine"
+```
+
+Run the clone/build steps once. Export `LIMINE_PATH` in each new shell, add that
+export to your shell profile, or pass it directly to Make:
+
+```sh
+make LIMINE_PATH="$HOME/.local/share/menios/limine-v10/limine" build
+```
+
+By default, the Makefile looks for `limine` on `PATH`, then in
+`build/bin/limine`. It does not download Limine during a native Linux build.
+`LIMINE_PATH` overrides discovery; the asset directory defaults to the same
+directory as that executable. A packaged installation with assets elsewhere
+also needs `LIMINE_DIR=/path/to/assets`. Copying only the executable is
+insufficient: `limine-bios.sys`, `limine-bios-cd.bin`, `limine-uefi-cd.bin` and
+`BOOTX64.EFI` are required too.
+
+`Limine binary not found at build/bin/limine` means this preparation or path
+selection is missing. `Missing required tool: sgdisk` means the image-tool
+package is missing; use `gptfdisk` on Arch or `gdisk` on Debian/Ubuntu.
 
 The guest CPU must support x86-64 with NX (execute-disable) for protected user pages.
 The default QEMU CPU provides this capability.
@@ -38,14 +99,17 @@ The default QEMU CPU provides this capability.
 ### Build & Run
 
 ```bash
-make binutils    # build the native binutils toolchain into build/bin/
 make userland    # build libc and user programs only
 make build       # build kernel + disk image (runs userland build when needed)
 make run         # launch meniOS in QEMU
 make check       # run cppcheck against kernel sources
 ```
 
-To point at a custom toolchain:
+`make build` creates fresh `menios.hdd` and `menios.iso` images. It does not
+preserve files created inside a previous guest disk. The optional `make binutils`
+target builds guest development tools; it is not a prerequisite for booting.
+
+To point userland at a custom toolchain:
 
 ```bash
 export MENIOS_HOST_CC=/opt/cross/bin/x86_64-elf-gcc

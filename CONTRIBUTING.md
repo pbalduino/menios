@@ -18,17 +18,9 @@ Thank you for your interest in contributing to meniOS! This hobby operating syst
 
 ### Prerequisites
 
-**For Linux Users:**
-- GCC cross-compiler toolchain
-- GNU Make
-- QEMU (for testing)
-- Git
-
-**For macOS Users:**
-- Docker
-- GNU Make
-- QEMU (for testing)
-- Git
+Follow the platform-specific [README prerequisites](README.md#prerequisites),
+including the native Linux Limine preparation. The README lists the Arch and
+Debian/Ubuntu package commands and explains `LIMINE_PATH`/`LIMINE_DIR`.
 
 ### Quick Setup
 
@@ -46,36 +38,32 @@ Thank you for your interest in contributing to meniOS! This hobby operating syst
 3. **Verify Setup**
    - The system should boot in QEMU
    - You should see the meniOS console with kernel output
-   - User mode demo should execute successfully (printing via syscall and exiting)
+   - The Mosh prompt should appear and accept commands
 
 ## Development Environment
 
 ### Docker Development (Recommended for macOS)
 
-meniOS includes a Docker-based development environment that provides a consistent build environment across platforms:
+On macOS, `make build` invokes the Docker environment, which includes the
+compiler, image tools and Limine. Run QEMU on the macOS host:
 
-```bash
-# Build Docker image
-make docker-build
-
-# Build kernel in Docker
-make docker-run-build
-
-# Development with bind mount
-make docker-dev
+```sh
+make build
+make run
 ```
 
 ### Native Development (Linux)
 
-For Linux users, native development is supported with appropriate cross-compilation tools:
+Install the packages and prepare Limine using the
+[README native Linux instructions](README.md#prerequisites), then run from the
+meniOS checkout:
 
-```bash
-# Install dependencies (Ubuntu/Debian)
-sudo apt-get install gcc-multilib qemu-system-x86 make git
-
-# Build and run
+```sh
 make build run
 ```
+
+Keep `LIMINE_PATH` exported in that shell, or pass it to Make. A successful
+compiler setup alone does not supply the disk-image utilities or bootloader.
 
 ## Understanding the Project
 

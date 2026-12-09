@@ -29,6 +29,17 @@ All scripts treat `MENIOS_SDK_ROOT` as the canonical sysroot. If the variable is
 unset they fall back to `${repo}/build/sdk` and, for backward compatibility,
 the repository root.
 
+## Native Build Prerequisites
+
+Compiler wrappers do not install the image tools or bootloader. Native Linux
+builds also need NASM, `sgdisk`, mtools, `xorriso` and a prepared Limine binary
+release. The [README](../README.md#prerequisites) provides package commands and
+the Limine setup used for Arch validation.
+
+`LIMINE_PATH` selects the host executable. `LIMINE_DIR` selects its BIOS/UEFI
+assets and defaults to the executable's directory. The Docker image prepares
+these dependencies automatically; native Linux `make build` does not.
+
 ## Build Integration
 
 The kernel, user libc, applications, and Doom explicitly select GNU C11 so that
@@ -41,7 +52,11 @@ The build included the kernel, libc, applications, Doom, and HDD/ISO images;
 the reported Doom enum error and atomic initializer deprecations were absent.
 The current Arch-built image also passed all 34 VM checks in native macOS QEMU
 (`scripts/qemu_vm_validation.py --image IMAGE --cpus 1`). See issue #349 for
-the container version and build commands.
+the container version and build commands. That validation explicitly installed
+the image tools and built Limine before running Make; it did not validate the
+previously incomplete README setup instructions. After the missing setup steps
+were reported, a fresh Arch container completed the full HDD/ISO build using
+the documented package list and Limine commands.
 
 When `make sdk` runs, the build copies these wrappers into
 `build/sdk/bin/menios-*` (and the matching `x86_64-menios-*` aliases) so that
