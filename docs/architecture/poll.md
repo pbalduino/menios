@@ -1,8 +1,19 @@
 # Descriptor readiness (`poll`)
 
-The first milestone of [#348](https://github.com/pbalduino/menios/issues/348)
-provides `poll()` for the curl HTTP port (#457) and other event-driven clients.
-It does not include select/pselect, ppoll, epoll or console/device-wide readiness.
+The completed [#348](https://github.com/pbalduino/menios/issues/348) delivers
+`poll()` for the curl HTTP port (#457) and other event-driven clients. Its scope
+is limited to the readiness infrastructure and supported descriptors below.
+
+The former broader scope is preserved in independent follow-ups:
+
+- [#458](https://github.com/pbalduino/menios/issues/458): select().
+- [#459](https://github.com/pbalduino/menios/issues/459): pselect()/ppoll() with atomic signal-mask waits; pselect requires #458.
+- [#460](https://github.com/pbalduino/menios/issues/460): targeted readiness subscriptions.
+- [#461](https://github.com/pbalduino/menios/issues/461): epoll, using #460's subscription infrastructure.
+- [#462](https://github.com/pbalduino/menios/issues/462): console/TTY and raw-device readiness.
+
+These follow-ups do not block the initial curl HTTP port. They are not claimed
+as implemented by the completed poll delivery.
 
 ## Userspace ABI
 
