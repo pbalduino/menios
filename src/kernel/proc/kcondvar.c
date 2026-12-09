@@ -42,7 +42,7 @@ static kcondvar_wait_node_t* kcondvar_dequeue(kcondvar_t* cv) {
 }
 
 void kcondvar_wait(kcondvar_t* cv, kmutex_t* mutex) {
-  if(cv == NULL || mutex == NULL) {
+  if(cv == NULL || mutex == NULL || current == NULL || mutex->owner != current) {
     if(current) {
       current->err_no = EINVAL;
     }
@@ -59,6 +59,8 @@ void kcondvar_wait(kcondvar_t* cv, kmutex_t* mutex) {
 
   node->proc = current;
 
+  // Do not let the scheduler park this task while it still owns the mutex.
+  uint64_t flags = interrupts_save_disable();
   spinlock_lock(&cv->lock);
   if(current != NULL) {
     current->state = PROC_STATE_WAITING;
@@ -69,12 +71,10 @@ void kcondvar_wait(kcondvar_t* cv, kmutex_t* mutex) {
   kmutex_unlock(mutex);
 
   proc_request_yield();
+  interrupts_restore(flags);
   enable_interrupts();
   while(current->state == PROC_STATE_WAITING) {
     kcondvar_wait_cycle();
-  }
-  if(current != NULL) {
-    current->state = PROC_STATE_RUNNING;
   }
   while(kmutex_lock(mutex) != 0) {
     proc_request_yield();

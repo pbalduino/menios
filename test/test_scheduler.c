@@ -28,6 +28,7 @@ static void* active_stack;
 static proc_info_p switching_from;
 static bool switched;
 static bool mapped[2];
+static void (*restore_hook)(void);
 
 #define TEST_ROOT 0x2000
 #define TEST_BASE 0x400000
@@ -178,6 +179,11 @@ void interrupts_restore(uint64_t flags) {
   }
   irq_restores++;
   irq_enabled = (flags & (1ull << 9)) != 0;
+  if(irq_enabled && restore_hook) {
+    void (*hook)(void) = restore_hook;
+    restore_hook = NULL;
+    hook();
+  }
 }
 
 void setUp(void) {
@@ -203,6 +209,7 @@ void setUp(void) {
   active_stack = NULL;
   switching_from = NULL;
   switched = false;
+  restore_hook = NULL;
   mapped[0] = mapped[1] = false;
 }
 
@@ -432,6 +439,54 @@ void test_condvar_broadcast_enqueues_all_waiters_once(void) {
   TEST_ASSERT_NULL(ready_queue_pop_highest());
 }
 
+static kmutex_t handoff_mutex;
+static kcondvar_t handoff_cv;
+static bool handoff_broadcast;
+
+static void signal_during_wait_handoff(void) {
+  TEST_ASSERT_EQUAL_INT(PROC_STATE_WAITING, first.state);
+  TEST_ASSERT_NULL(handoff_mutex.owner);
+  TEST_ASSERT_NOT_NULL(handoff_cv.waiters_head);
+  current = &second;
+  TEST_ASSERT_EQUAL_INT(0, kmutex_lock(&handoff_mutex));
+  if(handoff_broadcast) {
+    kcondvar_broadcast(&handoff_cv);
+  } else {
+    kcondvar_signal(&handoff_cv);
+  }
+  TEST_ASSERT_EQUAL_INT(0, kmutex_unlock(&handoff_mutex));
+  // Model the scheduler selecting the awakened task exactly once.
+  TEST_ASSERT_EQUAL_PTR(&first, ready_queue_pop_highest());
+  TEST_ASSERT_NULL(ready_queue_pop_highest());
+  first.state = PROC_STATE_RUNNING;
+  current = &first;
+}
+
+static void run_condvar_handoff(bool broadcast) {
+  kmutex_init(&handoff_mutex);
+  kcondvar_init(&handoff_cv);
+  handoff_broadcast = broadcast;
+  current = &first;
+  first.state = PROC_STATE_RUNNING;
+  TEST_ASSERT_EQUAL_INT(0, kmutex_lock(&handoff_mutex));
+  restore_hook = signal_during_wait_handoff;
+  kcondvar_wait(&handoff_cv, &handoff_mutex);
+  TEST_ASSERT_NULL(restore_hook);
+  TEST_ASSERT_EQUAL_PTR(&first, handoff_mutex.owner);
+  TEST_ASSERT_NULL(handoff_cv.waiters_head);
+  TEST_ASSERT_NULL(ready_queue_pop_highest());
+  TEST_ASSERT_EQUAL_INT(PROC_STATE_RUNNING, first.state);
+  TEST_ASSERT_EQUAL_INT(0, kmutex_unlock(&handoff_mutex));
+}
+
+void test_condvar_signal_at_first_preemption_after_unlock(void) {
+  run_condvar_handoff(false);
+}
+
+void test_condvar_broadcast_at_first_preemption_after_unlock(void) {
+  run_condvar_handoff(true);
+}
+
 void test_mutex_unlock_schedules_waiter_once_and_allows_acquisition(void) {
   kmutex_t mutex;
   kmutex_init(&mutex);
@@ -481,6 +536,8 @@ void test_legacy_kill_preserves_status_after_blocked_syscall_unwinds(void) {
 
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_condvar_signal_at_first_preemption_after_unlock);
+  RUN_TEST(test_condvar_broadcast_at_first_preemption_after_unlock);
   RUN_TEST(test_mutex_unlock_schedules_waiter_once_and_allows_acquisition);
   RUN_TEST(test_mutex_unlock_does_not_revive_terminated_waiter);
   RUN_TEST(test_legacy_kill_preserves_status_after_blocked_syscall_unwinds);
