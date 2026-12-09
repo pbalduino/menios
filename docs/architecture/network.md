@@ -528,6 +528,36 @@ python3 scripts/qemu_stack_validation.py --sockets  # loopback, no NIC
 ```
 
 
+### User-facing UDP echo diagnostics (#72)
+
+`netctl udp client HOST PORT [MESSAGE ...]` sends one bounded datagram through
+a connected UDP socket and verifies the exact reply. `netctl udp server ADDRESS
+PORT [COUNT]` binds an explicit IPv4 address and echoes complete datagrams,
+including empty and binary payloads, up to the 1472-byte transport bound.
+Optional count bounds successful echoes; otherwise the server runs until a
+signal. Both close their descriptor on exit and handle SIGINT/SIGTERM without
+retaining the bound port. The server uses a short receive timeout to cover
+signals arriving just before blocking; send and client-receive timeouts are
+three seconds. There are no new syscalls, protocol changes or init services.
+See [UDP usage](../userspace/network.md#udp-echo-tools) for commands and limits.
+
+`make test-netctl` includes real local host-socket tests of the unmodified UDP
+command implementation: CLI bounds, DNS, word joining, empty/binary/maximum
+payloads, truncation, incorrect/source-mismatched replies, timeouts, port
+conflicts, signals and cleanup. Native validation runs the installed commands
+with both QEMU user networking and no NIC:
+
+```sh
+python3 scripts/qemu_udp_tools_validation.py
+python3 scripts/qemu_udp_tools_validation.py --loopback
+```
+
+The first run also exchanges empty/binary/MTU datagrams with a host client via
+UDP forwarding, and connects the guest client to controlled host echo and
+silent sockets. Both runs verify Ctrl+C, exit status and rebinding the port.
+The existing `/bin/net_stack_check udp` protocol regression harness remains
+available independently.
+
 ## DHCPv4 client (#436)
 
 Boot configuration now starts DHCP on eth0 by default (see #444 below).

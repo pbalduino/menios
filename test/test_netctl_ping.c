@@ -96,6 +96,7 @@ static int fake_resolve(const char* name, const char* service, const struct addr
   return 0;
 }
 static void fake_free(struct addrinfo* result) { assert(result); freed++; }
+int netctl_udp(int argc, char** argv) { (void)argc; (void)argv; abort(); }
 int netctl_network(int argc, char** argv) { (void)argc; (void)argv; abort(); }
 int netctl_dhcp(int control, unsigned index, const char* action) {
   (void)control; (void)index; (void)action; abort();

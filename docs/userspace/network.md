@@ -74,6 +74,71 @@ Exit status is `0` when every requested probe received a reply, `1` on loss or
 an operational error, `2` for invalid arguments, and `130` after Ctrl+C during
 probing. Check it with `echo $?` in [Mosh](mosh.md).
 
+## UDP echo tools
+
+Start a local echo server in the background:
+
+```sh
+netctl udp server 127.0.0.1 9000 &
+```
+
+Wait for `udp echo server: 127.0.0.1:9000 ready`, then send a message:
+
+```sh
+netctl udp client 127.0.0.1 9000 hello meniOS
+```
+
+The client sends one datagram, verifies the reply byte for byte, and prints
+its size and contents. Words after the port are joined with single spaces.
+Omitting the message sends an empty datagram:
+
+```sh
+netctl udp client 127.0.0.1 9000
+```
+
+The complete syntax is:
+
+```text
+netctl udp client HOST PORT [MESSAGE ...]
+netctl udp server ADDRESS PORT [COUNT]
+```
+
+The client accepts an IPv4 address or hostname. The server requires a numeric
+local IPv4 address: `127.0.0.1` for loopback, a configured interface address,
+or `0.0.0.0` for all local IPv4 addresses. Ports range from 1 to 65535.
+For example, `netctl udp server 0.0.0.0 9000 3` exits after echoing three
+datagrams. Optional `COUNT` ranges from 1 to 1000; without it the server
+continues until interrupted. An idle finite-count server waits for traffic.
+
+Payloads are limited to 1472 bytes. The server preserves empty and binary
+datagrams and discards truncated/oversized input. The client reads its message
+from arguments; file input and stream forwarding are not implemented.
+[Mosh's input-line limit](mosh.md#limits-and-validation) still applies to
+interactive commands.
+
+The client resolves the host once, connects its UDP socket to that peer, and
+accepts replies only from that address/port. A truncated or different reply
+fails validation. Sending and waiting for a reply each have a three-second
+timeout; the client does not retransmit. UDP does not guarantee delivery.
+
+Ctrl+C stops a foreground command. For a background server, use `jobs` and
+`fg %N` to bring that job forward before Ctrl+C, or send SIGTERM to its PID.
+The server prints its successful echo count and releases the socket/port.
+Exit status is `0` on success, `1` on an operational error or invalid echo,
+`2` for invalid arguments, `130` after SIGINT, or `143` after SIGTERM while
+serving/probing. Run `echo $?` immediately after a foreground command to inspect it.
+
+On QEMU user networking, inbound host tests need UDP port forwarding. For a
+guest at `10.0.2.15`, launch on the host with:
+
+```sh
+make run QEMU_NET='-netdev user,id=n0,hostfwd=udp:127.0.0.1:19000-10.0.2.15:9000 -device e1000,netdev=n0'
+```
+
+Then start `netctl udp server 0.0.0.0 9000` inside meniOS. A host UDP client can
+send to `127.0.0.1:19000` and receive the same datagram back. Adjust the guest
+address in `hostfwd` when using a different static address or DHCP lease.
+
 ## Persistent configuration
 
 Open the policy with [moe](moe.md):
@@ -204,4 +269,5 @@ UDP payloads are limited to 1472 bytes without IPv4 fragmentation. TCP provides
 bounded active/passive streams, partial reads/writes and half-close. DNS is a
 libc stub resolver using a recursive server, not a local recursive DNS service.
 IPv6, forwarding, fragmentation/reassembly, TLS, DNS search domains/DNSSEC and
-general-purpose UDP/TCP command-line clients remain outside this delivery.
+TCP netcat-style commands and general-purpose stream/file transfer tools remain
+outside this delivery.
