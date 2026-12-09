@@ -20,6 +20,7 @@ typedef struct socket_endpoint socket_endpoint_t;
 typedef struct socket_protocol {
   int type, protocol;
   int (*create)(socket_endpoint_t* socket);
+  short (*poll)(socket_endpoint_t* socket);
   void (*destroy)(socket_endpoint_t* socket);
   int (*local_address)(const struct sockaddr_in* address);
   int (*connect)(socket_endpoint_t* socket, const struct sockaddr_in* address);

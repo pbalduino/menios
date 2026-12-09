@@ -5,6 +5,7 @@
 #include <kernel/kernel.h>
 #include <kernel/pmm.h>
 #include <kernel/proc.h>
+#include <kernel/poll.h>
 #include <kernel/rtc.h>
 #include <kernel/hpet.h>
 #include <kernel/serial.h>
@@ -32,6 +33,7 @@ void timer_handler(void* arg) {
   // Scheduling callbacks can switch stacks before returning. Acknowledge now
   // so the next process can receive timer interrupts and be preempted.
   timer_eoi();
+  poll_tick();
   for(int i = 0; i < last_callback; i++) {
     if(callback[i] != NULL) {
       callback[i](arg);

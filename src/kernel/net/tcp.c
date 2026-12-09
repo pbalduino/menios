@@ -2,6 +2,7 @@
 #include <kernel/ipv4.h>
 #include <kernel/tsc.h>
 #include <errno.h>
+#include <poll.h>
 #include <string.h>
 #include <lwip/tcp.h>
 #include <lwip/priv/tcp_priv.h>
@@ -252,6 +253,20 @@ int net_tcp_connect_locked(net_tcp_t* ep, uint32_t address, uint16_t port) {
   int rc = tcp_errno(tcp_connect(ep->pcb, &ip, port, tcp_connected_callback));
   if(rc) { ep->connecting = false; return rc; }
   return -EINPROGRESS;
+}
+short net_tcp_ready_locked(net_tcp_t* ep) {
+  if(!ep) { return POLLHUP|POLLOUT; }
+  if(ep->error) { return POLLIN|POLLOUT|POLLERR|POLLHUP; }
+  if(ep->listening) { return ep->count ? POLLIN : 0; }
+  if(ep->connecting) { return 0; }
+  if(!ep->established) { return POLLHUP|POLLOUT; }
+  short events=0;
+  if(ep->used || ep->eof || ep->read_closed) { events |= POLLIN; }
+  if(ep->eof || ep->read_closed) { events |= POLLRDHUP; }
+  if(ep->write_closed || (ep->pcb && tcp_sndbuf(ep->pcb) &&
+                         ep->pcb->snd_queuelen < TCP_SND_QUEUELEN)) { events |= POLLOUT; }
+  if((ep->eof || ep->read_closed) && ep->write_closed) { events |= POLLHUP; }
+  return events;
 }
 int net_tcp_status_locked(net_tcp_t* ep) {
   if(ep->error) { return -ep->error; }

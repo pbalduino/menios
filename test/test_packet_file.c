@@ -89,3 +89,7 @@ int main(void) {
   RUN_TEST(test_packet_limits_modes_and_zero);
   return UNITY_END();
 }
+
+#ifndef MENIOS_TEST_REAL_POLL
+void poll_notify(void) {}
+#endif

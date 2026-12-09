@@ -27,6 +27,7 @@ typedef struct file_mmap_result_t {
 } file_mmap_result_t;
 
 typedef struct file_ops_t {
+  short (*poll)(file_t* file); // Nonconsuming readiness; callbacks publish changes via poll_notify.
   bool packet_empty; // Packet devices may opt into zero-length I/O (UDP).
   size_t stream_max; // Nonzero: one bounded partial stream operation, never wait to fill a large read.
   size_t packet_max; // Nonzero: one read/write is one packet, never chunked.

@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <kernel/poll.h>
 #include <sys/fcntl.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -68,6 +69,7 @@ static void pipe_shared_write(pipe_shared_t* shared, const uint8_t* data, size_t
     shared->tail = (shared->tail + 1) % PIPE_BUFFER_SIZE;
   }
   shared->count += length;
+  poll_notify();
 }
 
 static size_t pipe_shared_read(pipe_shared_t* shared, uint8_t* buffer, size_t length) {
@@ -77,6 +79,7 @@ static size_t pipe_shared_read(pipe_shared_t* shared, uint8_t* buffer, size_t le
     shared->head = (shared->head + 1) % PIPE_BUFFER_SIZE;
     shared->count--;
   }
+  if(consumed) { poll_notify(); }
   return consumed;
 }
 
@@ -213,6 +216,7 @@ static int pipe_close_impl(file_t* file) {
       kcondvar_broadcast(&shared->readable);
     }
   }
+  poll_notify();
   shared->ctime = pipe_now();
   cleanup = (shared->readers == 0 && shared->writers == 0);
   kmutex_unlock(&shared->lock);
@@ -269,7 +273,23 @@ static int pipe_stat_impl(file_t* file, struct stat* out_stat) {
   return 0;
 }
 
+static short pipe_poll(file_t* file) {
+  pipe_endpoint_t* endpoint=file->private_data;
+  pipe_shared_t* shared=endpoint->shared;
+  kmutex_lock(&shared->lock);
+  short events=0;
+  if(endpoint->is_reader) {
+    if(shared->count) { events |= POLLIN; }
+    if(!shared->writers) { events |= POLLHUP; }
+  } else {
+    if(!shared->readers) { events |= POLLERR; }
+    if(shared->count<PIPE_BUFFER_SIZE) { events |= POLLOUT; }
+  }
+  kmutex_unlock(&shared->lock); return events;
+}
+
 static const file_ops_t pipe_file_ops = {
+  .poll = pipe_poll,
   .read = pipe_read_impl,
   .write = pipe_write_impl,
   .close = pipe_close_impl,

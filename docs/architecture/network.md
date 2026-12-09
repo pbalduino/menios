@@ -876,8 +876,9 @@ clears that pending diagnostic (the failed transport itself is not reusable).
 
 `O_NONBLOCK` is shared through dup/fork. Connect returns `EINPROGRESS` while the
 handshake runs and `EALREADY` on another attempt during it; getpeername succeeds
-once established, and SO_ERROR reports asynchronous failure. No readiness polling
-API is promised yet. Blocking I/O/accept honor SO_RCVTIMEO/SO_SNDTIMEO, returning
+once established, and SO_ERROR reports asynchronous failure. Readiness is available
+through [poll()](poll.md) for sockets, pipes and regular files; select/epoll are not
+implemented. Blocking I/O/accept honor SO_RCVTIMEO/SO_SNDTIMEO, returning
 EAGAIN on expiry and EINTR on a signal. Blocking connect uses SO_SNDTIMEO; its wait
 expiry returns EINPROGRESS and the handshake continues, as does a connect wait
 interrupted by a signal. Close the socket to cancel it. The transport's SYN retry
@@ -918,7 +919,8 @@ messages; `server` handles sequential binary echo sessions; `connect` pumps file
 or pipes in both directions with fixed buffers, partial I/O and write-half-close.
 See [network usage](../userspace/network.md) for syntax, exit statuses and timeouts.
 The pump uses nonblocking sockets and pipes with a five-millisecond retry interval;
-there is still no poll/select API. Pipe F_GETFL/F_SETFL supports O_NONBLOCK shared
+[poll()](poll.md) is also available to new clients; this tool retains its bounded
+retry loop. Pipe F_GETFL/F_SETFL supports O_NONBLOCK shared
 by duplicated/inherited descriptors. Empty reads and full writes return EAGAIN;
 EOF and EPIPE retain their normal meaning. Nonblocking writes up to the 4096-byte
 pipe capacity are all-or-nothing; larger writes can return a partial count. The

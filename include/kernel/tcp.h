@@ -22,6 +22,7 @@ void net_tcp_close_locked(net_tcp_t*);
 int net_tcp_bind_locked(net_tcp_t*, uint32_t address, uint16_t port, unsigned interface);
 int net_tcp_listen_locked(net_tcp_t*, unsigned backlog);
 int net_tcp_connect_locked(net_tcp_t*, uint32_t address, uint16_t port);
+short net_tcp_ready_locked(net_tcp_t*);
 int net_tcp_status_locked(net_tcp_t*); // 0 established, -EINPROGRESS, or terminal error
 net_tcp_t* net_tcp_accept_locked(net_tcp_t*);
 int net_tcp_name_locked(net_tcp_t*, bool peer, uint32_t* address, uint16_t* port);

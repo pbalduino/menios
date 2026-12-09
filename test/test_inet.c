@@ -1,3 +1,4 @@
+#include <poll.h>
 #include <unity.h>
 #include <arpa/inet.h>
 #include <menios/syscall.h>
@@ -86,8 +87,16 @@ static void test_socket_wrappers_abi_and_errno(void) {
   returned=0; fcntl(7,F_SETFL,O_NONBLOCK);
   TEST_ASSERT_EQUAL_INT(SYS_FCNTL,called); TEST_ASSERT_EQUAL_INT(F_SETFL,args[1]); TEST_ASSERT_EQUAL_INT(O_NONBLOCK,args[2]);
 }
+static void test_poll_wrapper_abi_and_errno(void) {
+  struct pollfd f={7,POLLIN,0}; returned=1;
+  TEST_ASSERT_EQUAL_INT(1,poll(&f,1,-1));
+  TEST_ASSERT_EQUAL_INT(SYS_POLL,called); TEST_ASSERT_EQUAL_PTR(&f,(void*)args[0]);
+  TEST_ASSERT_EQUAL_INT(1,args[1]); TEST_ASSERT_EQUAL_INT(-1,(int)args[2]);
+  returned=-EINTR; TEST_ASSERT_EQUAL_INT(-1,poll(NULL,0,100)); TEST_ASSERT_EQUAL_INT(EINTR,errno);
+}
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_poll_wrapper_abi_and_errno);
   RUN_TEST(test_ipv4_roundtrip_and_network_byte_order);
   RUN_TEST(test_strict_parser_and_output_limits);
   RUN_TEST(test_socket_wrappers_abi_and_errno);

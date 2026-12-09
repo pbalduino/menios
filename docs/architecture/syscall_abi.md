@@ -358,3 +358,10 @@ SIGCONT resumes a stopped process when the signal is generated, including when
 blocked or ignored. Its handler delivery can remain pending. Stop and continue
 signals discard the opposite pending action so resumption cannot immediately
 reapply an obsolete stop.
+
+## Descriptor readiness
+
+`SYS_POLL` (120) takes a pollfd array in RDI, its entry count in RSI and an int
+timeout in milliseconds in RDX. The result is a ready-entry count, zero for
+timeout or negative errno. See [poll readiness](poll.md) for the public ABI,
+supported descriptor types, bounds and lifetime rules.

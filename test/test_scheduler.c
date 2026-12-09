@@ -694,3 +694,7 @@ int main(void) {
   RUN_TEST(test_repeated_reaping_does_not_accumulate_resources);
   return UNITY_END();
 }
+
+#ifndef MENIOS_TEST_REAL_POLL
+void poll_notify(void) {}
+#endif

@@ -1,0 +1,145 @@
+#define MENIOS_TEST_REAL_POLL
+#include "test_tcp_socket.c"
+#include "../src/kernel/fs/core/pipe.c"
+#include "../src/kernel/fs/core/poll.c"
+
+int kmutex_lock(kmutex_t* mutex) { mutex->owner=current; return 0; }
+int kmutex_unlock(kmutex_t* mutex) { mutex->owner=NULL; return 0; }
+void kcondvar_wait(kcondvar_t* cv,kmutex_t* m) { (void)cv; (void)m; TEST_FAIL_MESSAGE("unexpected blocking pipe I/O"); }
+void kcondvar_signal(kcondvar_t* cv) { (void)cv; }
+void kcondvar_broadcast(kcondvar_t* cv) { (void)cv; }
+useconds_t unix_time_us(void) { return now/1000; }
+static unsigned cycles, action;
+static int event_fd;
+void poll_test_cycle(void) {
+  cycles++; now+=1000000;
+  if(action==1) { file_write(current->files[event_fd].file,"x",1); }
+  if(action==2) { pending=true; }
+  if(action==3) { proc_file_close(current,event_fd); }
+  action=0; net_tcp_poll(); poll_tick();
+  TEST_ASSERT_LESS_THAN_UINT(1000,cycles);
+}
+static int poll_call(struct pollfd* fds, nfds_t count, int timeout) {
+  syscall_frame_t frame={.rdi=(uintptr_t)fds,.rsi=count,.rdx=(uint64_t)timeout};
+  return (int)poll_syscall(&frame);
+}
+static void pair(int fds[2]) {
+  file_t *r,*w; TEST_ASSERT_EQUAL_INT(0,pipe_create(&r,&w));
+  fds[0]=proc_file_install(current,r,0); fds[1]=proc_file_install(current,w,0);
+  file_unref(r); file_unref(w);
+}
+static void test_poll_masks_pipes_and_eof(void) {
+  int p[2]; pair(p);
+  struct pollfd f[]={{p[0],POLLIN,99},{p[1],POLLOUT,99},{-1,POLLIN,99},{255,0,0}};
+  TEST_ASSERT_EQUAL_INT(2,poll_call(f,4,0));
+  TEST_ASSERT_EQUAL_INT(0,f[0].revents); TEST_ASSERT_EQUAL_INT(POLLOUT,f[1].revents);
+  TEST_ASSERT_EQUAL_INT(0,f[2].revents); TEST_ASSERT_EQUAL_INT(POLLNVAL,f[3].revents);
+  char bytes[4096]={0}; TEST_ASSERT_EQUAL_INT(4096,file_write(current->files[p[1]].file,bytes,4096));
+  TEST_ASSERT_EQUAL_INT(1,poll_call(f,2,0)); TEST_ASSERT_EQUAL_INT(POLLIN,f[0].revents);
+  TEST_ASSERT_EQUAL_INT(0,f[1].revents);
+  proc_file_close(current,p[1]);
+  TEST_ASSERT_EQUAL_INT(1,poll_call(f,1,0)); TEST_ASSERT_EQUAL_INT(POLLIN|POLLHUP,f[0].revents);
+  TEST_ASSERT_EQUAL_INT(4096,file_read(current->files[p[0]].file,bytes,sizeof(bytes)));
+  f[0].events=0; TEST_ASSERT_EQUAL_INT(1,poll_call(f,1,0)); TEST_ASSERT_EQUAL_INT(POLLHUP,f[0].revents);
+  proc_file_close(current,p[0]); pair(p); proc_file_close(current,p[0]);
+  f[0]=(struct pollfd){p[1],0,0}; TEST_ASSERT_EQUAL_INT(1,poll_call(f,1,0)); TEST_ASSERT_EQUAL_INT(POLLERR,f[0].revents);
+}
+static void test_poll_wait_deadline_signal_and_validation(void) {
+  cycles=action=0;
+  TEST_ASSERT_EQUAL_INT(0,poll_call(NULL,0,0));
+  TEST_ASSERT_EQUAL_INT(0,poll_call(NULL,0,5)); TEST_ASSERT_EQUAL_INT(5,cycles);
+  TEST_ASSERT_NULL(poll_waiters);
+  action=2; TEST_ASSERT_EQUAL_INT(-EINTR,poll_call(NULL,0,-1)); pending=false;
+  TEST_ASSERT_NULL(poll_waiters);
+  int p[2]; pair(p); struct pollfd f={p[0],POLLIN,0};
+  event_fd=p[1]; action=1; TEST_ASSERT_EQUAL_INT(1,poll_call(&f,1,-1));
+  TEST_ASSERT_EQUAL_INT(POLLIN,f.revents); TEST_ASSERT_NULL(poll_waiters);
+  int before=live; fail_at=allocations+1;
+  TEST_ASSERT_EQUAL_INT(-ENOMEM,poll_call(&f,1,0)); TEST_ASSERT_EQUAL_INT(before,live);
+  fail_at=allocations+2;
+  TEST_ASSERT_EQUAL_INT(-ENOMEM,poll_call(&f,1,0)); TEST_ASSERT_EQUAL_INT(before,live); fail_at=0;
+  TEST_ASSERT_EQUAL_INT(-EINVAL,poll_call(NULL,PROC_MAX_FILES+1,0));
+  TEST_ASSERT_EQUAL_INT(-EFAULT,poll_call(NULL,1,0));
+  l1.writable=0; TEST_ASSERT_EQUAL_INT(-EFAULT,poll_call(&f,1,0)); l1.writable=1;
+}
+static int regular_stat(file_t* file,struct stat* st) { (void)file; st->st_mode=S_IFREG|0600; return 0; }
+static const file_ops_t regular_ops={.stat=regular_stat}, unknown_ops={0};
+static void test_poll_regular_files_and_unsupported_devices(void) {
+  file_t* file=file_create(&regular_ops,NULL,FILE_MODE_READ);
+  int fd=proc_file_install(current,file,0); file_unref(file);
+  struct pollfd f[2]={{fd,POLLIN|POLLOUT,0},{fd,POLLRDNORM|POLLWRNORM,0}};
+  TEST_ASSERT_EQUAL_INT(2,poll_call(f,2,0)); TEST_ASSERT_EQUAL_INT(POLLIN|POLLOUT,f[0].revents);
+  TEST_ASSERT_EQUAL_INT(POLLRDNORM|POLLWRNORM,f[1].revents);
+  file=file_create(&unknown_ops,NULL,FILE_MODE_READ);
+  fd=proc_file_install(current,file,0); file_unref(file);
+  f[0]=(struct pollfd){fd,0,0}; TEST_ASSERT_EQUAL_INT(1,poll_call(f,1,0)); TEST_ASSERT_EQUAL_INT(POLLERR,f[0].revents);
+}
+static bool race_ready;
+static short race_poll(file_t* file) {
+  (void)file;
+  if(race_ready) { return POLLIN; }
+  race_ready=true; poll_notify(); return 0;
+}
+static const file_ops_t race_ops={.poll=race_poll};
+static short signal_race_poll(file_t* file) {
+  (void)file; pending=true; poll_notify(); return 0;
+}
+static const file_ops_t signal_race_ops={.poll=signal_race_poll};
+static void test_poll_registration_race_and_descriptor_close(void) {
+  file_t* file=file_create(&race_ops,NULL,FILE_MODE_READ);
+  int fd=proc_file_install(current,file,0); file_unref(file);
+  struct pollfd f={fd,POLLRDNORM,0}; cycles=action=0; race_ready=false;
+  TEST_ASSERT_EQUAL_INT(1,poll_call(&f,1,-1)); TEST_ASSERT_EQUAL_INT(0,cycles);
+  TEST_ASSERT_EQUAL_INT(POLLRDNORM,f.revents);
+  int p[2]; pair(p); f=(struct pollfd){p[0],POLLIN,0};
+  event_fd=p[0]; action=3; TEST_ASSERT_EQUAL_INT(1,poll_call(&f,1,-1));
+  TEST_ASSERT_EQUAL_INT(POLLNVAL,f.revents); TEST_ASSERT_NULL(poll_waiters);
+  file=file_create(&signal_race_ops,NULL,FILE_MODE_READ);
+  fd=proc_file_install(current,file,0); file_unref(file); f=(struct pollfd){fd,POLLIN,0};
+  TEST_ASSERT_EQUAL_INT(-EINTR,poll_call(&f,1,-1)); pending=false;
+  TEST_ASSERT_NULL(poll_waiters);
+}
+static void test_poll_tcp_connect_accept_halfclose_and_failure(void) {
+  int listener=tcp_listener(9010,SOCK_NONBLOCK),client=tcp_connect_to(9010,SOCK_NONBLOCK);
+  struct pollfd f[2]={{client,POLLOUT,0},{listener,POLLIN,0}};
+  cycles=action=0;
+  TEST_ASSERT_TRUE(poll_call(f,2,100)>0); TEST_ASSERT_EQUAL_INT(2,poll_call(f,2,100));
+  TEST_ASSERT_EQUAL_INT(POLLOUT,f[0].revents); TEST_ASSERT_EQUAL_INT(POLLIN,f[1].revents);
+  int server=call(SYS_ACCEPT,listener,0,0,0,0,0); TEST_ASSERT_TRUE(server>=0);
+  f[0]=(struct pollfd){server,POLLIN|POLLRDHUP,0};
+  TEST_ASSERT_EQUAL_INT(0,poll_call(f,1,0));
+  TEST_ASSERT_EQUAL_INT(2,call(SYS_SENDTO,client,(uintptr_t)"ok",2,0,0,0));
+  TEST_ASSERT_EQUAL_INT(1,poll_call(f,1,100)); TEST_ASSERT_EQUAL_INT(POLLIN,f[0].revents);
+  char data[2]; TEST_ASSERT_EQUAL_INT(2,call(SYS_RECVFROM,server,(uintptr_t)data,2,0,0,0));
+  TEST_ASSERT_EQUAL_MEMORY("ok",data,2);
+  TEST_ASSERT_EQUAL_INT(0,call(SYS_SOCKET_SHUTDOWN,client,SHUT_WR,0,0,0,0));
+  TEST_ASSERT_EQUAL_INT(1,poll_call(f,1,100)); TEST_ASSERT_EQUAL_INT(POLLIN|POLLRDHUP,f[0].revents);
+  TEST_ASSERT_EQUAL_INT(0,call(SYS_SOCKET_SHUTDOWN,server,SHUT_WR,0,0,0,0));
+  TEST_ASSERT_EQUAL_INT(1,poll_call(f,1,0)); TEST_ASSERT_TRUE(f[0].revents&POLLHUP);
+  int refused=tcp_connect_to(9011,SOCK_NONBLOCK);
+  f[0]=(struct pollfd){refused,POLLOUT,0};
+  TEST_ASSERT_EQUAL_INT(1,poll_call(f,1,100)); TEST_ASSERT_TRUE(f[0].revents&POLLERR);
+  int error=0; socklen_t size=sizeof(error);
+  TEST_ASSERT_EQUAL_INT(0,call(SYS_GETSOCKOPT,refused,SOL_SOCKET,SO_ERROR,(uintptr_t)&error,(uintptr_t)&size,0));
+  TEST_ASSERT_EQUAL_INT(ECONNREFUSED,error);
+}
+static void test_poll_udp_empty_datagram_and_error(void) {
+  int fd=open_mock(0); struct pollfd f={fd,POLLIN|POLLOUT,0};
+  TEST_ASSERT_EQUAL_INT(1,poll_call(&f,1,0)); TEST_ASSERT_EQUAL_INT(POLLOUT,f.revents);
+  struct sockaddr_in address={.sin_family=AF_INET};
+  TEST_ASSERT_EQUAL_INT(0,socket_queue_push(endpoint(fd),NULL,0,&address));
+  TEST_ASSERT_EQUAL_INT(1,poll_call(&f,1,0)); TEST_ASSERT_EQUAL_INT(POLLIN|POLLOUT,f.revents);
+  TEST_ASSERT_EQUAL_INT(1,endpoint(fd)->queue_count);
+  endpoint(fd)->error=ENOBUFS; f.events=0;
+  TEST_ASSERT_EQUAL_INT(1,poll_call(&f,1,0)); TEST_ASSERT_EQUAL_INT(POLLERR,f.revents);
+}
+int main(void) {
+  UNITY_BEGIN();
+  RUN_TEST(test_poll_regular_files_and_unsupported_devices);
+  RUN_TEST(test_poll_masks_pipes_and_eof);
+  RUN_TEST(test_poll_wait_deadline_signal_and_validation);
+  RUN_TEST(test_poll_registration_race_and_descriptor_close);
+  RUN_TEST(test_poll_tcp_connect_accept_halfclose_and_failure);
+  RUN_TEST(test_poll_udp_empty_datagram_and_error);
+  return UNITY_END();
+}

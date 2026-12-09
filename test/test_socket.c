@@ -259,3 +259,7 @@ int main(void) {
   RUN_TEST(test_options_validation_and_error_consumption);
   return UNITY_END();
 }
+
+#ifndef MENIOS_TEST_REAL_POLL
+void poll_notify(void) {}
+#endif

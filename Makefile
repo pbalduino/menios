@@ -77,6 +77,7 @@ LWIP_SOURCES = $(wildcard lib/lwip/src/core/*.c) lib/lwip/src/core/ipv4/ip4_addr
 LWIP_INCLUDES = -Ilib/lwip/src/include -Isrc/kernel/net/lwip
 
 KERNEL_SRC = $(LWIP_SOURCES) \
+	src/kernel/fs/core/poll.c \
 	src/kernel/acpi/acpi.c \
 	src/kernel/acpi/acpica.c \
 	src/kernel/acpi/uacpi_menios.c \
@@ -301,7 +302,8 @@ USERLIBC_SOURCES = \
 	src/libc/dns_wire.c \
 	src/libc/netdb.c \
 	src/libc/inet.c \
-	src/libc/socket.c
+	src/libc/socket.c \
+	src/libc/poll.c
 
 $(SDK_OBJ_DIR)/src/libc/dns_wire.o $(SDK_OBJ_DIR)/src/libc/netdb.o: src/libc/dns_wire.h include/netdb.h include/menios/resolver.h
 
@@ -655,7 +657,7 @@ else
 endif
 
 $(NETCTL_ELF): app/netctl/netctl.c app/netctl/tcp_tools.c app/netctl/udp_echo.c app/netctl/dhcp.c app/netctl/dhcp_client.c app/netctl/dhcp_client.h app/netctl/network.c app/netctl/network_config.c app/netctl/network_config.h
-$(NET_STACK_CHECK_ELF): app/net_stack_check/net_stack_check.c app/net_stack_check/dhcp_check.h app/net_stack_check/network_check.h app/net_stack_check/tcp_check.h app/net_stack_check/dns_check.h
+$(NET_STACK_CHECK_ELF): app/net_stack_check/net_stack_check.c app/net_stack_check/dhcp_check.h app/net_stack_check/network_check.h app/net_stack_check/tcp_check.h app/net_stack_check/poll_check.h app/net_stack_check/dns_check.h
 $(NETCTL_ELF) $(NET_STACK_CHECK_ELF): $(SDK_LIB) | sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(dir $@)
@@ -993,7 +995,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-dns test-ls test-moe test-netctl
+	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -1675,7 +1677,7 @@ ifeq ($(OS_NAME),linux)
 		-o $(BUILD_DIR)/test/test_udp
 	$(BUILD_DIR)/test/test_udp
 	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
-		test/test_inet.c src/libc/inet.c src/libc/socket.c src/libc/fcntl.c src/libc/errno.c test/unity.c \
+		test/test_inet.c src/libc/inet.c src/libc/socket.c src/libc/poll.c src/libc/fcntl.c src/libc/errno.c test/unity.c \
 		-o $(BUILD_DIR)/test/test_inet
 	$(BUILD_DIR)/test/test_inet
 	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
@@ -1754,4 +1756,16 @@ ifeq ($(OS_NAME),linux)
 	python3 test/test_netctl_tcp.py $(BUILD_DIR)/test/netctl_tcp_host
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-netctl"
+endif
+
+.PHONY: test-poll
+test-poll:
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	gcc $(GCOV_FLAGS) -std=gnu11 -Wall -Wextra -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		$(LWIP_INCLUDES) -ffunction-sections -fdata-sections test/test_poll.c $(LWIP_SOURCES) test/unity.c \
+		-Wl,--gc-sections -o $(BUILD_DIR)/test/test_poll
+	$(BUILD_DIR)/test/test_poll
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-poll"
 endif

@@ -149,9 +149,11 @@ static int udp_native(void) {
 #include "dhcp_check.h"
 #include "network_check.h"
 #include "tcp_check.h"
+#include "poll_check.h"
 #include "dns_check.h"
 
 int main(int argc, char** argv) {
+  if(argc>1 && !strcmp(argv[1],"poll")) { return poll_native(argc>2 ? (unsigned)atoi(argv[2]) : 0); }
   if(argc>1 && !strcmp(argv[1],"tcp-diagnostics")) { return tcp_diagnostics(); }
   if(argc>1 && !strcmp(argv[1],"dns")) { return dns_native(); }
   if(argc>1 && !strcmp(argv[1],"tcp")) { return tcp_native(argc>2 ? (unsigned)atoi(argv[2]) : 0); }

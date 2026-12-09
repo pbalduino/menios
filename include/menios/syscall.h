@@ -79,6 +79,7 @@ extern "C" {
 #define SYS_RECVFROM        117
 #define SYS_SENDMSG         118
 #define SYS_RECVMSG         119
+#define SYS_POLL            120
 
 #ifdef __cplusplus
 }

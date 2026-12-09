@@ -168,6 +168,8 @@ static void test_stream_connect_deadline_and_interrupt(void) {
   TEST_ASSERT_EQUAL_INT(-EINTR, call(SYS_CONNECT, fd, (uintptr_t)&destination, sizeof(destination), 0, 0, 0));
   pending = false; tcp_cycle_mode = 0;
 }
+
+#ifndef MENIOS_TEST_REAL_POLL
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_stream_connect_deadline_and_interrupt);
@@ -177,3 +179,5 @@ int main(void) {
   RUN_TEST(test_stream_signals_timeout_errors_and_shared_lifetime);
   return UNITY_END();
 }
+
+#endif

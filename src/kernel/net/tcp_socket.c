@@ -145,7 +145,13 @@ static int64_t tcp_socket_receive(socket_endpoint_t* socket, void* data, size_t 
   if(rc >= 0 && source) { socket_get_peer(socket, source); }
   net_unlock(flags); return rc;
 }
+static short tcp_socket_poll(socket_endpoint_t* socket) {
+  uint64_t flags=net_lock();
+  short result=net_tcp_ready_locked(((tcp_socket_t*)socket->transport)->endpoint);
+  net_unlock(flags); return result;
+}
 const socket_protocol_t tcp_protocol = {
+  .poll=tcp_socket_poll,
   .type=SOCK_STREAM,.protocol=IPPROTO_TCP,.create=tcp_socket_create,.destroy=tcp_socket_destroy,
   .local_address=tcp_socket_local,.connect=tcp_socket_connect,.connect_status=tcp_socket_connect_status,
   .listen=tcp_socket_listen,.accept=tcp_socket_accept,.name=tcp_socket_name,.option=tcp_socket_option,

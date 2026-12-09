@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <kernel/poll.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -735,6 +736,7 @@ int proc_file_close(struct proc_info_t* proc, int fd) {
   }
   proc->files[fd].file = NULL;
   proc->files[fd].flags = 0;
+  poll_notify();
   file_unref(file);
   if(current) {
     current->err_no = 0;
@@ -790,6 +792,7 @@ int proc_file_dup(struct proc_info_t* proc, int oldfd, int newfd, bool cloexec) 
     flags |= FD_FLAG_CLOEXEC;
   }
   proc->files[target_fd].flags = flags;
+  poll_notify();
 
   if(current) {
     current->err_no = 0;

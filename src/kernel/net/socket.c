@@ -1,4 +1,5 @@
 #include <kernel/socket.h>
+#include <kernel/poll.h>
 #include <kernel/heap.h>
 #include <kernel/kernel.h>
 #include <kernel/signal.h>
@@ -70,10 +71,22 @@ static int socket_stat(file_t* file, struct stat* out) {
   out->st_mode = S_IFSOCK | 0600;
   return 0;
 }
-static const file_ops_t socket_file_ops = {.packet_max=SOCKET_MESSAGE_MAX,.packet_empty=true,
+static short socket_poll(file_t* file) {
+  socket_endpoint_t* socket=file->private_data;
+  short events=0;
+  if(socket->protocol->poll) { events=socket->protocol->poll(socket); }
+  else if(socket->protocol->type==SOCK_DGRAM) {
+    uint64_t flags=lock(&socket->queue_lock);
+    events=POLLOUT | (socket->queue_count ? POLLIN : 0);
+    unlock(&socket->queue_lock,flags);
+  } else { events=POLLERR; }
+  if(__atomic_load_n(&socket->error,__ATOMIC_ACQUIRE)) { events |= POLLERR; }
+  return events;
+}
+static const file_ops_t socket_file_ops = {.poll=socket_poll,.packet_max=SOCKET_MESSAGE_MAX,.packet_empty=true,
   .read=socket_read,.write=socket_write,.close=socket_close,.stat=socket_stat};
 
-static const file_ops_t socket_stream_ops = {.stream_max=SOCKET_STREAM_MAX,.packet_empty=true,
+static const file_ops_t socket_stream_ops = {.poll=socket_poll,.stream_max=SOCKET_STREAM_MAX,.packet_empty=true,
   .read=socket_read,.write=socket_write,.close=socket_close,.stat=socket_stat};
 static bool socket_file(file_t* file) {
   return file && (file->ops == &socket_file_ops || file->ops == &socket_stream_ops);
@@ -196,6 +209,7 @@ void socket_get_local(socket_endpoint_t* socket, struct sockaddr_in* local) {
 }
 void socket_notify(socket_endpoint_t* socket, unsigned events) {
   __atomic_add_fetch(&socket->generation, 1, __ATOMIC_RELEASE);
+  poll_notify();
   if(socket->protocol->wake) { socket->protocol->wake(socket, events); }
 }
 int socket_queue_push(socket_endpoint_t* socket, const void* data, size_t length, const struct sockaddr_in* address) {

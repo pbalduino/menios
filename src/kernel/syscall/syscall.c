@@ -1,5 +1,6 @@
 #include <kernel/socket.h>
 #include <errno.h>
+#include <kernel/poll.h>
 #include <kernel/console.h>
 #include <kernel/file.h>
 #include <kernel/block_cache.h>
@@ -735,6 +736,7 @@ void syscall_initialize(void) {
     syscall_table[i] = syscall_stub_unimplemented;
   }
 
+  syscall_register(SYS_POLL, poll_syscall);
   syscall_register(SYS_READ, syscall_read_handler);
   syscall_register(SYS_WRITE, syscall_write_handler);
   syscall_register(SYS_OPEN, syscall_open_handler);

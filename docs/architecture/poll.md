@@ -1,0 +1,101 @@
+# Descriptor readiness (`poll`)
+
+The first milestone of [#348](https://github.com/pbalduino/menios/issues/348)
+provides `poll()` for the curl HTTP port (#457) and other event-driven clients.
+It does not include select/pselect, ppoll, epoll or console/device-wide readiness.
+
+## Userspace ABI
+
+```c
+#include <poll.h>
+int poll(struct pollfd *fds, nfds_t nfds, int timeout);
+```
+
+`struct pollfd` has an `int fd`, `short events` and `short revents` (eight bytes).
+`nfds_t` is unsigned long on the x86-64 ABI. `SYS_POLL` is syscall 120. The call
+returns the number of array entries with nonzero `revents`, zero on timeout or
+-1 with errno on failure. Duplicate entries are counted individually. Each call
+clears revents before scanning; negative descriptors are ignored. Invalid or
+replaced descriptors report POLLNVAL even when events is zero.
+
+Timeouts are milliseconds: zero performs an immediate check, any negative value
+waits indefinitely, and a positive value uses a monotonic deadline. Spurious
+notifications do not restart that deadline. Expiration is serviced by the timer
+interrupt before scheduling, including without a NIC. Actual return can be later
+than the deadline due to timer granularity and scheduling. Unblocked signals
+interrupt a wait with EINTR, after releasing kernel references and wait nodes.
+
+At most 256 entries (PROC_MAX_FILES) are accepted per call. Larger arrays return
+EINVAL, invalid/read-only arrays return EFAULT and allocation failure returns
+ENOMEM. `poll(NULL, 0, timeout)` provides a signal-interruptible timed wait without
+accessing a descriptor array. The entire output mapping is validated before wait
+and again before copying results. Readiness does not consume data or clear errors.
+
+## Supported descriptors
+
+| Descriptor | Readiness |
+| --- | --- |
+| Regular files and directories | POLLIN/POLLOUT immediately, including EOF; access permissions and actual I/O errors still apply |
+| Pipe reader | POLLIN when bytes are buffered; POLLHUP when the final writer closes, including while buffered bytes remain |
+| Pipe writer | POLLOUT when buffer space exists; POLLERR when the final reader closes |
+| UDP socket | POLLIN for a queued datagram, including an empty one; POLLOUT for the datagram send path; pending errors report POLLERR |
+| TCP listener | POLLIN for a completed connection waiting for accept |
+| TCP connecting | No readiness until completion/error; successful connect reports POLLOUT; inspect SO_ERROR for failure |
+| TCP stream | POLLIN for bytes or receive EOF, POLLOUT for send capacity or a locally closed write side, POLLRDHUP for receive shutdown/FIN |
+| TCP terminal state | POLLHUP on both directions closed or terminal error; errors also report POLLERR |
+| Other devices without a poll callback | POLLERR; no speculative readiness for a potentially blocking read |
+
+POLLERR, POLLHUP and POLLNVAL are returned without being requested. POLLRDNORM and
+POLLWRNORM request ordinary read/write readiness aliases. POLLPRI and band flags
+are defined for source compatibility but no backend generates priority/band events.
+POLLRDHUP is an explicitly requested extension. No readiness API promises that a
+later I/O cannot race with another consumer; use nonblocking descriptors and handle
+EAGAIN. A small amount of pipe capacity does not guarantee that an entire atomic
+write fits. UDP POLLOUT does not guarantee route/ARP/NIC availability or allocation
+success. TCP output can still encounter transient allocation pressure.
+
+A minimal nonblocking-connect sequence is connect/EINPROGRESS, poll/POLLOUT, then
+getsockopt/SO_ERROR. POLLOUT alone is not proof of a successful connection. Read
+queued bytes before treating POLLHUP as complete EOF.
+
+## Kernel design and lifetime
+
+`file_ops_t.poll` returns a nonconsuming readiness mask under its backend's lock.
+Socket protocols can supply their own callback; TCP queries its transport under
+net_lock, while UDP checks the datagram queue and pending error. Pipes query their
+buffer and endpoint counts under the pipe mutex. Regular-file fallback uses stat.
+Callbacks run without the global poll lock held.
+
+Each call takes references to its original file objects and uses a bounded heap
+snapshot of the descriptor array. References are released on every return path.
+The descriptor number is rechecked on each scan; closing/reusing it does not redirect
+an in-progress call to a different object. Shared fork/dup descriptions keep their
+usual lifetime. The current kernel has no shared-file-table pthread execution;
+this is not a claim of concurrent-close semantics for a future thread subsystem.
+
+Producers publish state and call poll_notify. A global generation is sampled before
+scanning; registration compares that generation under the same lock used by wakeup.
+A change between scanning and sleeping therefore causes a rescan instead of a lost
+wakeup. Stack wait nodes stay registered until completion and are unlinked before
+return. Signal delivery is deferred while the syscall owns these resources.
+
+This baseline wakes all registered poll callers on a readiness notification and
+rescans their bounded arrays. It sleeps between events; it does not periodically
+probe every descriptor. Targeted subscriptions and epoll scaling are future work.
+
+## Validation
+
+```sh
+make test-poll test-socket test-tcp test-scheduler
+make build
+python3 scripts/qemu_poll_validation.py
+python3 scripts/qemu_poll_validation.py --loopback
+```
+
+Host tests exercise masks/counts, ignored and invalid descriptors, files, pipes,
+UDP empty datagrams/errors, TCP connect/accept/half-close/refusal, allocation and
+mapping failures, deadlines/signals, registration races and descriptor lifetime.
+The libc wrapper is included in test-socket's ABI tests. Native tests use disposable
+disks and cover forked pipe wakeups, buffer pressure, interrupted indefinite waits,
+killed-waiter cleanup and 128 KiB TCP streams. The e1000 run also checks a delayed
+independent host peer; the NIC-free run verifies loopback and timer wakeups.

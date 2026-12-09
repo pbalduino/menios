@@ -914,3 +914,9 @@ void fb_console_size(unsigned short* rows, unsigned short* cols) {
   *rows = 25;
   *cols = 80;
 }
+
+#ifndef MENIOS_TEST_REAL_POLL
+void poll_notify(void) {}
+#endif
+void poll_tick(void) {}
+uint64_t poll_syscall(syscall_frame_t* frame) { return (frame->rax = -ENOSYS); }
