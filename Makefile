@@ -993,7 +993,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-exception-log test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-dns test-ls test-moe
+	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-exception-log test-block-cache test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-dns test-ls test-moe
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -1554,6 +1554,19 @@ ifeq ($(OS_NAME),linux)
 	$(BUILD_DIR)/test/test_exception_log
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-exception-log"
+endif
+
+.PHONY: test-block-cache
+test-block-cache:
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	gcc $(GCOV_FLAGS) -std=gnu11 -pthread -c test/host_sync.c -o $(BUILD_DIR)/test/host_sync.o
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		test/test_block_cache.c test/unity.c $(BUILD_DIR)/test/host_sync.o -pthread \
+		-o $(BUILD_DIR)/test/test_block_cache
+	$(BUILD_DIR)/test/test_block_cache
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-block-cache"
 endif
 
 .PHONY: test-scheduler

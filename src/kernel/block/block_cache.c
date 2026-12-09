@@ -180,6 +180,11 @@ static buffer_head_t* bcache_get_locked(block_device_t* device, uint64_t lba, bo
         serial_printf("block_cache: failed to flush dirty buffer (device=%p lba=%llu)\n",
                       victim->device,
                       (unsigned long long)victim->lba);
+        // The only current copy is still dirty in memory. Keep its identity
+        // and bytes intact and let the caller report the failed acquisition.
+        victim->busy = false;
+        kcondvar_broadcast(&bcache_cv);
+        return NULL;
       }
     }
 
