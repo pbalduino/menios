@@ -121,7 +121,7 @@ export MENIOS_CROSS_PREFIX=x86_64-elf   # default prefix
 MeniOS ships with a growing collection of userland utilities in `/bin`:
 
 ### Shell & Core Utilities
-- **mosh** — Interactive shell with history, tab completion, and job control
+- **[mosh](docs/userspace/mosh.md)** — Interactive shell with history, tab completion, and job control
 - **[moe](docs/userspace/moe.md)** — meniOS editor: multiline editing, scrolling, undo and verified saves with backups
 - **[ls](docs/userspace/ls.md)** — Sort names by default; `ls -U` preserves directory enumeration order
 - **cat**, **echo**, **env**, **true**, **false** — Standard POSIX utilities
@@ -191,7 +191,7 @@ See [issue #191 (CLOSED)](https://github.com/pbalduino/menios/issues/191) for th
 
 - [Roadmaps](docs/road/) — milestone breakdowns for shell, buddy allocator, GCC toolchain, Doom integration, **GUI stack**, and more.
   - [docs/road/road_to_gui.md](docs/road/road_to_gui.md) — complete GUI roadmap (Cairo, compositor, window manager, desktop environment)
-- [moe](docs/userspace/moe.md), [ls](docs/userspace/ls.md), and [network usage](docs/userspace/network.md) — guest commands, examples and limits.
+- [mosh](docs/userspace/mosh.md), [moe](docs/userspace/moe.md), [ls](docs/userspace/ls.md), and [network usage](docs/userspace/network.md) — guest commands, examples and limits.
 - [Network architecture](docs/architecture/network.md) — driver, protocol/socket APIs, DHCP/DNS policy and validation.
 - [docs/tools.md](docs/tools.md) — overview of the Menios toolchain wrapper scripts.
 - [docs/MILESTONES.md](docs/MILESTONES.md) — high-level progress tracker.
