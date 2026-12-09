@@ -17,7 +17,7 @@ static bool fail_read_once;
 static bool backend_gate(bool writing) {
   host_lock(control);
   if(writing) { writes++; } else { reads++; }
-  if(writing ? pause_write : pause_read) {
+  if(writing ? pause_write : (pause_read && reads == 1)) {
     io_entered = true;
     host_broadcast(changed);
     while(!allow_io) { host_wait(changed, control); }
@@ -203,8 +203,146 @@ static void test_dirty_eviction_rechecks_destination_after_unlocked_io(void) {
   TEST_ASSERT_EQUAL_UINT(1, matches);
 }
 
+static void* flush_job(void* arg) {
+  (void)arg;
+  block_cache_flush_device(&device);
+  return NULL;
+}
+static void await_cache_wait(void) {
+  host_lock(control);
+  while(waits == 0) { host_wait(changed, control); }
+  host_unlock(control);
+}
+static void* newer_write_job(void* arg) {
+  (void)arg;
+  buffer_head_t* bh = bread(&device, 1);
+  memset(bh->data, 0x44, 512);
+  bdirty(bh);
+  brelse(bh);
+  return NULL;
+}
+static buffer_head_t* make_dirty(uint64_t lba, uint8_t value) {
+  buffer_head_t* bh = bget(&device, lba);
+  memset(bh->data, value, 512);
+  bdirty(bh);
+  return bh;
+}
+static void test_device_flush_waits_for_owner_to_finish_mutating(void) {
+  buffer_head_t* bh = make_dirty(1, 0x11);
+  void* flush = host_start(flush_job, NULL);
+  await_cache_wait();
+  TEST_ASSERT_EQUAL_UINT(0, writes);
+  memset(bh->data, 0x22, 512);
+  bdirty(bh);
+  brelse(bh);
+  host_join(flush);
+  TEST_ASSERT_EQUAL_HEX8(0x22, disk[1][0]);
+  TEST_ASSERT_EQUAL_HEX8(0x22, disk[1][511]);
+  TEST_ASSERT_EQUAL_UINT(0, bcache_dirty_count);
+}
+static void test_flush_reservation_preserves_later_dirty_generation(void) {
+  brelse(make_dirty(1, 0x33));
+  pause_write = true;
+  void* flush = host_start(flush_job, NULL);
+  await_io();
+  void* writer = host_start(newer_write_job, NULL);
+  await_cache_wait();
+  release_io();
+  host_join(flush);
+  host_join(writer);
+  TEST_ASSERT_EQUAL_HEX8(0x33, disk[1][511]);
+  TEST_ASSERT_EQUAL_UINT(1, bcache_dirty_count);
+  block_cache_flush_device(&device);
+  TEST_ASSERT_EQUAL_HEX8(0x44, disk[1][0]);
+  TEST_ASSERT_EQUAL_HEX8(0x44, disk[1][511]);
+  TEST_ASSERT_EQUAL_UINT(0, bcache_dirty_count);
+}
+static void test_flush_keeps_slot_identity_until_io_completes(void) {
+  buffer_head_t* original = make_dirty(1, 0x33);
+  brelse(original);
+  pause_write = true;
+  void* flush = host_start(flush_job, NULL);
+  await_io();
+  buffer_head_t* other = make_dirty(2, 0x55);
+  TEST_ASSERT_NOT_EQUAL(original, other);
+  TEST_ASSERT_EQUAL_UINT64(1, original->lba);
+  TEST_ASSERT_TRUE(original->busy);
+  release_io();
+  brelse(other);
+  host_join(flush);
+  block_cache_flush_device(&device);
+  TEST_ASSERT_EQUAL_HEX8(0x33, disk[1][511]);
+  TEST_ASSERT_EQUAL_HEX8(0x55, disk[2][511]);
+  TEST_ASSERT_EQUAL_UINT(0, bcache_dirty_count);
+}
+static void test_owner_bwrite_retains_ownership_and_failed_write_is_dirty(void) {
+  buffer_head_t* bh = bget(&device, 1);
+  memset(bh->data, 0x66, 512);
+  fail_write = true;
+  TEST_ASSERT_FALSE(bwrite(bh));
+  TEST_ASSERT_TRUE(bh->busy);
+  TEST_ASSERT_TRUE(bh->dirty);
+  TEST_ASSERT_EQUAL_UINT(1, bcache_dirty_count);
+  fail_write = false;
+  TEST_ASSERT_TRUE(bwrite(bh));
+  TEST_ASSERT_TRUE(bh->busy);
+  TEST_ASSERT_EQUAL_UINT(1, bh->refcount);
+  TEST_ASSERT_EQUAL_UINT(0, bcache_dirty_count);
+  TEST_ASSERT_EQUAL_HEX8(0x66, disk[1][511]);
+  brelse(bh);
+}
+static void test_invalidate_and_shutdown_retain_failed_dirty_writes(void) {
+  buffer_head_t* bh = make_dirty(1, 0x77);
+  brelse(bh);
+  fail_write = true;
+  block_cache_invalidate_device(&device);
+  block_cache_shutdown();
+  TEST_ASSERT_TRUE(bcache_initialized);
+  TEST_ASSERT_FALSE(bcache_stopping);
+  TEST_ASSERT_EQUAL_PTR(bh, bread(&device, 1));
+  TEST_ASSERT_TRUE(bh->dirty);
+  TEST_ASSERT_EQUAL_UINT(1, bcache_dirty_count);
+  TEST_ASSERT_EQUAL_HEX8(0x77, bh->data[511]);
+  brelse(bh);
+  fail_write = false;
+  block_cache_invalidate_device(&device);
+  TEST_ASSERT_EQUAL_HEX8(0x77, disk[1][511]);
+  TEST_ASSERT_EQUAL_UINT(0, bcache_dirty_count);
+}
+static void* pressure_job(void* arg) {
+  bdirty(arg);
+  return NULL;
+}
+static void test_pressure_flush_reserves_idle_victim(void) {
+  buffer_head_t* held[BCACHE_DIRTY_LIMIT + 1];
+  for(unsigned i = 0; i <= BCACHE_DIRTY_LIMIT; i++) {
+    held[i] = bget(&device, i + 1);
+    memset(held[i]->data, 0x33, 512);
+    if(i < BCACHE_DIRTY_LIMIT) { bdirty(held[i]); }
+  }
+  brelse(held[0]);
+  pause_write = true;
+  void* pressure = host_start(pressure_job, held[BCACHE_DIRTY_LIMIT]);
+  await_io();
+  void* writer = host_start(newer_write_job, NULL);
+  await_cache_wait();
+  release_io();
+  host_join(pressure);
+  host_join(writer);
+  for(unsigned i = 1; i <= BCACHE_DIRTY_LIMIT; i++) { brelse(held[i]); }
+  block_cache_flush_device(&device);
+  TEST_ASSERT_EQUAL_HEX8(0x44, disk[1][511]);
+  TEST_ASSERT_EQUAL_UINT(0, bcache_dirty_count);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_device_flush_waits_for_owner_to_finish_mutating);
+  RUN_TEST(test_flush_reservation_preserves_later_dirty_generation);
+  RUN_TEST(test_flush_keeps_slot_identity_until_io_completes);
+  RUN_TEST(test_owner_bwrite_retains_ownership_and_failed_write_is_dirty);
+  RUN_TEST(test_invalidate_and_shutdown_retain_failed_dirty_writes);
+  RUN_TEST(test_pressure_flush_reserves_idle_victim);
   RUN_TEST(test_overlapping_readers_share_inflight_fill);
   RUN_TEST(test_bget_waits_for_existing_read_instead_of_zeroing_it);
   RUN_TEST(test_failed_fill_wakes_waiter_to_retry);

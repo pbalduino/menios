@@ -29,6 +29,8 @@ typedef struct buffer_head {
 void block_cache_initialize(void);
 void block_cache_shutdown(void);
 
+// bread/bget grant exclusive ownership of data until brelse. bdirty/bwrite
+// require that ownership; flush/invalidate must be called without held buffers.
 buffer_head_t* bread(block_device_t* device, uint64_t lba);
 buffer_head_t* bget(block_device_t* device, uint64_t lba);
 void bdirty(buffer_head_t* bh);
