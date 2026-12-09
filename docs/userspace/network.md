@@ -139,6 +139,65 @@ Then start `netctl udp server 0.0.0.0 9000` inside meniOS. A host UDP client can
 send to `127.0.0.1:19000` and receive the same datagram back. Adjust the guest
 address in `hostfwd` when using a different static address or DHCP lease.
 
+## TCP echo and stream tools
+
+Start a sequential echo server in Mosh, then test it and inspect its listener:
+
+```sh
+netctl tcp server 0.0.0.0 9100 &
+netctl tcp client 127.0.0.1 9100 hello TCP
+netctl tcp show
+```
+
+`client HOST PORT [MESSAGE ...]` resolves IPv4 names, joins message arguments with
+spaces, sends up to 4096 bytes and verifies the complete echo. Omitting the message
+checks an empty stream and EOF. This command expects an echo service; use `connect`
+for other stream protocols. Ports must be 1–65535.
+
+`server ADDRESS PORT [COUNT]` binds a numeric IPv4 address, with `0.0.0.0` meaning
+all local addresses. It echoes binary data, accepts one connection at a time and
+keeps listening after a client fails. An optional count (1–1000) limits accepted
+connections, including failed ones; without it, the server runs until interrupted.
+The final summary reports handled and failed connections. An idle client expires
+after five seconds, releasing the server for the next client.
+
+`connect` copies standard input to TCP and the reply to standard output without
+adding text. Input and output must be regular files or pipes. For example:
+
+```sh
+netctl tcp connect 127.0.0.1 9100 < /home/input.bin > /home/reply.bin
+cat /home/input.bin | netctl tcp connect 127.0.0.1 9100 > /home/reply.bin
+```
+
+This mode uses fixed buffers and supports streams larger than the TCP window. It
+sends and receives concurrently, preserves binary bytes and handles partial I/O.
+Input EOF closes the sending direction; the command continues receiving until
+peer EOF. The connection wait and transfer idle timeout are five seconds; progress
+resets the transfer deadline. Interactive terminal input, TLS and a general-purpose
+netcat listener are not included. The supplied listener is an echo service.
+
+Ctrl+C stops a foreground command with status 130; SIGTERM returns 143. Both close
+the sockets. Usage errors return 2, operational errors return 1, and successful
+completion returns 0. A finite server returns 1 if any accepted connection failed.
+Diagnostics go to stderr in `connect` mode, leaving stdout suitable for files.
+
+`netctl tcp show` displays `STATE LOCAL PEER RECV-Q SEND-Q PENDING`. Receive queues
+count bytes waiting for the application; send queues count queued/unacknowledged
+bytes. `PENDING` is the listener's completed connections waiting for accept.
+`BOUND`, handshake, connected, closing and `TIME_WAIT` entries can appear. A
+`TIME_WAIT` entry may remain after the command exits. This is a system-wide
+snapshot with no PID ownership column; a socket can be shared through fork/dup.
+
+To reach the guest server from a local host client, start QEMU with TCP forwarding:
+
+```sh
+make run QEMU_NET='-netdev user,id=n0,hostfwd=tcp:127.0.0.1:19100-10.0.2.15:9100 -device e1000,netdev=n0'
+```
+
+Run the server above inside meniOS, then connect the host client to
+`127.0.0.1:19100`. Adjust the guest address if its configuration differs. To reach
+a host echo service from the guest, use `netctl tcp client 10.0.2.2 PORT MESSAGE`.
+
 ## Persistent configuration
 
 Open the policy with [moe](moe.md):
@@ -269,5 +328,4 @@ UDP payloads are limited to 1472 bytes without IPv4 fragmentation. TCP provides
 bounded active/passive streams, partial reads/writes and half-close. DNS is a
 libc stub resolver using a recursive server, not a local recursive DNS service.
 IPv6, forwarding, fragmentation/reassembly, TLS, DNS search domains/DNSSEC and
-TCP netcat-style commands and general-purpose stream/file transfer tools remain
-outside this delivery.
+interactive terminal TCP sessions remain outside this delivery.

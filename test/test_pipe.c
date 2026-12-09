@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <string.h>
 #include <unistd.h>
@@ -85,10 +86,34 @@ void test_pipe_syscall_roundtrip(void) {
   reset_current();
 }
 
+void test_pipe_nonblocking_flags_and_backpressure(void) {
+  file_t *reader, *writer;
+  TEST_ASSERT_EQUAL_INT(0, pipe_create(&reader, &writer));
+  TEST_ASSERT_EQUAL_INT(O_RDONLY, pipe_file_flags(reader, F_GETFL, 0));
+  TEST_ASSERT_EQUAL_INT(O_WRONLY, pipe_file_flags(writer, F_GETFL, 0));
+  TEST_ASSERT_EQUAL_INT(-EINVAL, pipe_file_flags(reader, F_SETFL, O_APPEND));
+  TEST_ASSERT_EQUAL_INT(0, pipe_file_flags(reader, F_SETFL, O_NONBLOCK));
+  TEST_ASSERT_EQUAL_INT(0, pipe_file_flags(writer, F_SETFL, O_NONBLOCK));
+  char data[8192] = {0};
+  TEST_ASSERT_EQUAL_INT(-EAGAIN, file_read(reader, data, 1));
+  TEST_ASSERT_EQUAL_INT(4096, file_write(writer, data, sizeof(data)));
+  TEST_ASSERT_EQUAL_INT(-EAGAIN, file_write(writer, data, 1));
+  TEST_ASSERT_EQUAL_INT(1, file_read(reader, data, 1));
+  // A small write must not consume partial capacity and interleave its bytes.
+  TEST_ASSERT_EQUAL_INT(-EAGAIN, file_write(writer, data, 2));
+  TEST_ASSERT_EQUAL_INT(4095, file_read(reader, data, sizeof(data)));
+  TEST_ASSERT_EQUAL_INT(0, pipe_file_flags(reader, F_SETFL, O_RDONLY));
+  TEST_ASSERT_EQUAL_INT(O_RDONLY, pipe_file_flags(reader, F_GETFL, 0));
+  file_unref(writer);
+  TEST_ASSERT_EQUAL_INT(0, file_read(reader, data, 1));
+  file_unref(reader);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_pipe_roundtrip);
   RUN_TEST(test_pipe_write_after_reader_closed_returns_epipe);
-   RUN_TEST(test_pipe_syscall_roundtrip);
+  RUN_TEST(test_pipe_syscall_roundtrip);
+  RUN_TEST(test_pipe_nonblocking_flags_and_backpressure);
   return UNITY_END();
 }

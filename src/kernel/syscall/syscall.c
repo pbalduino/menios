@@ -3011,6 +3011,7 @@ static uint64_t syscall_fcntl_handler(syscall_frame_t* frame) {
 
   if(cmd == F_GETFL || cmd == F_SETFL) {
     int rc = socket_file_flags(file, cmd, arg);
+    if(rc == -EINVAL) { rc = pipe_file_flags(file, cmd, arg); }
     file_unref(file);
     return (frame->rax = rc);
   }

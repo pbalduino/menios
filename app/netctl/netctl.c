@@ -12,6 +12,7 @@
 #include <arpa/inet.h>
 #include <signal.h>
 
+int netctl_tcp(int argc, char** argv);
 int netctl_udp(int argc, char** argv);
 
 int netctl_dhcp(int control, unsigned index, const char* action);
@@ -167,6 +168,7 @@ static int resolve_name(const char* name, bool reverse) {
   freeaddrinfo(result); return 0;
 }
 int main(int argc, char** argv) {
+  if(argc > 1 && !strcmp(argv[1], "tcp")) { return netctl_tcp(argc, argv); }
   if(argc > 1 && !strcmp(argv[1], "udp")) { return netctl_udp(argc, argv); }
   if(argc == 3 && !strcmp(argv[1], "resolve")) { return resolve_name(argv[2], false); }
   if(argc == 3 && !strcmp(argv[1], "reverse")) { return resolve_name(argv[2], true); }
@@ -175,7 +177,8 @@ int main(int argc, char** argv) {
   if(argc < 3 || strlen(argv[2]) != 1 || argv[2][0] < '0' || argv[2][0] > '3') {
     puts("usage: netctl show|arp|routes INDEX | config INDEX ADDRESS NETMASK | "
          "gateway INDEX ADDRESS | ping HOST [-c COUNT] [-s BYTES] | resolve NAME | reverse ADDRESS | dhcp INDEX [start|stop|status] | "
-         "udp client HOST PORT [MESSAGE ...] | udp server ADDRESS PORT [COUNT]");
+         "udp client HOST PORT [MESSAGE ...] | udp server ADDRESS PORT [COUNT] | "
+         "tcp client|connect|server ... | tcp show");
     return 1;
   }
   unsigned index = argv[2][0] - '0';

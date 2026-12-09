@@ -894,6 +894,53 @@ I/O, scatter/peek, signal, timeout and fork/dup lifetime tests. Build normally a
 run `python3 scripts/qemu_tcp_validation.py` for native loopback plus an independent
 host echo server through QEMU/e1000, each transferring and checking 128 KiB.
 
+## TCP diagnostics and user tools
+
+`NET_TCP_SNAPSHOT` on `/dev/netctl` accepts a version-1 `net_tcp_snapshot_t` from
+`<menios/net.h>`. Read-only opens are sufficient. It returns at most 80 rows,
+covering the configured 64 stream and 16 listener protocol slots. Each row contains
+local/peer IPv4 addresses and ports in host order, a stable public state number,
+application receive bytes, queued/unacknowledged send bytes and pending accepts.
+Unused fields/rows are zeroed. Invalid versions return EINVAL; invalid or read-only
+output mappings return EFAULT. The full result is validated before copying.
+
+The snapshot enumerates bound, active, TIME_WAIT and listener lists while holding
+the network lock, then releases the lock before copying to userspace. Listener
+structures are traversed with their own type; no stream-only fields or kernel
+pointers are exposed. It includes transport state surviving final descriptor close,
+but excludes sockets without a bound/active protocol entry. Receive counts cover
+application-buffered bytes, not out-of-order packets retained inside the transport.
+Pending accepts count completed handshakes, not SYN backlog. PID ownership is not
+reported because descriptors may be shared through fork/dup.
+
+`netctl tcp show` formats that snapshot. `netctl tcp client` verifies bounded echo
+messages; `server` handles sequential binary echo sessions; `connect` pumps files
+or pipes in both directions with fixed buffers, partial I/O and write-half-close.
+See [network usage](../userspace/network.md) for syntax, exit statuses and timeouts.
+The pump uses nonblocking sockets and pipes with a five-millisecond retry interval;
+there is still no poll/select API. Pipe F_GETFL/F_SETFL supports O_NONBLOCK shared
+by duplicated/inherited descriptors. Empty reads and full writes return EAGAIN;
+EOF and EPIPE retain their normal meaning. Nonblocking writes up to the 4096-byte
+pipe capacity are all-or-nothing; larger writes can return a partial count. The
+tool restores inherited pipe flags before exiting. Regular file I/O stays blocking.
+
+Validation:
+
+```sh
+make test-tcp test-netctl
+python3 scripts/qemu_tcp_tools_validation.py
+python3 scripts/qemu_tcp_tools_validation.py --loopback
+```
+
+Host tests cover snapshot states, queue counts, full tables, stream integrity,
+fragmented replies, 256 KiB file/pipe transfers, refusal, timeouts, signals, listener
+conflicts and broken output. Native runs use disposable disk copies and local peers:
+128 KiB loopback transfers, file/pipe redirection, snapshot ioctl validation,
+Ctrl+C/port reuse, and (with e1000) transfers in both directions through QEMU user
+networking. Received files are compared byte-for-byte after QEMU stops.
+`/bin/net_stack_check tcp-diagnostics` also checks nonblocking pipe syscall semantics,
+shared flags, snapshot output permissions, listener queues and nonconsuming reads.
+
 ## DNS resolver
 
 The libc stub resolver implements `getaddrinfo`, `freeaddrinfo`, `getnameinfo` and

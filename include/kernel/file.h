@@ -97,6 +97,7 @@ file_t* file_create_tty_console_file(void);
 
 typedef file_t* file_descriptor_t;
 file_descriptor_t fd_get(int fd);
+int pipe_file_flags(file_t* file, int command, unsigned flags);
 int pipe_create(file_t** read_end, file_t** write_end);
 void stdin_enqueue_char(uint8_t ch);
 bool stdin_try_pop(uint8_t* ch);

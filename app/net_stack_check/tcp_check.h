@@ -73,3 +73,67 @@ static int tcp_native(unsigned host_port) {
   }
   puts("STACK PASS: TCP streams"); return 0;
 }
+
+static int tcp_diagnostics(void) {
+  int pipes[2]; CHECK(!pipe(pipes), "TCP nonblocking pipe");
+  CHECK(!fcntl(pipes[0], F_SETFL, O_NONBLOCK) && !fcntl(pipes[1], F_SETFL, O_NONBLOCK),
+        "TCP pipe flags");
+  char bytes[4096] = {0};
+  CHECK(read(pipes[0], bytes, 1)==-1 && errno==EAGAIN, "TCP empty pipe");
+  CHECK(write(pipes[1], bytes, sizeof(bytes))==sizeof(bytes), "TCP fill pipe");
+  CHECK(write(pipes[1], bytes, 1)==-1 && errno==EAGAIN, "TCP full pipe");
+  CHECK(read(pipes[0], bytes, 1)==1, "TCP pipe capacity");
+  CHECK(write(pipes[1], bytes, 2)==-1 && errno==EAGAIN, "TCP atomic pipe write");
+  CHECK(read(pipes[0], bytes, sizeof(bytes))==4095, "TCP drain pipe");
+  int duplicate=dup(pipes[0]); CHECK(duplicate>=0, "TCP pipe dup");
+  CHECK(!fcntl(duplicate,F_SETFL,0) && !(fcntl(pipes[0],F_GETFL)&O_NONBLOCK), "TCP shared pipe flags");
+  close(duplicate); close(pipes[1]);
+  CHECK(read(pipes[0], bytes, 1)==0, "TCP pipe EOF"); close(pipes[0]);
+  int control = open("/dev/netctl", O_RDONLY); CHECK(control >= 0, "TCP diagnostics readonly control");
+  struct { uint64_t before; net_tcp_snapshot_t data; uint64_t after; } snapshot = {
+    .before=0x1122334455667788ull,.data={.version=NET_TCP_SNAPSHOT_VERSION},.after=0x8877665544332211ull};
+  CHECK(ioctl(control, NET_TCP_SNAPSHOT, NULL) == -1 && errno == EFAULT, "TCP snapshot null output");
+  CHECK(ioctl(control, NET_TCP_SNAPSHOT, (void*)0xffff800000000000ull) == -1 && errno == EFAULT,
+        "TCP snapshot invalid output");
+  void* readonly = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  CHECK(readonly != MAP_FAILED, "TCP snapshot readonly map");
+  (void)*(volatile char*)readonly;
+  CHECK(ioctl(control, NET_TCP_SNAPSHOT, readonly) == -1 && errno == EFAULT,
+        "TCP snapshot readonly output");
+  munmap(readonly, 4096);
+  snapshot.data.version=99;
+  CHECK(ioctl(control, NET_TCP_SNAPSHOT, &snapshot.data) == -1 && errno == EINVAL, "TCP snapshot version");
+  snapshot.data.version=NET_TCP_SNAPSHOT_VERSION;
+  int listener=socket(AF_INET, SOCK_STREAM, 0), client=socket(AF_INET, SOCK_STREAM, 0);
+  CHECK(listener >= 0 && client >= 0, "TCP diagnostics sockets");
+  struct sockaddr_in local=udp_address(0x7f000001,19010);
+  CHECK(!bind(listener,(void*)&local,sizeof(local)) && !listen(listener,2), "TCP diagnostics listen");
+  CHECK(!connect(client,(void*)&local,sizeof(local)), "TCP diagnostics connect");
+  CHECK(!ioctl(control,NET_TCP_SNAPSHOT,&snapshot.data), "TCP diagnostics snapshot");
+  CHECK(snapshot.data.count <= NET_TCP_ROWS, "TCP snapshot bound");
+  bool found=false;
+  for(unsigned i=0;i<snapshot.data.count;i++) {
+    net_tcp_row_t* row=&snapshot.data.rows[i];
+    if(row->local_port==19010 && row->state==NET_TCP_STATE_LISTEN) {
+      CHECK(row->local_address==0x7f000001 && row->pending==1, "TCP listener snapshot fields"); found=true;
+    }
+  }
+  CHECK(found,"TCP listener listed");
+  int peer=accept(listener,NULL,NULL); CHECK(peer>=0,"TCP diagnostics accept");
+  CHECK(send(client,"hello",5,0)==5,"TCP diagnostics send"); delay(50);
+  CHECK(!ioctl(control,NET_TCP_SNAPSHOT,&snapshot.data),"TCP diagnostics queue snapshot"); found=false;
+  for(unsigned i=0;i<snapshot.data.count;i++) {
+    net_tcp_row_t* row=&snapshot.data.rows[i];
+    if(row->local_port==19010 && row->state==NET_TCP_STATE_ESTABLISHED) {
+      CHECK(row->receive_bytes==5 && row->peer_address==0x7f000001 && row->peer_port,
+            "TCP established snapshot fields"); found=true;
+    }
+    CHECK(!row->reserved,"TCP snapshot reserved bytes");
+  }
+  CHECK(found,"TCP connection listed");
+  CHECK(snapshot.before==0x1122334455667788ull && snapshot.after==0x8877665544332211ull,
+        "TCP snapshot canaries");
+  char buffer[5]; CHECK(recv(peer,buffer,5,0)==5 && !memcmp(buffer,"hello",5),"TCP snapshot preserves receive data");
+  close(peer); close(client); close(listener); close(control);
+  puts("STACK PASS: tcp-diagnostics"); return 0;
+}

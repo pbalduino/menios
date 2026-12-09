@@ -193,8 +193,76 @@ static void test_tcp_bound_source_selects_its_route(void) {
   TEST_ASSERT_EQUAL_UINT(0, transmissions[0]); TEST_ASSERT_EQUAL_UINT(1, transmissions[1]);
   TEST_ASSERT_EQUAL_HEX32(address(1), net_read32(last[1] + 26));
 }
+static net_tcp_row_t* snapshot_row(net_tcp_snapshot_t* snapshot, unsigned port, unsigned state) {
+  for(unsigned i = 0; i < snapshot->count; i++) {
+    if(snapshot->rows[i].local_port == port && snapshot->rows[i].state == state) { return &snapshot->rows[i]; }
+  }
+  return NULL;
+}
+static void test_tcp_snapshot_lifecycle_and_queues(void) {
+  net_tcp_snapshot_t snapshot;
+  memset(&snapshot, 0xa5, sizeof(snapshot)); snapshot.version = NET_TCP_SNAPSHOT_VERSION;
+  TEST_ASSERT_EQUAL_INT(0, net_tcp_snapshot(&snapshot)); TEST_ASSERT_EQUAL_UINT(0, snapshot.count);
+  for(unsigned i = 0; i < sizeof(snapshot.rows); i++) {
+    TEST_ASSERT_EQUAL_UINT8(0, ((uint8_t*)snapshot.rows)[i]);
+  }
+  snapshot.version = 99;
+  TEST_ASSERT_EQUAL_INT(-EINVAL, net_tcp_snapshot(&snapshot));
+  TEST_ASSERT_EQUAL_INT(-EINVAL, net_tcp_snapshot(NULL)); snapshot.version = NET_TCP_SNAPSHOT_VERSION;
+  net_tcp_t* listener = listen_at(9000, 2), *client = net_tcp_open_locked();
+  TEST_ASSERT_EQUAL_INT(0, net_tcp_bind_locked(client, 0x7f000001, 9001, NET_LOOPBACK));
+  TEST_ASSERT_EQUAL_INT(0, net_tcp_snapshot(&snapshot));
+  TEST_ASSERT_NOT_NULL(snapshot_row(&snapshot, 9000, NET_TCP_STATE_LISTEN));
+  TEST_ASSERT_NOT_NULL(snapshot_row(&snapshot, 9001, NET_TCP_STATE_BOUND));
+  TEST_ASSERT_EQUAL_INT(-EINPROGRESS, net_tcp_connect_locked(client, 0x7f000001, 9000));
+  TEST_ASSERT_EQUAL_INT(0, net_tcp_snapshot(&snapshot));
+  TEST_ASSERT_NOT_NULL(snapshot_row(&snapshot, 9001, NET_TCP_STATE_SYN_SENT));
+  net_tcp_poll();
+  TEST_ASSERT_EQUAL_INT(0, net_tcp_snapshot(&snapshot));
+  TEST_ASSERT_EQUAL_UINT(3, snapshot.count);
+  TEST_ASSERT_EQUAL_UINT(1, snapshot_row(&snapshot, 9000, NET_TCP_STATE_LISTEN)->pending);
+  net_tcp_t* server = net_tcp_accept_locked(listener); TEST_ASSERT_NOT_NULL(server);
+  TEST_ASSERT_EQUAL_INT(5, net_tcp_send_locked(client, "hello", 5));
+  TEST_ASSERT_EQUAL_INT(0, net_tcp_snapshot(&snapshot));
+  TEST_ASSERT_EQUAL_UINT(5, snapshot_row(&snapshot, 9001, NET_TCP_STATE_ESTABLISHED)->send_bytes);
+  net_tcp_poll();
+  TEST_ASSERT_EQUAL_INT(0, net_tcp_snapshot(&snapshot));
+  net_tcp_row_t* row = snapshot_row(&snapshot, 9000, NET_TCP_STATE_ESTABLISHED);
+  TEST_ASSERT_NOT_NULL(row); TEST_ASSERT_EQUAL_UINT(5, row->receive_bytes);
+  TEST_ASSERT_EQUAL_HEX32(0x7f000001, row->local_address);
+  TEST_ASSERT_EQUAL_HEX32(0x7f000001, row->peer_address); TEST_ASSERT_EQUAL_UINT(9001, row->peer_port);
+  TEST_ASSERT_EQUAL_UINT(0, row->reserved);
+  TEST_ASSERT_EQUAL_UINT(0, snapshot_row(&snapshot, 9000, NET_TCP_STATE_LISTEN)->pending);
+  char data[5]; TEST_ASSERT_EQUAL_INT(5, net_tcp_receive_locked(server, data, 5, false));
+  TEST_ASSERT_EQUAL_INT(0, net_tcp_shutdown_locked(client, 1)); net_tcp_poll();
+  TEST_ASSERT_EQUAL_INT(0, net_tcp_snapshot(&snapshot));
+  TEST_ASSERT_NOT_NULL(snapshot_row(&snapshot, 9000, NET_TCP_STATE_CLOSE_WAIT));
+  TEST_ASSERT_EQUAL_INT(0, net_tcp_shutdown_locked(server, 1)); net_tcp_poll();
+  TEST_ASSERT_EQUAL_INT(0, net_tcp_snapshot(&snapshot));
+  TEST_ASSERT_NOT_NULL(snapshot_row(&snapshot, 9001, NET_TCP_STATE_TIME_WAIT));
+  net_tcp_close_locked(client); net_tcp_close_locked(server); net_tcp_close_locked(listener);
+  TEST_ASSERT_EQUAL_INT(0, net_tcp_snapshot(&snapshot));
+  TEST_ASSERT_NOT_NULL(snapshot_row(&snapshot, 9001, NET_TCP_STATE_TIME_WAIT));
+  advance(600);
+  TEST_ASSERT_EQUAL_INT(0, net_tcp_snapshot(&snapshot)); TEST_ASSERT_EQUAL_UINT(0, snapshot.count);
+}
+static void test_tcp_snapshot_full_endpoint_table(void) {
+  for(unsigned i = 0; i < NET_TCP_ENDPOINTS; i++) {
+    net_tcp_t* ep = net_tcp_open_locked(); TEST_ASSERT_NOT_NULL(ep);
+    TEST_ASSERT_EQUAL_INT(0, net_tcp_bind_locked(ep, 0, 10000+i, NET_LOOPBACK));
+    if(i < 16) { TEST_ASSERT_EQUAL_INT(0, net_tcp_listen_locked(ep, 1)); }
+  }
+  net_tcp_snapshot_t snapshot = {.version = NET_TCP_SNAPSHOT_VERSION};
+  TEST_ASSERT_EQUAL_INT(0, net_tcp_snapshot(&snapshot));
+  TEST_ASSERT_EQUAL_UINT(NET_TCP_ENDPOINTS, snapshot.count);
+  for(unsigned i = 0; i < NET_TCP_ENDPOINTS; i++) {
+    TEST_ASSERT_NOT_NULL(snapshot_row(&snapshot, 10000+i, i < 16 ? NET_TCP_STATE_LISTEN : NET_TCP_STATE_BOUND));
+  }
+}
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_tcp_snapshot_lifecycle_and_queues);
+  RUN_TEST(test_tcp_snapshot_full_endpoint_table);
   RUN_TEST(test_tcp_bound_source_selects_its_route);
   RUN_TEST(test_tcp_loopback_stream);
   RUN_TEST(test_tcp_loss_large_transfer_and_zero_window);

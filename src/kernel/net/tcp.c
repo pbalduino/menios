@@ -333,3 +333,57 @@ void net_tcp_poll(void) {
   }
   net_unlock(flags);
 }
+
+_Static_assert(MEMP_NUM_TCP_PCB + MEMP_NUM_TCP_PCB_LISTEN <= NET_TCP_ROWS,
+               "TCP diagnostic snapshot must hold every protocol PCB");
+
+static unsigned tcp_public_state(enum tcp_state state) {
+  switch(state) {
+    case LISTEN: return NET_TCP_STATE_LISTEN;
+    case SYN_SENT: return NET_TCP_STATE_SYN_SENT;
+    case SYN_RCVD: return NET_TCP_STATE_SYN_RCVD;
+    case ESTABLISHED: return NET_TCP_STATE_ESTABLISHED;
+    case FIN_WAIT_1: return NET_TCP_STATE_FIN_WAIT_1;
+    case FIN_WAIT_2: return NET_TCP_STATE_FIN_WAIT_2;
+    case CLOSE_WAIT: return NET_TCP_STATE_CLOSE_WAIT;
+    case CLOSING: return NET_TCP_STATE_CLOSING;
+    case LAST_ACK: return NET_TCP_STATE_LAST_ACK;
+    case TIME_WAIT: return NET_TCP_STATE_TIME_WAIT;
+    default: return NET_TCP_STATE_CLOSED;
+  }
+}
+
+int net_tcp_snapshot(net_tcp_snapshot_t* snapshot) {
+  if(!snapshot || snapshot->version != NET_TCP_SNAPSHOT_VERSION) { return -EINVAL; }
+  memset(snapshot, 0, sizeof(*snapshot));
+  snapshot->version = NET_TCP_SNAPSHOT_VERSION;
+  uint64_t flags = net_lock();
+  struct tcp_pcb* lists[] = {tcp_bound_pcbs, tcp_active_pcbs, tcp_tw_pcbs};
+  int result = 0;
+  for(unsigned list = 0; list < 3; list++) {
+    for(struct tcp_pcb* pcb = lists[list]; pcb; pcb = pcb->next) {
+      if(snapshot->count == NET_TCP_ROWS) { result = -ENOSPC; goto done; }
+      net_tcp_row_t* row = &snapshot->rows[snapshot->count++];
+      row->local_address = lwip_ntohl(pcb->local_ip.addr); row->local_port = pcb->local_port;
+      row->peer_address = lwip_ntohl(pcb->remote_ip.addr); row->peer_port = pcb->remote_port;
+      row->state = list == 0 ? NET_TCP_STATE_BOUND : tcp_public_state(pcb->state);
+      row->send_bytes = TCP_SND_BUF - tcp_sndbuf(pcb);
+      for(unsigned i = 0; i < NET_TCP_ENDPOINTS; i++) {
+        if(tcp_endpoints[i].pcb == pcb) { row->receive_bytes = tcp_endpoints[i].used; break; }
+      }
+    }
+  }
+  // Listener PCBs are smaller: never read connection-only members from them.
+  for(struct tcp_pcb_listen* pcb = tcp_listen_pcbs.listen_pcbs; pcb; pcb = pcb->next) {
+    if(snapshot->count == NET_TCP_ROWS) { result = -ENOSPC; goto done; }
+    net_tcp_row_t* row = &snapshot->rows[snapshot->count++];
+    row->local_address = lwip_ntohl(pcb->local_ip.addr); row->local_port = pcb->local_port;
+    row->state = NET_TCP_STATE_LISTEN;
+    for(unsigned i = 0; i < NET_TCP_ENDPOINTS; i++) {
+      if(tcp_endpoints[i].pcb == (struct tcp_pcb*)pcb) { row->pending = tcp_endpoints[i].count; break; }
+    }
+  }
+done:
+  net_unlock(flags);
+  return result;
+}

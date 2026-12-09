@@ -120,4 +120,30 @@ typedef struct {
   uint64_t elapsed_us;
 } net_ping_t;
 
+// Atomic read-only transport snapshot. IPv4 addresses and ports are host order.
+#define NET_TCP_SNAPSHOT 0x4e17ul
+#define NET_TCP_SNAPSHOT_VERSION 1u
+#define NET_TCP_ROWS 80u
+#define NET_TCP_STATE_CLOSED 0u
+#define NET_TCP_STATE_LISTEN 1u
+#define NET_TCP_STATE_SYN_SENT 2u
+#define NET_TCP_STATE_SYN_RCVD 3u
+#define NET_TCP_STATE_ESTABLISHED 4u
+#define NET_TCP_STATE_FIN_WAIT_1 5u
+#define NET_TCP_STATE_FIN_WAIT_2 6u
+#define NET_TCP_STATE_CLOSE_WAIT 7u
+#define NET_TCP_STATE_CLOSING 8u
+#define NET_TCP_STATE_LAST_ACK 9u
+#define NET_TCP_STATE_TIME_WAIT 10u
+#define NET_TCP_STATE_BOUND 11u
+typedef struct {
+  uint32_t local_address, peer_address;
+  uint16_t local_port, peer_port;
+  uint32_t state, receive_bytes, send_bytes, pending, reserved;
+} net_tcp_row_t;
+typedef struct {
+  uint32_t version, count;
+  net_tcp_row_t rows[NET_TCP_ROWS];
+} net_tcp_snapshot_t;
+
 #endif

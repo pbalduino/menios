@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <sys/fcntl.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -33,6 +34,7 @@ typedef struct pipe_shared_t {
 typedef struct pipe_endpoint_t {
   pipe_shared_t* shared;
   bool           is_reader;
+  unsigned       status_flags;
 } pipe_endpoint_t;
 
 static const file_ops_t pipe_file_ops;
@@ -99,6 +101,10 @@ static int64_t pipe_read_impl(file_t* file, void* buffer, size_t length) {
         kmutex_unlock(&shared->lock);
         return (int64_t)total;
       }
+      if(__atomic_load_n(&endpoint->status_flags, __ATOMIC_ACQUIRE) & O_NONBLOCK) {
+        kmutex_unlock(&shared->lock);
+        return -EAGAIN;
+      }
       serial_printf("pipe_read: waiting (writers=%u)\n", shared->writers);
       kcondvar_wait(&shared->readable, &shared->lock);
     }
@@ -143,10 +149,18 @@ static int64_t pipe_write_impl(file_t* file, const void* buffer, size_t length) 
       return (total > 0) ? (int64_t)total : -EPIPE;
     }
 
+    // Writes up to the pipe capacity remain atomic in nonblocking mode.
+    if((__atomic_load_n(&endpoint->status_flags, __ATOMIC_ACQUIRE) & O_NONBLOCK) &&
+       (shared->count == PIPE_BUFFER_SIZE ||
+        (length <= PIPE_BUFFER_SIZE && PIPE_BUFFER_SIZE-shared->count < length))) {
+      kmutex_unlock(&shared->lock);
+      return total ? (int64_t)total : -EAGAIN;
+    }
+
     while(shared->count == PIPE_BUFFER_SIZE) {
       if(shared->readers == 0) {
         kmutex_unlock(&shared->lock);
-        return -EPIPE;
+        return total ? (int64_t)total : -EPIPE;
       }
       kcondvar_wait(&shared->writable, &shared->lock);
     }
@@ -267,6 +281,18 @@ static const file_ops_t pipe_file_ops = {
   .utimens = NULL,
 };
 
+int pipe_file_flags(file_t* file, int command, unsigned flags) {
+  if(!file || file->ops != &pipe_file_ops) { return -EINVAL; }
+  pipe_endpoint_t* endpoint = file->private_data;
+  if(command == F_GETFL) {
+    return (endpoint->is_reader ? O_RDONLY : O_WRONLY) |
+           __atomic_load_n(&endpoint->status_flags, __ATOMIC_ACQUIRE);
+  }
+  if(command != F_SETFL || (flags & ~(O_ACCMODE | O_NONBLOCK))) { return -EINVAL; }
+  __atomic_store_n(&endpoint->status_flags, flags & O_NONBLOCK, __ATOMIC_RELEASE);
+  return 0;
+}
+
 int pipe_create(file_t** read_end, file_t** write_end) {
   if(read_end == NULL || write_end == NULL) {
     return -EINVAL;
@@ -293,8 +319,10 @@ int pipe_create(file_t** read_end, file_t** write_end) {
 
   reader->shared = shared;
   reader->is_reader = true;
+  reader->status_flags = 0;
   writer->shared = shared;
   writer->is_reader = false;
+  writer->status_flags = 0;
 
   file_t* read_file = file_create(&pipe_file_ops, reader, FILE_MODE_READ);
   if(read_file == NULL) {

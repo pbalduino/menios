@@ -175,7 +175,7 @@ MeniOS ships with a growing collection of userland utilities in `/bin`:
 
 ### Networking
 
-- **[netctl](docs/userspace/network.md)** — Inspect interfaces/routes/ARP, manage DHCP and network policy, resolve DNS names, ping an address or hostname, and run UDP echo clients/servers
+- **[netctl](docs/userspace/network.md)** — Inspect interfaces/routes/ARP, manage DHCP and network policy, resolve DNS names, ping an address or hostname, run UDP/TCP echo clients/servers, transfer TCP streams, and inspect TCP connections
 - **`/etc/network.conf`** — Persistent per-interface DHCP/static/disabled configuration and DNS servers, applied by an init-supervised service
 - **IPv4 sockets** — UDP datagrams and TCP streams through libc's BSD-style socket API; see the [network architecture](docs/architecture/network.md) for supported operations and bounds
 

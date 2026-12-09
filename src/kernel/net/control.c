@@ -24,15 +24,15 @@ static int control_ioctl(file_t* file, unsigned long op, void* user) {
   bool policy_op = op >= NET_POLICY_CLAIM && op <= NET_POLICY_COMMIT;
   bool input_only = op == NET_CONFIG_SET || op == NET_ROUTE_SET || op == NET_ROUTE_DELETE || op == NET_PING_START;
   if(!config_op && !route_op && !ping_op && !dhcp_op && !policy_op &&
-     op != NET_DNS_GET && op != NET_ARP_GET && op != NET_ARP_RESOLVE) { return -ENOTTY; }
+     op != NET_TCP_SNAPSHOT && op != NET_DNS_GET && op != NET_ARP_GET && op != NET_ARP_RESOLVE) { return -ENOTTY; }
   if((input_only || op == NET_ARP_RESOLVE || (dhcp_op && op != NET_DHCP_GET) ||
       (policy_op && op != NET_POLICY_GET)) &&
      !(file->mode & FILE_MODE_WRITE)) { return -EBADF; }
   union {
     net_config_t config; net_neighbor_t neighbor; net_route_t route; net_ping_t ping;
-    net_dhcp_t dhcp; net_policy_request_t policy; net_dns_t dns;
+    net_dhcp_t dhcp; net_policy_request_t policy; net_dns_t dns; net_tcp_snapshot_t tcp;
   } data;
-  size_t size = policy_op ? sizeof(data.policy) : op == NET_DNS_GET ? sizeof(data.dns) :
+  size_t size = op == NET_TCP_SNAPSHOT ? sizeof(data.tcp) : policy_op ? sizeof(data.policy) : op == NET_DNS_GET ? sizeof(data.dns) :
                 dhcp_op ? sizeof(data.dhcp) : config_op ? sizeof(data.config) : route_op ? sizeof(data.route) :
                 ping_op ? sizeof(data.ping) : sizeof(data.neighbor);
   if(!user_buffer_valid(user, size, !input_only) || !user_buffer_in(&data, user, size)) {
@@ -42,6 +42,7 @@ static int control_ioctl(file_t* file, unsigned long op, void* user) {
   if(op == NET_CONFIG_SET) { return net_configure(&data.config); }
   if(op == NET_CONFIG_GET) { rc = net_configuration(&data.config); }
   else if(policy_op) { rc = net_policy_control(file, op, &data.policy); }
+  else if(op == NET_TCP_SNAPSHOT) { rc = net_tcp_snapshot(&data.tcp); }
   else if(op == NET_DNS_GET) { rc = net_dns_get(&data.dns); }
   else if(dhcp_op) { rc = net_dhcp_control(file, op, &data.dhcp); }
   else if(route_op) { rc = net_route_control(op, &data.route); }

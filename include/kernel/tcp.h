@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <menios/net.h>
 #define NET_TCP_ENDPOINTS 64
 #define NET_TCP_BACKLOG 8
 #define NET_TCP_BUFFER 8192
@@ -14,6 +15,7 @@ typedef struct net_tcp net_tcp_t;
 typedef void (*net_tcp_notify_t)(void* context, unsigned events, int error);
 void net_tcp_initialize(void);
 void net_tcp_poll(void);
+int net_tcp_snapshot(net_tcp_snapshot_t*);
 net_tcp_t* net_tcp_open_locked(void);
 void net_tcp_observe_locked(net_tcp_t*, net_tcp_notify_t, void* context);
 void net_tcp_close_locked(net_tcp_t*);

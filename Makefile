@@ -654,7 +654,7 @@ else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' $@"
 endif
 
-$(NETCTL_ELF): app/netctl/netctl.c app/netctl/udp_echo.c app/netctl/dhcp.c app/netctl/dhcp_client.c app/netctl/dhcp_client.h app/netctl/network.c app/netctl/network_config.c app/netctl/network_config.h
+$(NETCTL_ELF): app/netctl/netctl.c app/netctl/tcp_tools.c app/netctl/udp_echo.c app/netctl/dhcp.c app/netctl/dhcp_client.c app/netctl/dhcp_client.h app/netctl/network.c app/netctl/network_config.c app/netctl/network_config.h
 $(NET_STACK_CHECK_ELF): app/net_stack_check/net_stack_check.c app/net_stack_check/dhcp_check.h app/net_stack_check/network_check.h app/net_stack_check/tcp_check.h app/net_stack_check/dns_check.h
 $(NETCTL_ELF) $(NET_STACK_CHECK_ELF): $(SDK_LIB) | sdk
 ifeq ($(OS_NAME),linux)
@@ -1750,6 +1750,8 @@ ifeq ($(OS_NAME),linux)
 	$(BUILD_DIR)/test/test_netctl_ping
 	gcc -std=gnu11 -Wall -Wextra -Werror -idirafter ./include test/netctl_udp_host.c app/netctl/udp_echo.c -o $(BUILD_DIR)/test/netctl_udp_host
 	python3 test/test_netctl_udp.py $(BUILD_DIR)/test/netctl_udp_host
+	gcc -std=gnu11 -Wall -Wextra -Werror -idirafter ./include test/netctl_tcp_host.c app/netctl/tcp_tools.c -o $(BUILD_DIR)/test/netctl_tcp_host
+	python3 test/test_netctl_tcp.py $(BUILD_DIR)/test/netctl_tcp_host
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-netctl"
 endif
