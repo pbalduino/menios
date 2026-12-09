@@ -5,6 +5,7 @@
 // Exercise the real scheduler, including its private queue operations.
 #include "../src/kernel/proc/proc.c"
 #include "../src/kernel/proc/kcondvar.c"
+#include "../src/kernel/proc/kmutex.c"
 
 static unsigned second_signal_deliveries;
 static proc_info_p signaled_process;
@@ -431,6 +432,41 @@ void test_condvar_broadcast_enqueues_all_waiters_once(void) {
   TEST_ASSERT_NULL(ready_queue_pop_highest());
 }
 
+void test_mutex_unlock_schedules_waiter_once_and_allows_acquisition(void) {
+  kmutex_t mutex;
+  kmutex_init(&mutex);
+  current = &second;
+  TEST_ASSERT_EQUAL_INT(0, kmutex_lock(&mutex));
+  first.state = PROC_STATE_WAITING;
+  kmutex_wait_node_t* node = kmalloc(sizeof(*node));
+  node->proc = &first;
+  kmutex_enqueue_waiter(&mutex, node);
+  TEST_ASSERT_EQUAL_INT(0, kmutex_unlock(&mutex));
+  proc_mark_ready(&first); // A repeated wake must not duplicate queue links.
+  TEST_ASSERT_EQUAL_PTR(&first, ready_queue_pop_highest());
+  TEST_ASSERT_NULL(ready_queue_pop_highest());
+  current = &first;
+  first.state = PROC_STATE_RUNNING;
+  TEST_ASSERT_EQUAL_INT(0, kmutex_lock(&mutex));
+  TEST_ASSERT_EQUAL_PTR(&first, mutex.owner);
+  TEST_ASSERT_EQUAL_INT(0, kmutex_unlock(&mutex));
+  TEST_ASSERT_NULL(mutex.waiters_head);
+}
+
+void test_mutex_unlock_does_not_revive_terminated_waiter(void) {
+  kmutex_t mutex;
+  kmutex_init(&mutex);
+  current = &second;
+  TEST_ASSERT_EQUAL_INT(0, kmutex_lock(&mutex));
+  first.state = PROC_STATE_TERMINATED;
+  kmutex_wait_node_t* node = kmalloc(sizeof(*node));
+  node->proc = &first;
+  kmutex_enqueue_waiter(&mutex, node);
+  TEST_ASSERT_EQUAL_INT(0, kmutex_unlock(&mutex));
+  TEST_ASSERT_EQUAL_INT(PROC_STATE_TERMINATED, first.state);
+  TEST_ASSERT_NULL(ready_queue_pop_highest());
+}
+
 void test_legacy_kill_preserves_status_after_blocked_syscall_unwinds(void) {
   first.pid=42; first.state=PROC_STATE_WAITING; first.syscall_gs_active=true; first.syscall_defer_signals=true;
   procs[1]=&first;
@@ -445,6 +481,8 @@ void test_legacy_kill_preserves_status_after_blocked_syscall_unwinds(void) {
 
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_mutex_unlock_schedules_waiter_once_and_allows_acquisition);
+  RUN_TEST(test_mutex_unlock_does_not_revive_terminated_waiter);
   RUN_TEST(test_legacy_kill_preserves_status_after_blocked_syscall_unwinds);
   RUN_TEST(test_suspended_syscall_defers_user_signals_until_unwound);
   RUN_TEST(test_condvar_broadcast_enqueues_all_waiters_once);

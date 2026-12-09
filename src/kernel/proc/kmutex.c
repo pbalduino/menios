@@ -161,7 +161,7 @@ int kmutex_unlock(kmutex_t* mutex) {
   spinlock_unlock(&mutex->lock);
 
   if(next != NULL) {
-    next->state = PROC_STATE_READY;
+    // The scheduler owns both the state transition and runqueue insertion.
     proc_mark_ready(next);
   }
   if(current) {
