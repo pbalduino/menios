@@ -43,8 +43,8 @@ higher-priority task becomes ready.
 - Kernel threads use the same helpers; `ksleep()` now blocks via the scheduler
   rather than spinning on the TSC.
 - Blocking mutexes and condition variables are wired into the scheduler via
-  `proc_mark_ready`, so waiters sleep in the normal queues instead of busy
-  looping on spinlocks.
+  `proc_mark_ready`, so blocked tasks return to the ready queues when notified
+  instead of busy-looping on spinlocks.
 
 ## Blocking Primitive Handoffs
 
@@ -106,10 +106,9 @@ imply that the kernel supports SMP.
 ## Statistics & Future Work
 
 * Per-process accounting captures cumulative CPU time and dispatch counts. These
-  stats will feed future observability (e.g., `/proc`-style introspection).
-* Follow-up items include exposing configuration knobs to userspace, integrating
-  with blocking primitives (mutexes/condition variables), and introducing
-  deadline-aware policies.
+  stats provide the basis for future per-process CPU usage displays.
+* Follow-up items include exposing scheduling configuration knobs to userspace
+  and introducing deadline-aware policies.
 
 ## Demo Harness
 

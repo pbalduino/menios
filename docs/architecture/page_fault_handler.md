@@ -46,5 +46,15 @@ protection/invalid faults, and allocation failures. Build with
 allocation/rejection decisions. The exception entry logs the faulting instruction
 pointer when tracing is enabled; fatal faults always include that information.
 
+Exception diagnostics bypass process stdout. `exception_log()` formats each
+message once, writes it directly to serial and framebuffer, and does not follow
+shell redirection or the TTY's serial mirror. This prevents duplicated serial
+lines without hiding separate faults. The historical duplication in #321 came
+from the two output paths; it did not demonstrate exception-handler re-entry.
+
+`make test-exception-log` checks one emission per physical sink. The native
+[VM validation](per_process_vm.md#validation) checks one diagnostic for each of
+its five intentionally fatal user faults, alongside the memory behavior checks.
+
 The current process model has one execution context per address space. Concurrent
 threads sharing an address space will require VM locking and TLB shootdowns.

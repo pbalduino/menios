@@ -171,6 +171,9 @@ tracks the remaining work. Physical hardware has not yet been validated.
 - `make test` — build and run the host Unity suite (uses Docker automatically on macOS).
 - `make coverage` — rerun the suite with `gcov` instrumentation and write a summary to `build/gcov/summary.txt`.
 - `make coverage-report` — regenerate the coverage summary from existing `.gcda/.gcno` data.
+- `make test-scheduler test-block-cache test-workqueue test-exception-log` — focused wakeup, concurrent cache, IRQ submission and diagnostic regressions.
+- `make build vm-check-payload` followed by `python3 scripts/qemu_vm_validation.py` — lazy memory, guards, permissions and fault diagnostics on a disposable disk copy.
+- `python3 scripts/qemu_shell_validation.py --powerdown-only` — disk/network smoke checks followed by a real ACPI power-button interrupt and deferred shutdown; see [shell validation](docs/shell_validation.md).
 - `make test-ls test-moe` — focused directory-ordering and editor tests.
 - `make test-net test-socket test-tcp test-dns` — protocol, socket, DHCP/policy and resolver regressions.
 - `python3 scripts/qemu_moe_validation.py` — real keyboard/editor workflow and same-disk reboot persistence on a disposable copy.
@@ -202,6 +205,9 @@ Bug reports, documentation updates, and code patches are welcome. Start with the
 ## License
 
 MeniOS is released under the MIT License. See [LICENSE](LICENSE) for details.
+Bundled third-party components retain their respective licenses. The Terminus
+bitmap fonts in `fonts/` are licensed under the SIL Open Font License 1.1; the
+original copyright notice and complete terms are in [fonts/OFL.TXT](fonts/OFL.TXT).
 
 ## Acknowledgments
 
@@ -210,6 +216,7 @@ Key third-party components:
 - [Limine](https://codeberg.org/Limine/Limine) — modern x86-64 bootloader.
 - [uACPI](https://github.com/uACPI/uACPI) — ACPI interpreter and tables.
 - [doomgeneric](https://github.com/ozkl/doomgeneric) — portable Doom engine interface.
+- Terminus Font — console bitmap fonts by Dimitar Toshkov Zhekov.
 
 Special thanks to the broader OSDev community and everyone sharing documentation and tooling that make projects like this possible.
 

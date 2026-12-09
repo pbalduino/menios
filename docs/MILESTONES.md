@@ -6,13 +6,18 @@ This document tracks the major milestones for meniOS development.
 
 > **Release v0.1.0 "SHELL READY" (2025-10-13):** First public release celebrating the completion of the Mosh shell milestone with a polished interactive shell experience.
 
-## Recent Deliveries (2026-12-08)
+## Recent Deliveries (2026-12-09)
 
 These deliveries extend the released milestones below; historical release
 counts are retained as release snapshots.
 
 | Area | Delivered | Tracking |
 | --- | --- | --- |
+| Kernel synchronization | Atomic mutex/condition handoffs and allocation-free condition registration, with scheduler/semaphore/cache regressions | #447, #448, #449; [architecture](architecture/synchronization.md) |
+| Block cache integrity | Unique in-flight keys, exclusive writeback and retained dirty data after backend errors | #450, #451, #452; [architecture](architecture/block_devices.md) |
+| ACPI deferred work | IRQ-safe bounded submission, active-callback completion and deferred SCI power-button shutdown | #453; [architecture](architecture/hardware.md#acpi-runtime-integration) |
+| Diagnostics and builds | Single fault diagnostic per physical sink; native Arch GCC 16.2.1 build validated | #321, #349 |
+| Font licensing | Original Terminus OFL notice and license included | #454; [license](../fonts/OFL.TXT) |
 | Directory listings | Default C/POSIX name order and `ls -U` for VFS order | #443; [usage](userspace/ls.md) |
 | Console editor | `moe` (meniOS editor): multiline edits, scrolling, undo, verified saves/backups and reboot persistence | #445; [usage](userspace/moe.md) |
 | Ethernet and IPv4 | e1000 discovery/raw devices, Ethernet II/ARP, IPv4 routes, ICMP and loopback | #67, #430, #68, #69 |
@@ -780,12 +785,13 @@ Active work:
     - Priority: CRITICAL - System completely unusable after crash
     - Depends on: #319 (root cause)
     - **Related to #323** - Likely same root cause (shell fails after Doom exits)
-  - **#321** - Page fault handler prints duplicate error messages
-    - Labels: bug, kernel
-    - Priority: **HIGH** (upgraded from MEDIUM)
-    - **UPDATE**: Evidence reveals kernel page fault loop, not just cosmetic issue
-    - Kernel fault at 0xffffffff80032301 during sys_exit memcpy from invalid address 0xff300
-    - **Directly related to #322** - confirms syscall_frame_override corruption
+  - **#321** - Page fault handler prints duplicate error messages ✅ **FIXED 2026-12-09**
+    - The original report suspected a fault loop after observing a kernel fault
+      during sys_exit memcpy from 0xff300.
+    - The duplication itself came from stdout's TTY serial mirror plus a second
+      direct serial write; it was not evidence of handler re-entry.
+    - Diagnostics now reach serial and framebuffer exactly once, independently
+      of redirected stdout. Host sink tests and native user-fault checks passed.
   - **#322** - mosh crashes with page fault when alarm triggers (stack overflow suspected)
     - Labels: bug, mosh, kernel, blocked
     - Milestone: Doom

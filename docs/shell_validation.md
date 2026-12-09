@@ -39,7 +39,16 @@ stopped state with ps, renewed reads after bg, SIGINT exit and shell recovery.
 `--listings-only` checks directory contents, mount-point isolation, default
 name sorting and `ls -U` enumeration order; see
 [VFS directory listings](architecture/vfs_directory_listing.md).
-It rejects guest exceptions, imposes timeouts, terminates its own QEMU process,
+`--powerdown-only` runs the network/procfs and FAT32 smoke checks, injects an
+ACPI power-button event through QMP, and requires one deferred shutdown callback
+and a successful QEMU exit. It exercises SCI-to-worker handoff without running
+the shell script or interactive job-control suite:
+
+```sh
+python3 scripts/qemu_shell_validation.py --powerdown-only --timeout 90
+```
+
+The controller rejects guest exceptions, imposes timeouts, terminates its own QEMU process,
 and retains serial output, screenshots and LAPIC samples in the printed artifact
 directory. It never writes the source disk image or the user's COM1 log.
 
@@ -131,3 +140,21 @@ Use `moe /etc/network.conf` followed by `netctl network validate` and
 `netctl network reload` for guest-side network tests. The init-supervised
 network service, rather than `.moshrc`, owns boot configuration. See
 [network usage](userspace/network.md) for DHCP, static settings and DNS.
+
+## Integrated validation (2026-12-09)
+
+After #321, #349 and #447–#454, `make test` completed with 531 Unity tests,
+zero failures and two existing host exclusions across 78 Unity executables;
+the standalone scanf tests also passed. Focused targets passed for the scheduler
+(24 tests, including the subsequently added real cache/OOM case), block cache
+(11), workqueue (6), and exception output (1).
+
+The default image passed 34 native VM checks and the interactive shell checks,
+including FAT32 write/read with e1000 present, completion/history and job-control
+recovery. A separate `--powerdown-only` run handled the SCI event through the
+worker and powered off without a fault. The Arch-native GCC 16.2.1 image also
+passed all 34 VM checks; see [build tools](tools.md#build-integration).
+
+These runs validate the current scheduler with one or two configured vCPUs;
+they do not establish SMP support. The two full-suite exclusions remain native
+signal-frame verification and a large sbrk growth rejected by the host.

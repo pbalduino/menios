@@ -1,19 +1,31 @@
 # kmalloc & Virtual Memory Integration
 
-Issue #6 moves the kernel heap off the raw HHDM pointer space and into a managed virtual arena. As of 2025‑09‑26 the heap now reserves a 64 MiB window at `KHEAP_BASE` and maps freshly allocated physical pages into that window before handing them to the allocator. This section documents what is in place and what remains.
+The kernel heap uses a managed virtual arena at `KHEAP_BASE`, with a 256 MiB
+window defined by `KHEAP_SIZE`. Physical pages are mapped into that arena before
+they are handed to the allocator. HHDM remains available for physical-memory
+access, but the normal heap is not a raw HHDM allocation range.
 
-## Implementation Snapshot
+## Region Lifecycle
 
-* `KHEAP_BASE`/`KHEAP_SIZE` define the arena. `heap_map_region()` wraps every `pmm_alloc_pages()` call, mapping pages via `pmm_map_page()` and advancing `heap_next_vaddr`.
-* The existing region metadata still tracks the backing physical pages; future work will extend it to report virtual coverage and add guard pages.
-* The heap continues to use spinlocks for synchronisation, so concurrency characteristics are unchanged.
+`heap_map_region()` reserves virtual space, obtains physical pages and maps them.
+Region descriptors track the mapping and its ownership. Failure paths roll back
+partial allocations and mappings.
 
-## Next Steps
+When a managed region becomes entirely free, `heap_release_region_if_unused()`
+unlinks its allocation metadata before unmapping it, returns its virtual range
+for reuse, and unregisters its descriptor. Static externally supplied regions
+are not released through this path. Heap metadata operations use an IRQ-masked
+spinlock.
 
-1. **Shrinking** – Teach `heap_release_region_if_unused()` to unmap pages and return virtual space when an entire region is freed.
-2. **Diagnostics** – Expose committed vs. reserved virtual space in `heap_get_stats()` and add optional guard pages/red zones.
-3. **SMP Optimisations** – Explore per-CPU arenas or magazines once SMP scheduling lands.
+## Diagnostics and Validation
 
-With the arena in place, future kmalloc work can build on standard VM machinery instead of the implicit HHDM shortcut.
+`heap_get_stats()` reports total/free/used allocator bytes and region count.
+These totals describe managed regions, not the entire reserved virtual window
+or per-process RSS. Rejected free/realloc operations, procfs diagnostics and
+optional profiling are described in [allocator diagnostics](allocator_diagnostics.md).
 
-_Last updated: 2025-09-26_
+`make test-heap-lifecycle test-arena-retirement` covers heap growth and retirement
+in the host environment. The broader allocator tests run through `make test`.
+Per-CPU arenas and SMP synchronization remain future work.
+
+_Last updated: 2026-12-09_

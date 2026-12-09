@@ -1,6 +1,6 @@
 # Relatório de Revisão de Código — meniOS
 
-Atualizado em 2026-12-07 durante o ciclo de correção e validação das pendências.
+Atualizado em 2026-12-09 após a revisão das issues com a label `bug`.
 
 Este documento lista pendências atuais. Itens já resolvidos e alegações que não se sustentaram na leitura do código foram removidos; o histórico está disponível no Git. Os identificadores antigos foram preservados nas pendências para manter as referências. Achados novos usam o prefixo **N** e não representam o problema original ainda aberto.
 
@@ -34,3 +34,21 @@ Não restam correções confirmadas e acionáveis desta revisão na fila atual. 
 **Validação adicional da issue #428:** `make build` e `make test` concluíram com sucesso; foram 350 resultados Unity PASS, zero falhas e dois testes ignorados (verificação de frame de sinal exige kernel real; o host rejeitou uma grande extensão de `sbrk`). Após corrigir o reconhecimento do timer e a preservação de contexto, quatro boots da imagem padrão no QEMU (dois com 1 CPU e dois com 2 CPUs configuradas) chegaram ao Mosh. Teclado, `ps`, comandos repetidos e pipeline responderam sem exceções; o LAPIC não manteve o timer preso em serviço. Isso confirma agora a chegada ao shell, sem estabelecer suporte a SMP ou validação em hardware físico. Os detalhes estão em [arquitetura do scheduler](architecture/scheduler.md#timer-acknowledgement-and-stack-ownership).
 
 **Comportamento em falhas AHCI:** a porta deixa de aceitar transferências após falha de comando. Se não for possível confirmar a parada dos motores de DMA, os buffers permanecem alocados para evitar acesso a memória reutilizada. Não foi implementada recuperação automática do controlador.
+
+## Validação integrada posterior — 2026-12-09
+
+A rodada das issues #321, #349 e #447–#454 foi concluída. O épico
+[#446](https://github.com/pbalduino/menios/issues/446) reúne as correções de
+sincronização, cache e trabalho adiado de ACPI, seus commits e evidências.
+As validações datadas acima permanecem como histórico de suas respectivas rodadas.
+
+`make test` terminou com 531 testes Unity, zero falhas e duas exclusões já
+existentes, além dos testes independentes de scanf. Os alvos específicos passaram
+com 24 testes de scheduler (incluindo o caso adicional de cache sob falta de
+memória), 11 de cache, seis de workqueue e um de saída de exceções.
+
+No QEMU, passaram os 34 checks de memória, os testes interativos de shell e
+arquivos e o desligamento por evento SCI processado pelo worker. A imagem
+compilada com GCC 16.2.1 nativo do Arch Linux também passou nos 34 checks de
+memória. Os comandos e limites dessas verificações estão em
+[validação do shell](shell_validation.md#integrated-validation-2026-12-09).

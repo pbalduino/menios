@@ -37,16 +37,17 @@ Other points:
 
 ## Heap & Kernel Allocations
 
-* The kernel heap is initialised by `heap_initialize(NULL, PAGE_SIZE * HEAP_SIZE)` in `memory_initialize()`. At the moment the heap carves memory from the higher-half mapping; it is not yet virtual-memory aware.
-* The heap feeds `kmalloc`, `kfree`, and related APIs. Memory compaction is handled by a background thread (`mem_compactor`).
+* The kernel heap is initialised by `heap_initialize(NULL, PAGE_SIZE * HEAP_SIZE)` in `memory_initialize()`. It maps physical pages into a managed 256 MiB virtual window at `KHEAP_BASE`; unused managed regions can be unmapped and their virtual ranges reused. See [kernel heap integration](kmalloc_vm.md).
+* The heap feeds `kmalloc`, `kfree`, and related APIs. `heap_compactor()` coalesces adjacent free blocks; unused managed regions can be released by the allocator.
 
 ## User Address Spaces (Current State)
 
 * `proc_create_user()` still clones the kernel PML4 via `pmm_clone_kernel_address_space()`, giving each process the shared higher-half mappings while providing a unique CR3 for user pages.
-* Each process carries `vm_regions[]` metadata. The stack region is registered as grow-down; only the top page is mapped eagerly so the task can start executing, and further growth is handled lazily.
-* `elf64_load_image()` maps PT_LOAD segments and records them in both `user_segments` (for physical cleanup) and the owning region metadata so we know exactly which virtual ranges are populated.
-* A userland heap shim (`brk`/`sbrk`) has been implemented via `src/libc/brk.c`. It maintains a locked arena backed by `mmap(MAP_ANONYMOUS)`, providing POSIX-compatible dynamic memory allocation without kernel syscalls. Native kernel-side heap regions remain planned for future work.
-* User-mode page faults are intercepted by `vm_region_handle_page_fault()`. Faults inside growable regions allocate zeroed pages on demand; illegal or permission-violating faults still fall back to the diagnostic handler.
+* Each process carries `vm_regions[]` metadata. Stacks reserve guarded, non-executable ranges with four top pages initially committed for startup arguments; additional pages are populated on access.
+* The ELF loader validates PT_LOAD regions and retains an immutable image snapshot. First access populates the region with initialized bytes and zero-filled BSS. Lazy frames are owned by their page-table entries; `user_segments` remains for legacy explicit physical mappings.
+* A userland heap shim (`brk`/`sbrk`) has been implemented via `src/libc/brk.c`. It maintains a locked arena backed by `mmap(MAP_ANONYMOUS)`, providing the brk/sbrk interface without dedicated brk/sbrk syscalls. Native kernel-side heap regions remain planned for future work.
+* `vm_region_handle_fault()` handles lazy ELF, stack, anonymous and private file-snapshot pages, enforcing region permissions and guards. Invalid accesses or allocation failures take the `SIGSEGV` path. Kernel copies validate and populate user ranges before accessing them.
+* Private regular-file mappings snapshot data during mmap, preserve descriptor position and survive descriptor closure. The fault handler does not perform disk I/O. See [per-process VM](per_process_vm.md) and [fault diagnostics](page_fault_handler.md).
 
 ## User Copy Concurrency (Reviewed 2026-12-07)
 
@@ -73,19 +74,19 @@ recoverable copy faults, and add concurrent unmap/copy regression tests.
 
 Work remaining after issue #28 (also expanded in `docs/architecture/per_process_vm.md`):
 
-* **Canonical Layout**: Define fixed bases for text, rodata, data/BSS, heap, stack, and mmappable regions so PIDs no longer influence addresses and we can reserve guard pages.
-* **Native Kernel Heap Region**: Introduce a true kernel-managed grow-up heap region for `brk`/`sbrk` syscalls, wire it into the lazy allocation path, and converge cleanup logic on the region metadata instead of the flat `user_segments` array. (Currently, userland uses a libc shim backed by `mmap`.)
-* **Address-Space Isolation**: Replace the "clone kernel CR3" strategy with a curated template that maps only the required shared kernel ranges plus user regions, then teach `proc_exit` to unmap via region descriptors.
-* **Demand Paging**: Build on the region infrastructure to lazily populate PT_LOAD segments or file-backed mappings once the filesystem and VFS layers arrive.
+* **Canonical Layout**: Define fixed bases for text, rodata, data/BSS, heap, stack, and mmappable regions so PIDs no longer influence addresses, preserving the existing guard margins.
+* **Native Kernel Heap Region**: Introduce a true kernel-managed grow-up heap region for `brk`/`sbrk` syscalls, and wire it into the existing region-based lazy allocation and cleanup paths. (Currently, userland uses a libc shim backed by `mmap`.)
+* **Address-Space Isolation**: Replace the "clone kernel CR3" strategy with a curated template that maps only the required shared kernel ranges plus user regions, and extend protection and teardown for future shared-address-space threads. Region-based unmap already releases lazy frames and backing references.
+* **File Paging**: Extend the existing lazy snapshot mechanism with disk I/O on fault and a shared file-page cache if required. Shared writable file mappings and copy-on-write remain future work.
 
 ## Open Questions / Future Work
 
-* Demand paging for large executables or memory-mapped files is not yet designed. When we add a filesystem this document should be updated to cover file-backed mappings.
-* The kernel heap still operates purely inside the HHDM; longer term we may want a VM-aware heap that can grow by mapping new virtual arenas.
+* Backing snapshots retain initialized file bytes in memory. Paging directly from storage would require explicit I/O, lifetime and synchronization rules.
+* The kernel heap uses a bounded virtual arena; larger or per-CPU arenas should follow demonstrated demand.
 * `/proc/meminfo` (procfs) now reports physical allocator statistics (usable/free bytes) so userland tools can observe system memory without digging through serial logs. For user-mode heap details, libc exposes `menios_malloc_stats()` with arena/direct-mmap counters.
 
 * We have not finalised the layout for kernel modules, PCI MMIO windows, or per-CPU structures. When SMP work begins, the memory map will need to document per-CPU stacks and data segments.
 
 ---
 
-_Last updated: 2025-11-03_
+_Last updated: 2026-12-09_

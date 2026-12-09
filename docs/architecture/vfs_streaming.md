@@ -1,71 +1,66 @@
 # VFS Streaming I/O and Buffer Cache
 
-## Goals
-
-- Replace the current "slurp entire file" behaviour with on-demand streaming reads and writes.
-- Provide a reusable block cache (bread/bwrite) with LRU eviction and write-back support.
-- Refactor FAT32 to use the block cache directly, enabling efficient block-level access.
-- Add read-ahead and write-behind heuristics to hide device latency for sequential workloads.
-- Preserve existing VFS semantics for callers (`vfs_open`, `read`, `write`, `close`, `lseek`).
-
 ## Current State
 
-- `vfs_open` buffers whole files in memory (`read_all`/`write_all`).
-- VFS writes flush on `close`, making large files expensive.
-- FAT32 driver performs raw cluster reads/writes without caching.
-- A simple block cache exists but is not used by the filesystem path.
-- No read-ahead / write-behind infrastructure.
+VFS supports streaming driver hooks as well as a buffered compatibility path.
+Writable opens and metadata mutations require the driver's `write` hook and
+select streaming mode. Read-only opens can still use `read_all` when provided;
+drivers without it use their streaming `read` hook. Buffered dirty handles use
+`write_all` at close. Streaming I/O does not wait until close to call the driver.
 
-## Phases
+FAT32 implements offset-based reads and writes, and its sector access uses
+`bread()`, `bget()` and owner-held `bwrite()`. The cache is part of the filesystem
+path. See [block devices](block_devices.md) for buffer ownership and writeback.
 
-### 1. Block Cache Infrastructure (#295)
+## Cache and Writeback
 
-- Introduce canonical `bread()`/`bwrite()` APIs wrapping the existing cache implementation.
-- Support dirty buffers, write-back on eviction, synchronous flush paths.
-- Provide statistics hooks for testing/diagnostics.
+The cache has up to 512 buffers for blocks no larger than 4 KiB. A device/LBA
+has one reservation even while its first read is pending. Other readers or
+writers wait for initialized data; failed reads release the reservation and
+wake waiters to retry.
 
-### 2. FAT32 Refactor (#296)
+`block_device_write()` marks owned buffers dirty. The dirty-limit heuristic
+(`BCACHE_DIRTY_LIMIT`, currently 128) can flush an idle dirty buffer. Eviction,
+explicit flushes and FAT32's synchronous `bwrite()` also drive backend writes;
+there is no independent background write-behind worker.
 
-- Route FAT32 cluster access through the block cache.
-- Replace ad-hoc `kmalloc` buffers with cached sector views.
-- Ensure cluster allocation/freeing invalidates cache entries and writes dirty buffers back.
+Flushes retain exclusive buffer ownership until I/O completion. They cannot
+clear a newer write's dirty state or complete against a reassigned slot. Failed
+eviction preserves the old bytes and key and fails the new acquisition. Failed
+invalidation or shutdown writeback also retains recoverable dirty data. Callers
+release their buffers before device-wide flush/invalidation.
 
-### 3. VFS Streaming I/O (#297)
+## Read-Ahead
 
-- Extend VFS to support streaming handles without preloading entire files.
-- Define driver hooks: `read`, `write`, `stat`, `truncate`, `create`.
-- Maintain backward-compatible buffered mode for devices that lack streaming.
-- Update FAT32 driver to expose streaming hooks.
+The block layer detects sequential requests and also prefetches after multi-block
+reads. `BLOCK_DEVICE_READAHEAD_WINDOW` is four blocks, bounded by the device's
+remaining capacity. Prefetch uses synchronous `bread()`/`brelse()` calls; this is
+not asynchronous I/O or a separate prefetch thread.
 
-**Metadata Support (Implemented):**
-- The `.stat` callback in `file_ops` allows drivers to report file metadata
-  (size, permissions, timestamps, type, ownership) for both path-based and
-  descriptor-based queries.
-- VFS provides `vfs_path_info()` to query metadata by path and caches
-  `fs_path_info` on open files for efficient `fstat()` queries.
-- Syscalls `SYS_STAT`, `SYS_LSTAT`, `SYS_FSTAT` expose this to userspace,
-  enabling POSIX stat()/fstat()/lstat() operations.
-- **Current status:**
-  - FAT32: `.stat` implemented (rich metadata tracked in #367)
-  - Pseudo-filesystems (tmpfs, procfs, devfs, pipes): `.stat` implemented with
-    synthetic but stable metadata
-- See `docs/architecture/filesystem.md` for detailed metadata architecture.
+## Metadata and Positional Reads
 
-### 4. Read-Ahead and Write-Behind (#298)
+The `.stat` callback in `file_ops` supports descriptor metadata. VFS also exposes
+`vfs_path_info()` for path queries and caches `fs_path_info` on open handles.
+FAT32 and pseudo-filesystems provide their respective metadata; see
+[filesystem architecture](filesystem.md).
 
-- Detect sequential access patterns and prefetch upcoming blocks via the buffer cache.
-- Mark writes dirty and defer disk I/O until eviction/flush, with a dirty-limit heuristic to throttle write-back.
-- Tunables: global dirty-buffer threshold (`BCACHE_DIRTY_LIMIT`) and a fixed readahead window.
+The `.read_at` callback performs positional reads without advancing the open
+file's offset. FAT32 and tmpfs use this path for private file-mapping snapshots,
+which are populated before mmap returns. Page faults do not perform VFS reads;
+see [per-process VM](per_process_vm.md).
 
-## Testing Strategy
+## Validation
 
-- Unit tests for block cache eviction, dirty buffer handling, and stats.
-- FAT32 regression tests covering create/overwrite with streaming paths.
-- VFS tests asserting partial reads, seek behaviour, append/truncate semantics.
-- Performance smoke tests (e.g., sequential read/write of large files under QEMU).
+- `make test-block-cache` covers overlapping reads/writes, in-flight reservation
+  uniqueness, eviction failures, read retry, pressure/device flushes and bwrite.
+- `make test-scheduler` verifies that a real cache waiter can resume under heap
+  allocation failure without stale wait nodes.
+- `make test` includes FAT32, VFS partial-read, seek, append/truncate and metadata
+  regressions alongside these focused targets.
+- `python3 scripts/qemu_shell_validation.py --interactive-only` checks FAT32
+  write/read with the network device present, plus shell/job-control behavior.
 
-## Risks / Open Questions
-
-- Interaction between streaming writes and existing buffered mode (e.g., tmpfs, devfs).
-- Recoverability: ensuring dirty cache buffers are flushed before shutdown.
-- Memory footprint: bounding cache size and streaming buffers for large workloads.
+The native runner uses a snapshot and does not verify persistence across boots
+or recovery from power loss. Host tests inject backend errors; they do not
+establish recovery from physical device faults. The original implementation was
+tracked by #295–#298; concurrency/error-path corrections are tracked by #446.
