@@ -184,7 +184,7 @@ void interrupts_restore(uint64_t flags) {
   }
   irq_restores++;
   irq_enabled = (flags & (1ull << 9)) != 0;
-  if(irq_enabled && restore_hook) {
+  if(irq_enabled && restore_hook && first.state == PROC_STATE_WAITING) {
     void (*hook)(void) = restore_hook;
     restore_hook = NULL;
     hook();
@@ -546,6 +546,34 @@ void test_spurious_wakeup_unlinks_stack_waiter(void) {
   kmutex_unlock(&handoff_mutex);
 }
 
+static kmutex_t contended_mutex;
+
+static void unlock_at_mutex_handoff(void) {
+  TEST_ASSERT_EQUAL_INT(PROC_STATE_WAITING, first.state);
+  TEST_ASSERT_FALSE(spinlock_is_locked(&contended_mutex.lock));
+  current = &second;
+  TEST_ASSERT_EQUAL_INT(0, kmutex_unlock(&contended_mutex));
+  TEST_ASSERT_EQUAL_PTR(&first, ready_queue_pop_highest());
+  TEST_ASSERT_NULL(ready_queue_pop_highest());
+  current = &first;
+  first.state = PROC_STATE_RUNNING;
+}
+
+void test_mutex_contention_parks_only_after_releasing_internal_lock(void) {
+  kmutex_init(&contended_mutex);
+  current = &second;
+  TEST_ASSERT_EQUAL_INT(0, kmutex_lock(&contended_mutex));
+  current = &first;
+  first.state = PROC_STATE_RUNNING;
+  restore_hook = unlock_at_mutex_handoff;
+  TEST_ASSERT_EQUAL_INT(0, kmutex_lock(&contended_mutex));
+  TEST_ASSERT_NULL(restore_hook);
+  TEST_ASSERT_EQUAL_PTR(&first, contended_mutex.owner);
+  TEST_ASSERT_NULL(contended_mutex.waiters_head);
+  TEST_ASSERT_TRUE(irq_enabled);
+  TEST_ASSERT_EQUAL_INT(0, kmutex_unlock(&contended_mutex));
+}
+
 void test_mutex_unlock_schedules_waiter_once_and_allows_acquisition(void) {
   kmutex_t mutex;
   kmutex_init(&mutex);
@@ -595,6 +623,7 @@ void test_legacy_kill_preserves_status_after_blocked_syscall_unwinds(void) {
 
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_mutex_contention_parks_only_after_releasing_internal_lock);
   RUN_TEST(test_semaphore_wait_progresses_when_heap_allocation_fails);
   RUN_TEST(test_condition_wait_preserves_mutex_contract_without_heap);
   RUN_TEST(test_spurious_wakeup_unlinks_stack_waiter);

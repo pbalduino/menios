@@ -55,6 +55,7 @@ int kmutex_lock(kmutex_t* mutex) {
   kmutex_wait_node_t* pending_node = NULL;
 
   for(;;) {
+    uint64_t flags = interrupts_save_disable();
     spinlock_lock(&mutex->lock);
 
     if(mutex->owner == NULL) {
@@ -63,6 +64,7 @@ int kmutex_lock(kmutex_t* mutex) {
         current->err_no = 0;
       }
       spinlock_unlock(&mutex->lock);
+      interrupts_restore(flags);
       if(pending_node) {
         kfree(pending_node);
         pending_node = NULL;
@@ -72,6 +74,7 @@ int kmutex_lock(kmutex_t* mutex) {
 
     if(mutex->owner == current) {
       spinlock_unlock(&mutex->lock);
+      interrupts_restore(flags);
       if(current) {
         current->err_no = EDEADLK;
       }
@@ -84,6 +87,7 @@ int kmutex_lock(kmutex_t* mutex) {
 
     if(current == NULL) {
       spinlock_unlock(&mutex->lock);
+      interrupts_restore(flags);
       if(pending_node) {
         kfree(pending_node);
         pending_node = NULL;
@@ -95,6 +99,7 @@ int kmutex_lock(kmutex_t* mutex) {
       pending_node = kmalloc(sizeof(*pending_node));
       if(pending_node == NULL) {
         spinlock_unlock(&mutex->lock);
+        interrupts_restore(flags);
         if(current) {
           current->err_no = ENOMEM;
         }
@@ -109,6 +114,7 @@ int kmutex_lock(kmutex_t* mutex) {
     spinlock_unlock(&mutex->lock);
 
     proc_request_yield();
+    interrupts_restore(flags);
     enable_interrupts();
     while(current->state == PROC_STATE_WAITING) {
       kmutex_wait_for_wakeup();
@@ -125,6 +131,7 @@ bool kmutex_trylock(kmutex_t* mutex) {
   }
 
   bool acquired = false;
+  uint64_t flags = interrupts_save_disable();
   spinlock_lock(&mutex->lock);
   if(mutex->owner == NULL) {
     mutex->owner = current;
@@ -134,6 +141,7 @@ bool kmutex_trylock(kmutex_t* mutex) {
     }
   }
   spinlock_unlock(&mutex->lock);
+  interrupts_restore(flags);
   return acquired;
 }
 
@@ -145,10 +153,12 @@ int kmutex_unlock(kmutex_t* mutex) {
     return -EINVAL;
   }
 
+  uint64_t flags = interrupts_save_disable();
   spinlock_lock(&mutex->lock);
 
   if(mutex->owner != current) {
     spinlock_unlock(&mutex->lock);
+    interrupts_restore(flags);
     if(current) {
       current->err_no = EPERM;
     }
@@ -164,6 +174,7 @@ int kmutex_unlock(kmutex_t* mutex) {
     // The scheduler owns both the state transition and runqueue insertion.
     proc_mark_ready(next);
   }
+  interrupts_restore(flags);
   if(current) {
     current->err_no = 0;
   }
