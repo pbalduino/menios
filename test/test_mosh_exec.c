@@ -15,6 +15,7 @@
 
 static char   g_capture[MOSH_CAPTURE_CAPACITY];
 static size_t g_capture_length;
+static bool g_capture_stdout_only;
 
 static void mosh_test_reset_output(void);
 void mosh_test_write_bytes(int fd, const char* data, size_t length);
@@ -63,7 +64,9 @@ static bool capture_contains(const char* needle) {
 }
 
 void mosh_test_write_bytes(int fd, const char* data, size_t length) {
-  (void)fd;
+  if(g_capture_stdout_only && fd != STDOUT_FILENO) {
+    return;
+  }
   if(data == NULL || length == 0) {
     return;
   }
@@ -162,6 +165,7 @@ static job_t* find_active_job(void) {
 }
 
 void setUp(void) {
+  g_capture_stdout_only = false;
   mosh_test_reset_output();
   g_mock_fork_result = 1234;
   g_mock_waitpid_result = 1234;
@@ -358,14 +362,26 @@ void test_if_executes_else_branch(void) {
   TEST_ASSERT_TRUE_MESSAGE(capture_contains("else-branch"), "expected else branch to run");
 }
 
-#if 0
 void test_while_loops_until_counter_limit(void) {
+  // An unrecognized condition must fail instead of looping forever in the mock.
+  g_mock_waitpid_status = 1 << 8;
+  g_capture_stdout_only = true;
   mosh_test_reset_output();
   run_launch_command("__test_set_counter 3");
   run_launch_command("while __test_counter_lt { echo loop }");
-  TEST_ASSERT_TRUE_MESSAGE(capture_contains("loop\nloop\nloop"), "expected loop to run three times");
+  TEST_ASSERT_EQUAL_INT(3, test_counter_value);
+  TEST_ASSERT_EQUAL_size_t(15, g_capture_length);
+  TEST_ASSERT_EQUAL_MEMORY("loop\nloop\nloop\n", g_capture, 15);
 }
-#endif
+
+void test_while_skips_body_when_counter_limit_is_zero(void) {
+  g_mock_waitpid_status = 1 << 8;
+  g_capture_stdout_only = true;
+  run_launch_command("__test_set_counter 0");
+  run_launch_command("while __test_counter_lt { echo unexpected-body }");
+  TEST_ASSERT_EQUAL_INT(0, test_counter_value);
+  TEST_ASSERT_EQUAL_size_t(0, g_capture_length);
+}
 
 void test_for_iterates_over_expanded_list(void) {
   mosh_test_reset_output();
@@ -510,6 +526,8 @@ int main(void) {
 
   RUN_TEST(test_if_executes_then_branch);
   RUN_TEST(test_if_executes_else_branch);
+  RUN_TEST(test_while_loops_until_counter_limit);
+  RUN_TEST(test_while_skips_body_when_counter_limit_is_zero);
   RUN_TEST(test_parse_redirects_stderr_to_file);
   RUN_TEST(test_parse_redirects_stdout_append);
   RUN_TEST(test_parse_keeps_numeric_arguments_before_spaced_redirection);

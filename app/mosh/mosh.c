@@ -4601,7 +4601,8 @@ static bool handle_builtin(const char* raw_line, char* line, int* out_status) {
     }
     return true;
   }
-  if(command_len == 16 && str_ncmp(command_start, "__test_counter_lt", 16) == 0) {
+  if(command_len == sizeof("__test_counter_lt") - 1 &&
+     str_ncmp(command_start, "__test_counter_lt", sizeof("__test_counter_lt") - 1) == 0) {
     if(!builtin_test_counter_lt(out_status)) {
       shell_finish_builtin_code(1, out_status);
     }
