@@ -9,6 +9,7 @@
 #include <kernel/kernel.h>
 #include <kernel/pmm.h>
 #include <kernel/serial.h>
+#include <kernel/workqueue.h>
 
 #include <uacpi/uacpi.h>
 #include <uacpi/event.h>
@@ -18,20 +19,19 @@
 
 static uint8_t uacpi_arena[UACPI_ARENA_SIZE];
 
-static uacpi_interrupt_ret handle_power_button(uacpi_handle ctx) {
-/*
-  * Shut down right here using the helper we have defined above.
-  *
-  * Note that it's generally terrible practice to run any AML from
-  * an interrupt handler, as it's allowed to allocate, map, sleep,
-  * stall, acquire mutexes, etc. So, if possible in your kernel,
-  * instead schedule the shutdown callback to be run in a normal
-  * preemptible context later.
-  */
-  serial_printf("power button pressed\n");
+static void power_button_shutdown(void* ctx) {
+  (void)ctx;
+  serial_printf("acpi: deferred power-button shutdown\n");
   printf("Power button pressed.\n");
-
   acpi_shutdown();
+}
+
+static uacpi_interrupt_ret handle_power_button(uacpi_handle ctx) {
+  (void)ctx;
+  // AML may allocate and sleep; the fixed-event callback runs in the SCI IRQ.
+  if(workqueue_submit(WORKQUEUE_CLASS_ACPI_NOTIFY, power_button_shutdown, NULL) != 0) {
+    serial_printf("acpi: power-button work queue full\n");
+  }
   return UACPI_INTERRUPT_HANDLED;
 }
 

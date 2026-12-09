@@ -1,15 +1,16 @@
 #include <kernel/workqueue.h>
 
 #include <kernel/condvar.h>
-#include <kernel/heap.h>
+#include <kernel/kernel.h>
 #include <kernel/mutex.h>
-#include <kernel/semaphore.h>
+#include <kernel/proc.h>
 #include <kernel/spinlock.h>
 #include <kernel/thread.h>
 
 #include <errno.h>
-#include <stdbool.h>
 #include <stddef.h>
+
+#define WORKQUEUE_CAPACITY 128u
 
 typedef struct workqueue_item {
   workqueue_class_t cls;
@@ -22,11 +23,13 @@ typedef struct {
   bool initialized;
   bool started;
   spinlock_t lock;
-  ksem_t sem;
+  workqueue_item_t pool[WORKQUEUE_CAPACITY];
+  workqueue_item_t* free;
   workqueue_item_t* head;
   workqueue_item_t* tail;
   size_t pending_count;
-  bool worker_active;
+  size_t active_count;
+  proc_info_p waiter;
   kmutex_t wait_lock;
   kcondvar_t wait_cond;
   kthread_t worker_thread;
@@ -34,29 +37,15 @@ typedef struct {
 
 static workqueue_state_t workqueue_state;
 
-static void workqueue_enqueue_locked(workqueue_item_t* item) {
-  if(workqueue_state.tail == NULL) {
-    workqueue_state.head = item;
-    workqueue_state.tail = item;
-  } else {
-    workqueue_state.tail->next = item;
-    workqueue_state.tail = item;
-  }
-  workqueue_state.pending_count++;
+static uint64_t workqueue_lock(void) {
+  uint64_t flags = interrupts_save_disable();
+  spinlock_lock(&workqueue_state.lock);
+  return flags;
 }
 
-static workqueue_item_t* workqueue_pop_locked(void) {
-  workqueue_item_t* item = workqueue_state.head;
-  if(item != NULL) {
-    workqueue_state.head = item->next;
-    if(workqueue_state.head == NULL) {
-      workqueue_state.tail = NULL;
-    }
-  }
-  if(item != NULL && workqueue_state.pending_count > 0) {
-    workqueue_state.pending_count--;
-  }
-  return item;
+static void workqueue_unlock(uint64_t flags) {
+  spinlock_unlock(&workqueue_state.lock);
+  interrupts_restore(flags);
 }
 
 static void workqueue_notify_idle(void) {
@@ -65,67 +54,65 @@ static void workqueue_notify_idle(void) {
   kmutex_unlock(&workqueue_state.wait_lock);
 }
 
-static void workqueue_process_pending_sync(void) {
+static workqueue_item_t* workqueue_take(bool wait) {
   for(;;) {
-    workqueue_item_t* item = NULL;
-
-    spinlock_lock(&workqueue_state.lock);
-    item = workqueue_pop_locked();
+    uint64_t flags = workqueue_lock();
+    workqueue_item_t* item = workqueue_state.head;
+    if(item != NULL) {
+      workqueue_state.head = item->next;
+      if(workqueue_state.head == NULL) {
+        workqueue_state.tail = NULL;
+      }
+      workqueue_state.pending_count--;
+      workqueue_state.active_count++;
+      workqueue_unlock(flags);
+      return item;
+    }
+    if(!wait) {
+      workqueue_unlock(flags);
+      return NULL;
+    }
+    // Registration and the empty check share the IRQ-safe submit lock.
+    workqueue_state.waiter = current;
+    current->state = PROC_STATE_WAITING;
+    proc_request_yield();
     spinlock_unlock(&workqueue_state.lock);
-
-    if(item == NULL) {
-      break;
+    while(current->state == PROC_STATE_WAITING) {
+#ifndef MENIOS_HOST_TEST
+      asm volatile("sti; hlt; cli" ::: "memory");
+#else
+      extern void workqueue_test_wait_cycle(void);
+      workqueue_test_wait_cycle();
+#endif
     }
-
-    if(item->handler != NULL) {
-      item->handler(item->ctx);
-    }
-    kfree(item);
+    interrupts_restore(flags);
   }
+}
 
-  spinlock_lock(&workqueue_state.lock);
-  workqueue_state.worker_active = false;
-  bool idle = (workqueue_state.pending_count == 0);
-  spinlock_unlock(&workqueue_state.lock);
+static bool workqueue_run_one(bool wait) {
+  workqueue_item_t* item = workqueue_take(wait);
+  if(item == NULL) {
+    return false;
+  }
+  item->handler(item->ctx);
 
+  uint64_t flags = workqueue_lock();
+  workqueue_state.active_count--;
+  item->next = workqueue_state.free;
+  workqueue_state.free = item;
+  bool idle = workqueue_state.pending_count == 0 && workqueue_state.active_count == 0;
+  workqueue_unlock(flags);
   if(idle) {
     workqueue_notify_idle();
   }
+  return true;
 }
 
 static int workqueue_thread_main(void* arg) {
   (void)arg;
-
   for(;;) {
-    ksem_wait(&workqueue_state.sem);
-
-    workqueue_item_t* item = NULL;
-
-    spinlock_lock(&workqueue_state.lock);
-    item = workqueue_pop_locked();
-    workqueue_state.worker_active = (item != NULL);
-    spinlock_unlock(&workqueue_state.lock);
-
-    if(item == NULL) {
-      continue;
-    }
-
-    if(item->handler != NULL) {
-      item->handler(item->ctx);
-    }
-
-    kfree(item);
-
-    spinlock_lock(&workqueue_state.lock);
-    workqueue_state.worker_active = false;
-    bool idle = (workqueue_state.pending_count == 0);
-    spinlock_unlock(&workqueue_state.lock);
-
-    if(idle) {
-      workqueue_notify_idle();
-    }
+    workqueue_run_one(true);
   }
-
   return 0;
 }
 
@@ -133,68 +120,66 @@ void workqueue_initialize(void) {
   if(workqueue_state.initialized) {
     return;
   }
-
   spinlock_init(&workqueue_state.lock);
-  ksem_initialize(&workqueue_state.sem, 0);
   kmutex_init(&workqueue_state.wait_lock);
   kcondvar_init(&workqueue_state.wait_cond);
-
-  workqueue_state.head = NULL;
-  workqueue_state.tail = NULL;
-  workqueue_state.pending_count = 0;
-  workqueue_state.worker_active = false;
-  workqueue_state.started = false;
+  for(size_t i = 0; i < WORKQUEUE_CAPACITY; i++) {
+    workqueue_state.pool[i].next = workqueue_state.free;
+    workqueue_state.free = &workqueue_state.pool[i];
+  }
   workqueue_state.initialized = true;
 }
 
 void workqueue_start(void) {
+  uint64_t flags = workqueue_lock();
   if(!workqueue_state.initialized || workqueue_state.started) {
+    workqueue_unlock(flags);
     return;
   }
-
-  if(kthread_create(&workqueue_state.worker_thread,
-                    "workqueue",
-                    workqueue_thread_main,
-                    NULL) == 0) {
-    workqueue_state.started = true;
-
-    size_t pending = 0;
-    spinlock_lock(&workqueue_state.lock);
-    pending = workqueue_state.pending_count;
-    spinlock_unlock(&workqueue_state.lock);
-
-    for(size_t i = 0; i < pending; ++i) {
-      ksem_post(&workqueue_state.sem);
-    }
+  // Publish before creation: submissions during startup stay in the queue.
+  workqueue_state.started = true;
+  workqueue_unlock(flags);
+  if(kthread_create(&workqueue_state.worker_thread, "workqueue",
+                    workqueue_thread_main, NULL) != 0) {
+    flags = workqueue_lock();
+    workqueue_state.started = false;
+    workqueue_unlock(flags);
+    workqueue_notify_idle();
   }
 }
 
-int workqueue_submit(workqueue_class_t cls,
-                     workqueue_handler_t handler,
-                     void* ctx) {
+int workqueue_submit(workqueue_class_t cls, workqueue_handler_t handler, void* ctx) {
   if(!workqueue_state.initialized || handler == NULL) {
     return -EINVAL;
   }
-
-  workqueue_item_t* item = kmalloc(sizeof(*item));
+  uint64_t flags = workqueue_lock();
+  workqueue_item_t* item = workqueue_state.free;
   if(item == NULL) {
+    workqueue_unlock(flags);
     return -ENOMEM;
   }
-
+  workqueue_state.free = item->next;
   item->cls = cls;
   item->handler = handler;
   item->ctx = ctx;
   item->next = NULL;
-
-  spinlock_lock(&workqueue_state.lock);
-  workqueue_enqueue_locked(item);
-  bool should_signal = workqueue_state.started;
-  spinlock_unlock(&workqueue_state.lock);
-
-  if(should_signal) {
-    ksem_post(&workqueue_state.sem);
+  if(workqueue_state.tail != NULL) {
+    workqueue_state.tail->next = item;
+  } else {
+    workqueue_state.head = item;
   }
-
+  workqueue_state.tail = item;
+  workqueue_state.pending_count++;
+  proc_info_p waiter = workqueue_state.waiter;
+  workqueue_state.waiter = NULL;
+  if(waiter != NULL) {
+    if(waiter == current) {
+      waiter->state = PROC_STATE_RUNNING;
+    } else {
+      proc_mark_ready(waiter);
+    }
+  }
+  workqueue_unlock(flags);
   return 0;
 }
 
@@ -202,25 +187,24 @@ void workqueue_wait_idle(void) {
   if(!workqueue_state.initialized) {
     return;
   }
-
-  if(!workqueue_state.started) {
-    workqueue_process_pending_sync();
-    return;
-  }
-
   kmutex_lock(&workqueue_state.wait_lock);
   for(;;) {
-    bool idle = false;
-
-    spinlock_lock(&workqueue_state.lock);
-    idle = (workqueue_state.pending_count == 0) && !workqueue_state.worker_active;
-    spinlock_unlock(&workqueue_state.lock);
-
+    uint64_t flags = workqueue_lock();
+    bool idle = workqueue_state.pending_count == 0 && workqueue_state.active_count == 0;
+    bool started = workqueue_state.started;
+    workqueue_unlock(flags);
     if(idle) {
       break;
     }
-
-    kcondvar_wait(&workqueue_state.wait_cond, &workqueue_state.wait_lock);
+    if(!started) {
+      // Early ACPI initialization runs on the boot thread, before scheduling.
+      kmutex_unlock(&workqueue_state.wait_lock);
+      while(workqueue_run_one(false)) {
+      }
+      kmutex_lock(&workqueue_state.wait_lock);
+    } else {
+      kcondvar_wait(&workqueue_state.wait_cond, &workqueue_state.wait_lock);
+    }
   }
   kmutex_unlock(&workqueue_state.wait_lock);
 }

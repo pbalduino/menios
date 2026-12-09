@@ -35,11 +35,6 @@ typedef struct uacpi_irq_binding {
   uacpi_handle ctx;
 } uacpi_irq_binding;
 
-typedef struct uacpi_work_binding {
-  uacpi_work_handler handler;
-  uacpi_handle ctx;
-} uacpi_work_binding;
-
 static bool uacpi_irq_dispatch(void* opaque) {
   if(opaque == NULL) {
     return false;
@@ -52,18 +47,6 @@ static bool uacpi_irq_dispatch(void* opaque) {
 
   uacpi_interrupt_ret result = binding->handler(binding->ctx);
   return result != UACPI_INTERRUPT_NOT_HANDLED;
-}
-
-static void uacpi_work_dispatch(void* opaque) {
-  if(opaque == NULL) {
-    return;
-  }
-
-  uacpi_work_binding* binding = (uacpi_work_binding*)opaque;
-  if(binding->handler != NULL) {
-    binding->handler(binding->ctx);
-  }
-  kfree(binding);
 }
 
 static workqueue_class_t uacpi_workqueue_class(uacpi_work_type type) {
@@ -257,18 +240,10 @@ uacpi_status uacpi_kernel_schedule_work(
     return UACPI_STATUS_INVALID_ARGUMENT;
   }
 
-  uacpi_work_binding* binding = kmalloc(sizeof(*binding));
-  if(binding == NULL) {
-    return UACPI_STATUS_OUT_OF_MEMORY;
-  }
-
-  binding->handler = work_handler;
-  binding->ctx = ctx;
-
+  // Signatures match; submit directly without allocating an IRQ-time wrapper.
   workqueue_class_t cls = uacpi_workqueue_class(work_type);
-  int rc = workqueue_submit(cls, uacpi_work_dispatch, binding);
+  int rc = workqueue_submit(cls, work_handler, ctx);
   if(rc != 0) {
-    kfree(binding);
     if(rc == -ENOMEM) {
       return UACPI_STATUS_OUT_OF_MEMORY;
     }

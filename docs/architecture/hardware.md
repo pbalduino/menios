@@ -16,13 +16,26 @@ Runtime services are handled through uACPI. The glue layer in
 primitives so AML methods can block without stalling the system:
 
 - Events use `ksem_t`, allowing `Signal()/Wait()` pairs to coordinate work across
-  threads and interrupt contexts.
+  AML thread contexts. These semaphore operations are not IRQ-safe.
 - `Sleep()` delegates to `ksleep()`, so AML delays respect the scheduler.
 - Tick queries call `ns_from_boot()` and return 100 ns units, providing the
   monotonic clock required for AML timeouts.
 
-Deferred work scheduling still needs to be wired into a dedicated kernel thread,
-and PCI/IO helpers remain stubs, but the new primitives unblock AML handlers
-that previously failed at runtime.
+Deferred GPE and notification callbacks use the `workqueue` kernel thread.
+Submission is IRQ-safe: the queue lock masks interrupts, a pool of 128 slots
+avoids heap allocation, and scheduler wakeups do not acquire a sleeping mutex.
+A full pool returns `-ENOMEM` (`UACPI_STATUS_OUT_OF_MEMORY` through the uACPI
+adapter); accepted callbacks execute once. Slots include callbacks currently
+executing and are returned to the pool only on completion.
 
-_Last updated: 2025-10-15_
+Work queued before the scheduler starts is drained on the boot thread by
+`workqueue_wait_idle()`. After startup, idle waits include both queued and active
+callbacks. The SCI power-button handler also defers its AML shutdown operation
+to this worker.
+
+`make test-workqueue` covers IRQ submission, pool exhaustion/reuse, startup
+handoffs and completion waits. `python3 scripts/qemu_shell_validation.py
+--powerdown-only` boots a disposable snapshot, checks disk/network access and
+uses QMP to inject a real ACPI power-button event.
+
+_Last updated: 2026-12-09_

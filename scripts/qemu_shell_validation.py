@@ -17,6 +17,7 @@ def main():
     parser.add_argument("--timeout", type=float, default=600)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--interactive-only", action="store_true", help="skip the guest script suite")
+    mode.add_argument("--powerdown-only", action="store_true", help="verify SCI defers shutdown to the worker")
     mode.add_argument("--listings-only", action="store_true", help="check directory listings in a fresh snapshot")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--artifacts", type=Path)
@@ -117,6 +118,16 @@ def main():
                 line("cat /home/net-disk-check > /dev/ttyS0")
                 wait_for(lambda t: "\nnet-disk-ok\n" in t[start:], "AHCI write/read with shared network IRQ")
                 print("PASS /proc/netdev and FAT32 write/read with e1000 present", flush=True)
+                if args.powerdown_only:
+                    qmp("system_powerdown")
+                    process.wait(timeout=args.timeout)
+                    text = log()
+                    if process.returncode != 0 or text.count("acpi: deferred power-button shutdown") != 1:
+                        raise AssertionError("Expected exactly one deferred power-button callback")
+                    if re.search(r"User page fault|Page fault caught|General protection|panic|System halted", text, re.I):
+                        raise AssertionError("Guest exception during deferred shutdown")
+                    print("PASS SCI IRQ deferred power-button shutdown", flush=True)
+                    return
                 if args.listings_only:
                     def listing(path, label):
                         start = len(log())
