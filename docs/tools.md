@@ -35,6 +35,14 @@ The kernel, user libc, applications, and Doom explicitly select GNU C11 so that
 compiler default changes do not change the language dialect used by the build.
 Host tool mode keeps the compiler defaults or the supplied `MENIOS_HOST_CFLAGS`.
 
+A clean full build was validated on 2026-12-09 with the native Arch Linux
+x86_64 toolchain: GCC 16.2.1 (20260810), GNU binutils 2.47, and NASM 3.02.
+The build included the kernel, libc, applications, Doom, and HDD/ISO images;
+the reported Doom enum error and atomic initializer deprecations were absent.
+The current Arch-built image also passed all 34 VM checks in native macOS QEMU
+(`scripts/qemu_vm_validation.py --image IMAGE --cpus 1`). See issue #349 for
+the container version and build commands.
+
 When `make sdk` runs, the build copies these wrappers into
 `build/sdk/bin/menios-*` (and the matching `x86_64-menios-*` aliases) so that
 userland components can rely on a self-contained toolchain. User applications
