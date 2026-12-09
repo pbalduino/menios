@@ -35,13 +35,44 @@ netctl reverse 1.1.1.1
 
 On QEMU's default user network, the lease normally supplies `10.0.2.15/24`,
 gateway `10.0.2.2` and DNS `10.0.2.3`. Internet access still depends on the host
-network and upstream services. `netctl ping` sends one echo request and prints
-RTT in microseconds; count/size options and aggregate loss statistics are not
-implemented yet. There is no separate `ping` executable in this delivery.
+network and upstream services. There is no separate `ping` executable; use
+`netctl ping`.
 
 `netctl ping 127.0.0.1` works without a NIC, but only verifies local loopback.
 Successful gateway/external pings additionally exercise configuration and
 routing. Name resolution requires effective DNS servers; a numeric ping does not.
+
+## Ping options and statistics
+
+```sh
+netctl ping 10.0.2.2 -c 4
+netctl ping example.com -c 3 -s 56
+netctl ping -c 2 -s 1472 127.0.0.1
+```
+
+`netctl ping HOST [-c COUNT] [-s BYTES]` accepts an IPv4 address or hostname.
+Options may appear before or after the host. `-c` selects 1–1000 probes
+(default 1); `-s` selects 0–1472 ICMP payload bytes (default 32), excluding
+IP and ICMP headers. The maximum fits a 1500-byte MTU without fragmentation.
+Unknown, repeated or malformed options are rejected before any probes start.
+
+Probes run sequentially with a three-second timeout and a one-second pause
+between completed probes. Each reply reports RTT in microseconds, probe
+sequence and payload size. Failures report the sequence and error; a timeout
+does not prevent subsequent probes. Hostnames are resolved once per invocation.
+
+The final summary reports transmitted/received counts, packet loss to one
+decimal place, and minimum/average/maximum RTT for successful replies. RTT
+values use integer microseconds; the average and loss percentage are truncated.
+No RTT summary is printed when there are no replies. Transmitted counts are
+requests accepted by the kernel; a request can still fail during routing or ARP
+resolution before reaching the wire.
+
+Ctrl+C stops probing, closes the diagnostic handle and prints the statistics
+collected so far. An interrupted outstanding request counts as unanswered.
+Exit status is `0` when every requested probe received a reply, `1` on loss or
+an operational error, `2` for invalid arguments, and `130` after Ctrl+C during
+probing. Check it with `echo $?` in [Mosh](mosh.md).
 
 ## Persistent configuration
 

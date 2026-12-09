@@ -993,7 +993,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-dns test-ls test-moe
+	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-dns test-ls test-moe test-netctl
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -1740,4 +1740,14 @@ ifeq ($(OS_NAME),linux)
 	$(BUILD_DIR)/test/test_moe_storage
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-moe"
+endif
+
+.PHONY: test-netctl
+test-netctl:
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	gcc -std=gnu11 -Wall -Wextra -Werror -idirafter ./include test/test_netctl_ping.c -o $(BUILD_DIR)/test/test_netctl_ping
+	$(BUILD_DIR)/test/test_netctl_ping
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-netctl"
 endif

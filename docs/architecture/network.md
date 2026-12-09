@@ -187,6 +187,27 @@ identifier/sequence, length and diagnostic payload; ICMP unreachable/time-exceed
 errors are matched using the quoted request. No indefinitely sleeping syscall
 or per-ping heap allocation is required.
 
+The `netctl ping` client reuses one diagnostic handle for sequential probes.
+It accepts `-c 1..1000` and `-s 0..1472`, retaining the defaults of one probe
+and 32 payload bytes. It aggregates loss and successful RTTs in userspace,
+pauses one second between completed probes, and prints a summary on Ctrl+C
+before releasing the handle. The ABI and kernel packet format are unchanged.
+See [ping usage](../userspace/network.md#ping-options-and-statistics) for
+argument ordering, timing and exit status.
+
+`make test-netctl` (also included in `make test`) covers argument validation,
+size/count bounds, partial/total loss, RTT aggregation, hostname resolution,
+I/O errors, interrupted polling/sleep and cleanup. The native runner uses a
+copied disk and isolated Ethernet peer to verify payload lengths/checksums,
+controlled partial/total loss, Ctrl+C and a subsequent successful probe:
+
+```sh
+python3 scripts/qemu_ping_validation.py
+python3 scripts/qemu_ping_validation.py --loopback --cpus 1
+```
+
+The second invocation exercises loopback and cancellation without a NIC.
+
 The kernel IPv4 transport interface registers UDP and TCP handlers at boot.
 Callbacks execute under the stack lock and must not reenter public network APIs; asynchronous outbound work must occur after returning.
 
