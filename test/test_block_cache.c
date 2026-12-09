@@ -11,6 +11,22 @@ static uint8_t disk[1024][512];
 static bool fail_write;
 static bool fail_read;
 static unsigned reads, writes, waits;
+static bool pause_read, pause_write, io_entered, allow_io;
+static bool fail_read_once;
+
+static bool backend_gate(bool writing) {
+  host_lock(control);
+  if(writing) { writes++; } else { reads++; }
+  if(writing ? pause_write : pause_read) {
+    io_entered = true;
+    host_broadcast(changed);
+    while(!allow_io) { host_wait(changed, control); }
+  }
+  bool fail = writing ? fail_write : fail_read || fail_read_once;
+  if(!writing) { fail_read_once = false; }
+  host_unlock(control);
+  return !fail;
+}
 
 int kmutex_lock(kmutex_t* mutex) {
   (void)mutex;
@@ -38,16 +54,14 @@ void kcondvar_broadcast(kcondvar_t* cv) {
 static bool read_disk(block_device_t* dev, uint64_t lba, void* out, size_t count) {
   (void)dev;
   (void)count;
-  reads++;
-  if(fail_read) { return false; }
+  if(!backend_gate(false)) { return false; }
   memcpy(out, disk[lba], 512);
   return true;
 }
 static bool write_disk(block_device_t* dev, uint64_t lba, const void* data, size_t count) {
   (void)dev;
   (void)count;
-  writes++;
-  if(fail_write) { return false; }
+  if(!backend_gate(true)) { return false; }
   memcpy(disk[lba], data, 512);
   return true;
 }
@@ -61,6 +75,7 @@ void setUp(void) {
   memset(disk, 0, sizeof(disk));
   fail_write = fail_read = false;
   reads = writes = waits = 0;
+  pause_read = pause_write = io_entered = allow_io = fail_read_once = false;
   block_cache_initialize();
 }
 void tearDown(void) {
@@ -94,8 +109,106 @@ static void test_failed_eviction_retains_dirty_data_until_retry(void) {
   TEST_ASSERT_EQUAL_UINT(0, bcache_dirty_count);
   brelse(next);
 }
+typedef struct {
+  uint64_t lba;
+  bool get;
+  buffer_head_t* result;
+  uint8_t byte;
+  bool done;
+} cache_job_t;
+
+static void* acquire_job(void* opaque) {
+  cache_job_t* job = opaque;
+  job->result = job->get ? bget(&device, job->lba) : bread(&device, job->lba);
+  if(job->result) {
+    job->byte = job->result->data[511];
+    brelse(job->result);
+  }
+  host_lock(control);
+  job->done = true;
+  host_broadcast(changed);
+  host_unlock(control);
+  return NULL;
+}
+
+static void await_io(void) {
+  host_lock(control);
+  while(!io_entered) { host_wait(changed, control); }
+  host_unlock(control);
+}
+static void release_io(void) {
+  host_lock(control);
+  allow_io = true;
+  host_broadcast(changed);
+  host_unlock(control);
+}
+
+static void overlap_fill(bool second_get, bool failure) {
+  memset(disk[4], 0xa5, 512);
+  pause_read = true;
+  fail_read_once = failure;
+  cache_job_t first = {.lba=4}, second = {.lba=4, .get=second_get};
+  void* one = host_start(acquire_job, &first);
+  await_io();
+  void* two = host_start(acquire_job, &second);
+  host_lock(control);
+  while(waits == 0 && !second.done) { host_wait(changed, control); }
+  bool waited = waits > 0 && !second.done;
+  host_unlock(control);
+  release_io();
+  host_join(one);
+  host_join(two);
+  TEST_ASSERT_TRUE(waited);
+  TEST_ASSERT_NOT_NULL(second.result);
+  if(failure) {
+    TEST_ASSERT_NULL(first.result);
+    TEST_ASSERT_EQUAL_UINT(2, reads);
+  } else {
+    TEST_ASSERT_EQUAL_PTR(first.result, second.result);
+    TEST_ASSERT_EQUAL_UINT(1, reads);
+  }
+  TEST_ASSERT_EQUAL_HEX8(0xa5, second.byte);
+  TEST_ASSERT_FALSE(second.result->busy);
+  TEST_ASSERT_EQUAL_UINT(0, second.result->refcount);
+}
+static void test_overlapping_readers_share_inflight_fill(void) {
+  overlap_fill(false, false);
+}
+static void test_bget_waits_for_existing_read_instead_of_zeroing_it(void) {
+  overlap_fill(true, false);
+}
+static void test_failed_fill_wakes_waiter_to_retry(void) {
+  overlap_fill(false, true);
+}
+static void test_dirty_eviction_rechecks_destination_after_unlocked_io(void) {
+  buffer_head_t* dirty = bget(&device, 1);
+  dirty->data[0] = 0x77;
+  bdirty(dirty);
+  brelse(dirty);
+  pause_write = true;
+  cache_job_t first = {.lba=2}, second = {.lba=2, .get=true};
+  void* one = host_start(acquire_job, &first);
+  await_io();
+  void* two = host_start(acquire_job, &second);
+  host_join(two);
+  release_io();
+  host_join(one);
+  TEST_ASSERT_EQUAL_PTR(second.result, first.result);
+  TEST_ASSERT_EQUAL_HEX8(0x77, disk[1][0]);
+  TEST_ASSERT_EQUAL_UINT(0, reads);
+  unsigned matches = 0;
+  for(buffer_head_t* bh = bcache_hash[bcache_hash_key(&device, 2)]; bh; bh = bh->hash_next) {
+    if(bh->device == &device && bh->lba == 2) { matches++; }
+  }
+  TEST_ASSERT_EQUAL_UINT(1, matches);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_overlapping_readers_share_inflight_fill);
+  RUN_TEST(test_bget_waits_for_existing_read_instead_of_zeroing_it);
+  RUN_TEST(test_failed_fill_wakes_waiter_to_retry);
+  RUN_TEST(test_dirty_eviction_rechecks_destination_after_unlocked_io);
   RUN_TEST(test_failed_eviction_retains_dirty_data_until_retry);
   return UNITY_END();
 }

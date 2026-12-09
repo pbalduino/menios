@@ -81,7 +81,7 @@ static void bcache_hash_remove(buffer_head_t* bh) {
 static buffer_head_t* bcache_hash_lookup(block_device_t* device, uint64_t lba) {
   uint32_t key = bcache_hash_key(device, lba);
   for(buffer_head_t* bh = bcache_hash[key]; bh != NULL; bh = bh->hash_next) {
-    if(bh->valid && bh->device == device && bh->lba == lba) {
+    if(bh->device == device && bh->lba == lba) {
       return bh;
     }
   }
@@ -186,6 +186,14 @@ static buffer_head_t* bcache_get_locked(block_device_t* device, uint64_t lba, bo
         kcondvar_broadcast(&bcache_cv);
         return NULL;
       }
+    }
+
+    // Writeback dropped the cache mutex. A different caller may have
+    // reserved the destination in the meantime; use that reservation.
+    if(bcache_hash_lookup(device, lba) != NULL) {
+      victim->busy = false;
+      kcondvar_broadcast(&bcache_cv);
+      continue;
     }
 
     if(victim->valid) {
