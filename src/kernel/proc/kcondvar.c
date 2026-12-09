@@ -2,7 +2,6 @@
 #include <stdbool.h>
 
 #include <kernel/condvar.h>
-#include <kernel/heap.h>
 #include <kernel/kernel.h>
 #include <kernel/proc.h>
 #include <kernel/spinlock.h>
@@ -49,22 +48,16 @@ void kcondvar_wait(kcondvar_t* cv, kmutex_t* mutex) {
     return;
   }
 
-  kcondvar_wait_node_t* node = kmalloc(sizeof(*node));
-  if(node == NULL) {
-    if(current) {
-      current->err_no = ENOMEM;
-    }
-    return;
-  }
-
-  node->proc = current;
+  // The blocked call owns this node until it is dequeued or cancelled below.
+  // Registering a wait must never need heap memory while holding the predicate.
+  kcondvar_wait_node_t node = { .proc = current };
 
   // Do not let the scheduler park this task while it still owns the mutex.
   uint64_t flags = interrupts_save_disable();
   spinlock_lock(&cv->lock);
   if(current != NULL) {
     current->state = PROC_STATE_WAITING;
-    kcondvar_enqueue(cv, node);
+    kcondvar_enqueue(cv, &node);
   }
   spinlock_unlock(&cv->lock);
 
@@ -76,6 +69,25 @@ void kcondvar_wait(kcondvar_t* cv, kmutex_t* mutex) {
   while(current->state == PROC_STATE_WAITING) {
     kcondvar_wait_cycle();
   }
+  // Unrelated scheduler wakeups are allowed to act as spurious CV wakeups.
+  // Unlink before returning so the queue cannot retain a pointer to our stack.
+  flags = interrupts_save_disable();
+  spinlock_lock(&cv->lock);
+  kcondvar_wait_node_t* prev = NULL;
+  kcondvar_wait_node_t** link = &cv->waiters_head;
+  while(*link != NULL) {
+    if(*link == &node) {
+      *link = node.next;
+      if(cv->waiters_tail == &node) {
+        cv->waiters_tail = prev;
+      }
+      break;
+    }
+    prev = *link;
+    link = &(*link)->next;
+  }
+  spinlock_unlock(&cv->lock);
+  interrupts_restore(flags);
   while(kmutex_lock(mutex) != 0) {
     proc_request_yield();
     enable_interrupts();
@@ -85,24 +97,28 @@ void kcondvar_wait(kcondvar_t* cv, kmutex_t* mutex) {
   }
 }
 
-void kcondvar_signal(kcondvar_t* cv) {
-  if(cv == NULL) {
-    return;
-  }
-
+static bool kcondvar_wake_one(kcondvar_t* cv) {
+  uint64_t flags = interrupts_save_disable();
   spinlock_lock(&cv->lock);
   kcondvar_wait_node_t* node = kcondvar_dequeue(cv);
+  // Do not touch the waiter's stack after making it runnable.
+  proc_info_p proc = node != NULL ? node->proc : NULL;
+  bool found = node != NULL;
   spinlock_unlock(&cv->lock);
-
-  if(node != NULL) {
-    if(node->proc != NULL) {
-      if(node->proc == current) {
-        node->proc->state = PROC_STATE_RUNNING;
-      } else {
-        proc_mark_ready(node->proc);
-      }
+  if(proc != NULL) {
+    if(proc == current) {
+      proc->state = PROC_STATE_RUNNING;
+    } else {
+      proc_mark_ready(proc);
     }
-    kfree(node);
+  }
+  interrupts_restore(flags);
+  return found;
+}
+
+void kcondvar_signal(kcondvar_t* cv) {
+  if(cv != NULL) {
+    kcondvar_wake_one(cv);
   }
 }
 
@@ -110,24 +126,6 @@ void kcondvar_broadcast(kcondvar_t* cv) {
   if(cv == NULL) {
     return;
   }
-
-  spinlock_lock(&cv->lock);
-  kcondvar_wait_node_t* node = kcondvar_dequeue(cv);
-  spinlock_unlock(&cv->lock);
-
-  while(node != NULL) {
-    if(node->proc != NULL) {
-      if(node->proc == current) {
-        node->proc->state = PROC_STATE_RUNNING;
-      } else {
-        // proc_mark_ready owns both the state transition and queue insertion.
-        proc_mark_ready(node->proc);
-      }
-    }
-    kfree(node);
-
-    spinlock_lock(&cv->lock);
-    node = kcondvar_dequeue(cv);
-    spinlock_unlock(&cv->lock);
+  while(kcondvar_wake_one(cv)) {
   }
 }

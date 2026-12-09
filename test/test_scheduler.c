@@ -6,6 +6,7 @@
 #include "../src/kernel/proc/proc.c"
 #include "../src/kernel/proc/kcondvar.c"
 #include "../src/kernel/proc/kmutex.c"
+#include "../src/kernel/proc/ksemaphore.c"
 
 static unsigned second_signal_deliveries;
 static proc_info_p signaled_process;
@@ -17,6 +18,7 @@ static proc_info_p expected_ready;
 static proc_info_t first;
 static proc_info_t second;
 static unsigned live_allocations;
+static bool fail_allocations;
 static unsigned closed_files;
 static unsigned unmapped_pages;
 static unsigned freed_roots;
@@ -35,6 +37,9 @@ static void (*restore_hook)(void);
 #define TEST_FRAME 0x10000
 
 void* kmalloc(size_t size) {
+  if(fail_allocations) {
+    return NULL;
+  }
   void* ptr = malloc(size);
   TEST_ASSERT_NOT_NULL(ptr);
   live_allocations++;
@@ -202,6 +207,7 @@ void setUp(void) {
   memset(procs, 0, sizeof(procs));
   procs[0] = &kernel_process_info;
   current = &kernel_process_info;
+  fail_allocations = false;
   live_allocations = closed_files = unmapped_pages = 0;
   freed_roots = freed_frames = released_framebuffer = 0;
   framebuffer_owner = 0;
@@ -421,8 +427,9 @@ void test_condvar_broadcast_enqueues_all_waiters_once(void) {
   kcondvar_t cv;
   kcondvar_init(&cv);
   first.state = second.state = PROC_STATE_WAITING;
-  kcondvar_wait_node_t* one = kmalloc(sizeof(*one));
-  kcondvar_wait_node_t* two = kmalloc(sizeof(*two));
+  kcondvar_wait_node_t first_node, second_node;
+  kcondvar_wait_node_t* one = &first_node;
+  kcondvar_wait_node_t* two = &second_node;
   one->proc = &first;
   two->proc = &second;
   kcondvar_enqueue(&cv, one);
@@ -487,6 +494,58 @@ void test_condvar_broadcast_at_first_preemption_after_unlock(void) {
   run_condvar_handoff(true);
 }
 
+static ksem_t oom_sem;
+
+static void post_under_memory_pressure(void) {
+  TEST_ASSERT_NULL(oom_sem.lock.owner);
+  current = &second;
+  ksem_post(&oom_sem);
+  TEST_ASSERT_EQUAL_PTR(&first, ready_queue_pop_highest());
+  TEST_ASSERT_NULL(ready_queue_pop_highest());
+  current = &first;
+  first.state = PROC_STATE_RUNNING;
+}
+
+void test_semaphore_wait_progresses_when_heap_allocation_fails(void) {
+  ksem_initialize(&oom_sem, 0);
+  current = &first;
+  first.state = PROC_STATE_RUNNING;
+  fail_allocations = true;
+  restore_hook = post_under_memory_pressure;
+  ksem_wait(&oom_sem);
+  TEST_ASSERT_NULL(restore_hook);
+  TEST_ASSERT_EQUAL_INT64(0, oom_sem.count);
+  TEST_ASSERT_NULL(oom_sem.lock.owner);
+  TEST_ASSERT_NULL(oom_sem.cond.waiters_head);
+  TEST_ASSERT_NULL(oom_sem.cond.waiters_tail);
+}
+
+void test_condition_wait_preserves_mutex_contract_without_heap(void) {
+  fail_allocations = true;
+  run_condvar_handoff(false);
+  run_condvar_handoff(true);
+}
+
+static void spurious_wake(void) {
+  first.state = PROC_STATE_RUNNING;
+}
+
+void test_spurious_wakeup_unlinks_stack_waiter(void) {
+  kmutex_init(&handoff_mutex);
+  kcondvar_init(&handoff_cv);
+  current = &first;
+  first.state = PROC_STATE_RUNNING;
+  TEST_ASSERT_EQUAL_INT(0, kmutex_lock(&handoff_mutex));
+  restore_hook = spurious_wake;
+  kcondvar_wait(&handoff_cv, &handoff_mutex);
+  TEST_ASSERT_NULL(handoff_cv.waiters_head);
+  TEST_ASSERT_NULL(handoff_cv.waiters_tail);
+  TEST_ASSERT_EQUAL_PTR(&first, handoff_mutex.owner);
+  kcondvar_signal(&handoff_cv);
+  TEST_ASSERT_NULL(ready_queue_pop_highest());
+  kmutex_unlock(&handoff_mutex);
+}
+
 void test_mutex_unlock_schedules_waiter_once_and_allows_acquisition(void) {
   kmutex_t mutex;
   kmutex_init(&mutex);
@@ -536,6 +595,9 @@ void test_legacy_kill_preserves_status_after_blocked_syscall_unwinds(void) {
 
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_semaphore_wait_progresses_when_heap_allocation_fails);
+  RUN_TEST(test_condition_wait_preserves_mutex_contract_without_heap);
+  RUN_TEST(test_spurious_wakeup_unlinks_stack_waiter);
   RUN_TEST(test_condvar_signal_at_first_preemption_after_unlock);
   RUN_TEST(test_condvar_broadcast_at_first_preemption_after_unlock);
   RUN_TEST(test_mutex_unlock_schedules_waiter_once_and_allows_acquisition);
