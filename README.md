@@ -151,6 +151,13 @@ contains `limine.conf`. Older builds omitted it from the ISO even though HDD
 boot worked. Update and rebuild to regenerate the ISO, or use `make run`
 with the existing HDD. Rebuilding replaces guest files as described above.
 
+If init repeatedly prints `shell exited, restarting`, first retry with
+`make run` or the AHCI command above. A manual launch with a bare ISO argument
+and an HDD attached through the default controller can boot the kernel without
+making `/bin/mosh` available to init. If the loop also occurs with `make run`,
+collect the serial log from that failing run and check the root-mount and shell
+exec messages; the restart message alone does not identify the cause.
+
 ## Userland Tools
 
 MeniOS ships with a growing collection of userland utilities in `/bin`:
