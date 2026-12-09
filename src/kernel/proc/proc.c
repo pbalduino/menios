@@ -1812,80 +1812,46 @@ bool proc_user_buffer_accessible(proc_info_p proc, const void* ptr, size_t lengt
   if(proc == NULL || ptr == NULL) {
     return false;
   }
-
-  if(length == 0) {
-    return true;
-  }
-
-  uintptr_t start = (uintptr_t)ptr;
-  uintptr_t last = start;
-  if(__builtin_add_overflow(start, length - 1, &last)) {
-    return false;
-  }
-
-  for(size_t i = 0; i < proc->vm_region_count; i++) {
-    vm_region_t* region = &proc->vm_regions[i];
-    if((region->flags & VM_REGION_FLAG_USER) == 0) {
-      continue;
-    }
-
-    virt_addr_t committed_start = region->committed_base;
-    virt_addr_t committed_end = region->committed_top;
-
-    if(committed_start >= committed_end) {
-      continue;
-    }
-
-    if(start >= committed_start && last < committed_end) {
-      return true;
-    }
-  }
-
-  return false;
+  return proc_user_touch_range(proc, (virt_addr_t)ptr, length, false);
 }
 
 bool proc_user_touch_range(proc_info_p proc, virt_addr_t addr, size_t length, bool write) {
-  if(proc == NULL || length == 0) {
+  if(proc == NULL) {
+    return false;
+  }
+  if(length == 0) {
     return true;
   }
-
-  phys_addr_t root = proc->address_space_root;
-  if(root == 0) {
-    root = pmm_get_kernel_cr3();
+  const virt_addr_t user_limit = 0x0000800000000000ull;
+  if(addr == 0 || addr >= user_limit || length > user_limit - addr || proc->address_space_root == 0) {
+    return false;
   }
-
   size_t offset = 0;
   while(offset < length) {
-    virt_addr_t current = addr + offset;
-
-    pml4_walk_result_t walk = pmm_walk_address(root, current);
-    if(walk.pt_entry == NULL || !walk.pt_entry->present) {
-      serial_printf("touch_range: fault pid=%u addr=%lx present=%s\n",
-                    proc->pid,
-                    (unsigned long)current,
-                    walk.pt_entry ? (walk.pt_entry->present ? "y" : "n") : "missing");
-      if(!vm_region_handle_page_fault(proc, current, false, write, true)) {
-        serial_printf("touch_range: fault handler failed pid=%u addr=%lx\n",
-                      proc->pid,
-                      (unsigned long)current);
-        return false;
-      }
-      walk = pmm_walk_address(root, current);
-      if(walk.pt_entry == NULL || !walk.pt_entry->present) {
-        serial_printf("touch_range: still unmapped pid=%u addr=%lx\n",
-                      proc->pid,
-                      (unsigned long)current);
+    virt_addr_t address = addr + offset;
+    vm_region_t* region = vm_region_find(proc, address);
+    uint32_t access = write ? VM_REGION_FLAG_WRITE : VM_REGION_FLAG_READ;
+    if(region == NULL || region->type == VM_REGION_GUARD ||
+       !(region->flags & VM_REGION_FLAG_USER) || !(region->flags & access)) {
+      return false;
+    }
+    bool writable = false, user = false;
+    phys_addr_t frame;
+    if(!pmm_get_mapping(proc->address_space_root, address, &frame, &writable, &user)) {
+      if(!vm_region_handle_page_fault(proc, address, false, write, true) ||
+         !pmm_get_mapping(proc->address_space_root, address, &frame, &writable, &user)) {
         return false;
       }
     }
-
-    size_t page_remaining = PAGE_SIZE - (current & (PAGE_SIZE - 1));
-    if(page_remaining > length - offset) {
-      page_remaining = length - offset;
+    if(!user || (write && !writable)) {
+      return false;
     }
-    offset += page_remaining;
+    size_t chunk = PAGE_SIZE - (address & (PAGE_SIZE - 1));
+    size_t region_remaining = region->length - (address - region->base);
+    if(chunk > region_remaining) chunk = region_remaining;
+    if(chunk > length - offset) chunk = length - offset;
+    offset += chunk;
   }
-
   return true;
 }
 

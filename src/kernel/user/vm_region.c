@@ -1,196 +1,200 @@
 #include <kernel/vm_region.h>
-
+#include <kernel/heap.h>
 #include <kernel/pmm.h>
 #include <kernel/proc.h>
 #include <kernel/serial.h>
 #include <string.h>
 
-#ifndef PAGE_SIZE
-#define PAGE_SIZE 4096
+#ifndef CONFIG_DEBUG_VM_FAULT
+#define CONFIG_DEBUG_VM_FAULT 0
 #endif
 
-static inline virt_addr_t page_align_down(virt_addr_t addr) {
-    return addr & ~((virt_addr_t)PAGE_SIZE - 1);
+struct vm_backing {
+  size_t refs;
+  size_t length;
+  uint8_t bytes[];
+};
+
+vm_backing_t* vm_backing_create(const void* bytes, size_t length) {
+  if(bytes == NULL || length == 0 || length > SIZE_MAX - sizeof(vm_backing_t)) {
+    return NULL;
+  }
+  vm_backing_t* backing = kmalloc(sizeof(*backing) + length);
+  if(backing != NULL) {
+    backing->refs = 1;
+    backing->length = length;
+    memcpy(backing->bytes, bytes, length);
+  }
+  return backing;
 }
 
-static inline virt_addr_t region_limit(const vm_region_t* region) {
-    return region->base + region->length;
+void vm_backing_ref(vm_backing_t* backing) {
+  if(backing != NULL) {
+    __atomic_fetch_add(&backing->refs, 1, __ATOMIC_RELAXED);
+  }
 }
 
-bool vm_region_add(proc_info_p proc,
-                   virt_addr_t base,
-                   size_t length,
-                   vm_region_type_t type,
-                   uint32_t flags) {
-    if(proc == NULL || length == 0 || proc->vm_region_count >= PROC_MAX_VM_REGIONS) {
-        return false;
+void vm_backing_unref(vm_backing_t* backing) {
+  if(backing != NULL && __atomic_fetch_sub(&backing->refs, 1, __ATOMIC_ACQ_REL) == 1) {
+    kfree(backing);
+  }
+}
+
+bool vm_region_set_backing(vm_region_t* region, vm_backing_t* backing,
+                          virt_addr_t start, size_t offset, size_t length) {
+  if(region == NULL || backing == NULL || region->backing != NULL ||
+     start < region->base || start - region->base > region->length ||
+     length > region->length - (start - region->base) ||
+     offset > backing->length || length > backing->length - offset ||
+     region->type == VM_REGION_GUARD) {
+    return false;
+  }
+  vm_backing_ref(backing);
+  region->backing = backing;
+  region->data_start = start;
+  region->backing_offset = offset;
+  region->data_length = length;
+  region->flags |= VM_REGION_FLAG_LAZY;
+  return true;
+}
+
+bool vm_region_add(proc_info_p proc, virt_addr_t base, size_t length,
+                   vm_region_type_t type, uint32_t flags) {
+  if(proc == NULL || length == 0 || base > UINT64_MAX - length ||
+     (unsigned)type >= VM_REGION_TYPE_COUNT || proc->vm_region_count >= PROC_MAX_VM_REGIONS) {
+    return false;
+  }
+  for(size_t i = 0; i < proc->vm_region_count; i++) {
+    const vm_region_t* other = &proc->vm_regions[i];
+    if(base < other->base + other->length && other->base < base + length) {
+      return false;
     }
-
-    vm_region_t* region = &proc->vm_regions[proc->vm_region_count++];
-    region->base = base;
-    region->length = length;
-    region->type = type;
-    region->flags = flags;
-
-    if(flags & VM_REGION_FLAG_GROW_DOWN) {
-        region->committed_base = region_limit(region);
-        region->committed_top = region_limit(region);
-    } else {
-        region->committed_base = base;
-        region->committed_top = base;
-    }
-
-    return true;
+  }
+  vm_region_t* region = &proc->vm_regions[proc->vm_region_count++];
+  memset(region, 0, sizeof(*region));
+  region->base = base;
+  region->length = length;
+  region->type = type;
+  region->flags = flags;
+  region->committed_base = (flags & VM_REGION_FLAG_GROW_DOWN) ? base + length : base;
+  region->committed_top = region->committed_base;
+  return true;
 }
 
 vm_region_t* vm_region_find(proc_info_p proc, virt_addr_t address) {
-    if(proc == NULL) {
-        return NULL;
-    }
-
-    for(size_t i = 0; i < proc->vm_region_count; i++) {
-        vm_region_t* region = &proc->vm_regions[i];
-        virt_addr_t limit = region_limit(region);
-        if(address >= region->base && address < limit) {
-            return region;
-        }
-    }
-
+  if(proc == NULL) {
     return NULL;
+  }
+  for(size_t i = 0; i < proc->vm_region_count; i++) {
+    vm_region_t* region = &proc->vm_regions[i];
+    if(address >= region->base && address - region->base < region->length) {
+      return region;
+    }
+  }
+  return NULL;
 }
 
 bool vm_region_note_mapping(vm_region_t* region, virt_addr_t base, size_t length) {
-    if(region == NULL || length == 0) {
-        return false;
-    }
-
-    virt_addr_t end = base + length;
-
-    if(region->flags & VM_REGION_FLAG_GROW_DOWN) {
-        if(base < region->committed_base) {
-            region->committed_base = base;
-        }
-        if(end > region->committed_top) {
-            region->committed_top = end;
-        }
-    } else {
-        if(base < region->committed_base) {
-            region->committed_base = base;
-        }
-        if(end > region->committed_top) {
-            region->committed_top = end;
-        }
-    }
-
-    return true;
-}
-
-static bool vm_region_grow_down(proc_info_p proc,
-                                vm_region_t* region,
-                                virt_addr_t fault_addr) {
-    virt_addr_t aligned = page_align_down(fault_addr);
-
-    if(aligned < region->base) {
-        return false;
-    }
-
-    if(region->committed_base <= aligned) {
-        return true; // Already committed
-    }
-
-    phys_addr_t phys = pmm_alloc_pages(1);
-    if(phys == 0) {
-        serial_printf("vm_region_grow_down: out of physical memory\n");
-        return false;
-    }
-
-    void* page_ptr = (void*)physical_to_virtual(phys);
-    memset(page_ptr, 0, PAGE_SIZE);
-
-    bool writable = (region->flags & VM_REGION_FLAG_WRITE) != 0;
-    if(!pmm_map_page_in_root(proc->address_space_root, aligned, phys, writable, true)) {
-        serial_printf("vm_region_grow_down: map failed at %lx\n", aligned);
-        pmm_free_pages(phys, 1);
-        return false;
-    }
-
-    if(!proc_register_user_segment(proc, phys, 1)) {
-        serial_printf("vm_region_grow_down: segment registration failed\n");
-        // Unmapping also frees the physical page.
-        pmm_unmap_page_in_root(proc->address_space_root, aligned);
-        return false;
-    }
-
-    vm_region_note_mapping(region, aligned, PAGE_SIZE);
-    return true;
-}
-
-static bool vm_region_grow_up(proc_info_p proc,
-                              vm_region_t* region,
-                              virt_addr_t fault_addr) {
-    virt_addr_t aligned = page_align_down(fault_addr);
-    virt_addr_t limit = region_limit(region);
-
-    if(aligned >= limit) {
-        return false;
-    }
-
-    if(region->committed_top > aligned) {
-        return true;
-    }
-
-    phys_addr_t phys = pmm_alloc_pages(1);
-    if(phys == 0) {
-        serial_printf("vm_region_grow_up: out of physical memory\n");
-        return false;
-    }
-
-    void* page_ptr = (void*)physical_to_virtual(phys);
-    memset(page_ptr, 0, PAGE_SIZE);
-
-    bool writable = (region->flags & VM_REGION_FLAG_WRITE) != 0;
-    if(!pmm_map_page_in_root(proc->address_space_root, aligned, phys, writable, true)) {
-        serial_printf("vm_region_grow_up: map failed at %lx\n", aligned);
-        pmm_free_pages(phys, 1);
-        return false;
-    }
-
-    if(!proc_register_user_segment(proc, phys, 1)) {
-        serial_printf("vm_region_grow_up: segment registration failed\n");
-        // Unmapping also frees the physical page.
-        pmm_unmap_page_in_root(proc->address_space_root, aligned);
-        return false;
-    }
-
-    vm_region_note_mapping(region, aligned, PAGE_SIZE);
-    return true;
-}
-
-bool vm_region_handle_page_fault(proc_info_p proc,
-                                 virt_addr_t fault_addr,
-                                 bool present,
-                                 bool is_write,
-                                 bool is_user_mode) {
-    if(proc == NULL || present || !is_user_mode) {
-        return false;
-    }
-
-    vm_region_t* region = vm_region_find(proc, fault_addr);
-    if(region == NULL) {
-        return false;
-    }
-
-    if(is_write && !(region->flags & VM_REGION_FLAG_WRITE)) {
-        return false;
-    }
-
-    if(region->flags & VM_REGION_FLAG_GROW_DOWN) {
-        return vm_region_grow_down(proc, region, fault_addr);
-    }
-
-    if(region->flags & VM_REGION_FLAG_GROW_UP) {
-        return vm_region_grow_up(proc, region, fault_addr);
-    }
-
+  if(region == NULL || length == 0 || base > UINT64_MAX - length) {
     return false;
+  }
+  if(region->committed_pages == 0 || base < region->committed_base) {
+    region->committed_base = base;
+  }
+  if(base + length > region->committed_top) {
+    region->committed_top = base + length;
+  }
+  region->committed_pages += (length + PAGE_SIZE - 1) / PAGE_SIZE;
+  return true;
+}
+
+static void trace_fault(proc_info_p proc, vm_region_t* region, virt_addr_t address,
+                        bool write, bool execute, const char* decision) {
+#if CONFIG_DEBUG_VM_FAULT
+  serial_printf("vm_fault: pid=%u addr=%lx access=%s type=%u decision=%s\n",
+                proc->pid, address, execute ? "execute" : write ? "write" : "read",
+                region ? (unsigned)region->type : (unsigned)VM_REGION_TYPE_COUNT, decision);
+#else
+  (void)proc; (void)region; (void)address; (void)write; (void)execute; (void)decision;
+#endif
+}
+
+bool vm_region_handle_fault(proc_info_p proc, virt_addr_t address,
+                            bool present, bool write, bool user, bool execute) {
+  if(proc == NULL || !user) {
+    return false;
+  }
+  vm_region_t* region = vm_region_find(proc, address);
+  if(region == NULL) {
+    proc->vm_fault_stats.invalid_faults++;
+    trace_fault(proc, region, address, write, execute, "invalid");
+    return false;
+  }
+  if(region->type == VM_REGION_GUARD) {
+    proc->vm_fault_stats.guard_hits++;
+    trace_fault(proc, region, address, write, execute, "guard");
+    return false;
+  }
+  uint32_t access = execute ? VM_REGION_FLAG_EXEC : write ? VM_REGION_FLAG_WRITE : VM_REGION_FLAG_READ;
+  if(present || !(region->flags & VM_REGION_FLAG_USER) || !(region->flags & access)) {
+    proc->vm_fault_stats.protection_faults++;
+    trace_fault(proc, region, address, write, execute, "protection");
+    return false;
+  }
+  if(!(region->flags & (VM_REGION_FLAG_LAZY | VM_REGION_FLAG_GROW_DOWN | VM_REGION_FLAG_GROW_UP))) {
+    proc->vm_fault_stats.invalid_faults++;
+    return false;
+  }
+  virt_addr_t page = address & ~((virt_addr_t)PAGE_SIZE - 1);
+  phys_addr_t existing;
+  // Bounds are only a summary: sparse regions can have holes inside them.
+  // A non-present fault on an already mapped page must never loop forever.
+  if(pmm_get_mapping(proc->address_space_root, page, &existing, NULL, NULL)) {
+    proc->vm_fault_stats.invalid_faults++;
+    return false;
+  }
+  phys_addr_t phys = pmm_alloc_pages(1);
+  if(phys == 0) {
+    proc->vm_fault_stats.allocation_failures++;
+    trace_fault(proc, region, address, write, execute, "oom");
+    return false;
+  }
+  uint8_t* dest = (uint8_t*)physical_to_virtual(phys);
+  memset(dest, 0, PAGE_SIZE);
+  if(region->backing != NULL) {
+    virt_addr_t start = page > region->data_start ? page : region->data_start;
+    virt_addr_t end = page + PAGE_SIZE;
+    virt_addr_t data_end = region->data_start + region->data_length;
+    if(end > data_end) {
+      end = data_end;
+    }
+    if(start < end) {
+      memcpy(dest + (start - page),
+             region->backing->bytes + region->backing_offset + (start - region->data_start), end - start);
+    }
+  }
+  if(!pmm_map_page_in_root(proc->address_space_root, page, phys,
+                           (region->flags & VM_REGION_FLAG_WRITE) != 0, true)) {
+    pmm_free_pages(phys, 1);
+    proc->vm_fault_stats.allocation_failures++;
+    return false;
+  }
+  bool lazy = (region->flags & VM_REGION_FLAG_LAZY) != 0;
+  if((lazy && !pmm_set_page_executable(proc->address_space_root, page,
+                                      (region->flags & VM_REGION_FLAG_EXEC) != 0)) ||
+     (!lazy && !proc_register_user_segment(proc, phys, 1))) {
+    // PMM unmap owns the frame release; do not free it again.
+    pmm_unmap_page_in_root(proc->address_space_root, page);
+    proc->vm_fault_stats.allocation_failures++;
+    return false;
+  }
+  vm_region_note_mapping(region, page, PAGE_SIZE);
+  proc->vm_fault_stats.allocated[region->type]++;
+  trace_fault(proc, region, address, write, execute, "allocated");
+  return true;
+}
+
+bool vm_region_handle_page_fault(proc_info_p proc, virt_addr_t address,
+                                 bool present, bool write, bool user) {
+  return vm_region_handle_fault(proc, address, present, write, user, false);
 }

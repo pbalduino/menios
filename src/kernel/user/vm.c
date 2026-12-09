@@ -216,6 +216,7 @@ bool vm_unmap(proc_info_p proc, virt_addr_t base, size_t length) {
   }
 
   // Remove region by shifting array entry
+  vm_backing_unref(region->backing);
   for(size_t i = 0; i < proc->vm_region_count; i++) {
     if(&proc->vm_regions[i] == region) {
       for(size_t j = i + 1; j < proc->vm_region_count; j++) {
@@ -310,6 +311,11 @@ static bool clone_region(proc_info_p dst,
   if(dst_region == NULL) {
     return false;
   }
+  dst_region->backing = region->backing;
+  vm_backing_ref(dst_region->backing);
+  dst_region->data_start = region->data_start;
+  dst_region->data_length = region->data_length;
+  dst_region->backing_offset = region->backing_offset;
 
   virt_addr_t clone_start = region->committed_base & ~((virt_addr_t)PAGE_SIZE - 1);
   virt_addr_t clone_end = region->committed_top;
@@ -344,8 +350,17 @@ static bool clone_region(proc_info_p dst,
       return false;
     }
 
+    if((region->flags & VM_REGION_FLAG_LAZY) &&
+       !pmm_set_page_executable(dst->address_space_root, vaddr, (region->flags & VM_REGION_FLAG_EXEC) != 0)) {
+      pmm_unmap_page_in_root(dst->address_space_root, vaddr);
+      return false;
+    }
+
     vm_region_note_mapping(dst_region, vaddr, PAGE_SIZE);
-    proc_register_user_segment(dst, dst_phys, 1);
+    if(!(region->flags & VM_REGION_FLAG_LAZY) && !proc_register_user_segment(dst, dst_phys, 1)) {
+      pmm_unmap_page_in_root(dst->address_space_root, vaddr);
+      return false;
+    }
   }
 
   dst_region->committed_base = region->committed_base;

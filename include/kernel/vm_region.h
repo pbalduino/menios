@@ -13,7 +13,10 @@ typedef enum vm_region_type_t {
     VM_REGION_HEAP,
     VM_REGION_STACK,
     VM_REGION_MMAP,
-    VM_REGION_SHARED
+    VM_REGION_SHARED,
+    VM_REGION_BSS,
+    VM_REGION_GUARD,
+    VM_REGION_TYPE_COUNT
 } vm_region_type_t;
 
 #define VM_REGION_FLAG_READ       (1u << 0)
@@ -22,6 +25,17 @@ typedef enum vm_region_type_t {
 #define VM_REGION_FLAG_USER       (1u << 3)
 #define VM_REGION_FLAG_GROW_DOWN  (1u << 4)
 #define VM_REGION_FLAG_GROW_UP    (1u << 5)
+#define VM_REGION_FLAG_LAZY       (1u << 6)
+
+typedef struct vm_backing vm_backing_t;
+
+typedef struct {
+  size_t allocated[VM_REGION_TYPE_COUNT];
+  size_t guard_hits;
+  size_t protection_faults;
+  size_t invalid_faults;
+  size_t allocation_failures;
+} vm_fault_stats_t;
 
 typedef struct vm_region_t {
     virt_addr_t base;
@@ -30,7 +44,21 @@ typedef struct vm_region_t {
     uint32_t    flags;
     virt_addr_t committed_base;
     virt_addr_t committed_top;
+    size_t committed_pages;
+    vm_backing_t* backing;
+    virt_addr_t data_start;
+    size_t data_length;
+    size_t backing_offset;
 } vm_region_t;
+
+// Immutable snapshots can be shared by fork; populated user pages stay private.
+vm_backing_t* vm_backing_create(const void* bytes, size_t length);
+void vm_backing_ref(vm_backing_t* backing);
+void vm_backing_unref(vm_backing_t* backing);
+bool vm_region_set_backing(vm_region_t* region, vm_backing_t* backing,
+                          virt_addr_t data_start, size_t offset, size_t length);
+bool vm_region_handle_fault(proc_info_p proc, virt_addr_t address,
+                            bool present, bool write, bool user, bool execute);
 
 bool vm_region_add(proc_info_p proc,
                    virt_addr_t base,

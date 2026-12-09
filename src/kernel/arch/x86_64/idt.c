@@ -177,8 +177,9 @@ void idt_pf_isr_handler(idt_exception_p cpu_state) {
   idt_decode_page_fault(error_code, &info);
 
   bool handled = false;
-  if(info.user) {
-    handled = vm_region_handle_page_fault(current, cr2, info.present, info.write, info.user);
+  if(info.user && !info.reserved && !info.protection_key && !info.shadow_stack && !info.sgx_violation) {
+    handled = vm_region_handle_fault(current, cr2, info.present, info.write, info.user,
+                                     info.instruction_fetch);
   }
 
   if(handled) {

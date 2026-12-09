@@ -165,6 +165,7 @@ typedef struct proc_info_t {
   size_t       shm_attachment_count;
   vm_region_t  vm_regions[PROC_MAX_VM_REGIONS];
   size_t       vm_region_count;
+  vm_fault_stats_t vm_fault_stats;
   void(*entrypoint)(void*);
   void*        arguments;
   file_descriptor_entry_t files[PROC_MAX_FILES];

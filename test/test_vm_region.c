@@ -3,6 +3,7 @@
 #include <kernel/proc.h>
 #include <kernel/vm_region.h>
 #include <string.h>
+#include <stdlib.h>
 
 static proc_info_t process;
 static unsigned char page[PAGE_SIZE];
@@ -16,6 +17,31 @@ static bool registration_succeeds;
 static unsigned free_count;
 static unsigned unmap_count;
 static unsigned registration_count;
+static unsigned backing_allocations;
+static bool expected_writable;
+static bool expected_zero;
+static bool executable;
+
+void* kmalloc(size_t length) {
+  void* p = malloc(length);
+  if(p) backing_allocations++;
+  return p;
+}
+void kfree(void* p) {
+  if(p) backing_allocations--;
+  free(p);
+}
+bool pmm_get_mapping(phys_addr_t root, virt_addr_t address, phys_addr_t* out, bool* w, bool* u) {
+  (void)root; (void)w; (void)u;
+  if(!mapped || address != mapped_address) return false;
+  if(out) *out = frame;
+  return true;
+}
+bool pmm_set_page_executable(phys_addr_t root, virt_addr_t address, bool value) {
+  (void)root; (void)address;
+  executable = value;
+  return true;
+}
 
 phys_addr_t pmm_alloc_pages(size_t count) {
   TEST_ASSERT_EQUAL_size_t(1, count);
@@ -39,9 +65,9 @@ bool pmm_map_page_in_root(phys_addr_t root, virt_addr_t address, phys_addr_t phy
   TEST_ASSERT_EQUAL_UINT64(process.address_space_root, root);
   TEST_ASSERT_EQUAL_UINT64(frame, physical);
   TEST_ASSERT_EQUAL_UINT64(base + PAGE_SIZE, address);
-  TEST_ASSERT_TRUE(writable);
+  TEST_ASSERT_EQUAL(expected_writable, writable);
   TEST_ASSERT_TRUE(user);
-  TEST_ASSERT_EACH_EQUAL_UINT8(0, page, sizeof(page));
+  if(expected_zero) TEST_ASSERT_EACH_EQUAL_UINT8(0, page, sizeof(page));
   mapped_address = address;
   mapped = mapping_succeeds;
   return mapping_succeeds;
@@ -79,9 +105,18 @@ void setUp(void) {
   free_count = 0;
   unmap_count = 0;
   registration_count = 0;
+  expected_writable = true;
+  expected_zero = true;
+  executable = false;
+  backing_allocations = 0;
 }
 
-void tearDown(void) {}
+void tearDown(void) {
+  for(size_t i = 0; i < process.vm_region_count; i++) {
+    vm_backing_unref(process.vm_regions[i].backing);
+  }
+  TEST_ASSERT_EQUAL_UINT(0, backing_allocations);
+}
 
 static void check_growth(uint32_t direction) {
   bool down = direction == VM_REGION_FLAG_GROW_DOWN;
@@ -101,7 +136,7 @@ static void check_growth(uint32_t direction) {
   TEST_ASSERT_EQUAL_UINT(allocation_succeeds && mapping_succeeds && !registration_succeeds ? 1 : 0,
                          unmap_count);
   TEST_ASSERT_EQUAL_UINT(allocation_succeeds && mapping_succeeds ? 1 : 0, registration_count);
-  TEST_ASSERT_EQUAL_UINT64(success && down ? base + PAGE_SIZE : initial_base, region->committed_base);
+  TEST_ASSERT_EQUAL_UINT64(success ? base + PAGE_SIZE : initial_base, region->committed_base);
   TEST_ASSERT_EQUAL_UINT64(success ? base + 2 * PAGE_SIZE : initial_top, region->committed_top);
 }
 
@@ -143,8 +178,96 @@ void test_grow_up_success_keeps_mapping(void) {
   check_growth(VM_REGION_FLAG_GROW_UP);
 }
 
+static vm_region_t* lazy_region(vm_region_type_t type, uint32_t access) {
+  TEST_ASSERT_TRUE(vm_region_add(&process, base, 3 * PAGE_SIZE, type,
+                                 VM_REGION_FLAG_LAZY | VM_REGION_FLAG_USER | access));
+  return &process.vm_regions[process.vm_region_count - 1];
+}
+
+void test_lazy_region_types_populate_without_segment_registry(void) {
+  vm_region_type_t types[] = {VM_REGION_TEXT, VM_REGION_RODATA, VM_REGION_DATA,
+                             VM_REGION_BSS, VM_REGION_HEAP, VM_REGION_STACK, VM_REGION_MMAP};
+  for(size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+    process.vm_region_count = 0;
+    mapped = false;
+    vm_region_t* region = lazy_region(types[i], VM_REGION_FLAG_READ | VM_REGION_FLAG_WRITE);
+    TEST_ASSERT_TRUE(vm_region_handle_fault(&process, base + PAGE_SIZE, false, true, true, false));
+    TEST_ASSERT_EQUAL_size_t(1, region->committed_pages);
+  }
+  TEST_ASSERT_EQUAL_UINT(0, registration_count);
+}
+
+void test_sparse_hole_is_populated_inside_committed_bounds(void) {
+  vm_region_t* region = lazy_region(VM_REGION_STACK, VM_REGION_FLAG_READ | VM_REGION_FLAG_WRITE);
+  region->committed_base = base;
+  region->committed_top = base + 3 * PAGE_SIZE;
+  region->committed_pages = 2;
+  TEST_ASSERT_TRUE(vm_region_handle_fault(&process, base + PAGE_SIZE, false, true, true, false));
+  TEST_ASSERT_EQUAL_size_t(3, region->committed_pages);
+  TEST_ASSERT_FALSE(vm_region_handle_fault(&process, base + PAGE_SIZE, false, true, true, false));
+}
+
+void test_guard_protection_and_invalid_faults_do_not_allocate(void) {
+  vm_region_t* region = lazy_region(VM_REGION_GUARD, VM_REGION_FLAG_READ | VM_REGION_FLAG_WRITE);
+  TEST_ASSERT_FALSE(vm_region_handle_fault(&process, base + PAGE_SIZE, false, true, true, false));
+  region->type = VM_REGION_RODATA;
+  region->flags = VM_REGION_FLAG_USER | VM_REGION_FLAG_LAZY | VM_REGION_FLAG_READ;
+  TEST_ASSERT_FALSE(vm_region_handle_fault(&process, base + PAGE_SIZE, false, true, true, false));
+  TEST_ASSERT_FALSE(vm_region_handle_fault(&process, base + PAGE_SIZE, false, false, true, true));
+  TEST_ASSERT_FALSE(vm_region_handle_fault(&process, base + PAGE_SIZE, true, false, true, false));
+  TEST_ASSERT_FALSE(vm_region_handle_fault(&process, base - 1, false, false, true, false));
+  TEST_ASSERT_FALSE(vm_region_handle_fault(&process, base + region->length, false, false, true, false));
+  TEST_ASSERT_FALSE(mapped);
+  TEST_ASSERT_EQUAL_size_t(1, process.vm_fault_stats.guard_hits);
+  TEST_ASSERT_EQUAL_size_t(3, process.vm_fault_stats.protection_faults);
+  TEST_ASSERT_EQUAL_size_t(2, process.vm_fault_stats.invalid_faults);
+}
+
+void test_lazy_image_copies_only_segment_bytes_and_zeroes_tail(void) {
+  vm_region_t* region = lazy_region(VM_REGION_TEXT, VM_REGION_FLAG_READ | VM_REGION_FLAG_EXEC);
+  uint8_t data[] = {1, 2, 3, 4, 5};
+  vm_backing_t* backing = vm_backing_create(data, sizeof(data));
+  TEST_ASSERT_NOT_NULL(backing);
+  TEST_ASSERT_TRUE(vm_region_set_backing(region, backing, base + PAGE_SIZE + 17, 1, 3));
+  vm_backing_unref(backing);
+  memset(data, 0xff, sizeof(data));
+  expected_zero = false;
+  expected_writable = false;
+  TEST_ASSERT_TRUE(vm_region_handle_fault(&process, base + PAGE_SIZE + 18, false, false, true, true));
+  TEST_ASSERT_EACH_EQUAL_UINT8(0, page, 17);
+  uint8_t expected[] = {2, 3, 4};
+  TEST_ASSERT_EQUAL_MEMORY(expected, page + 17, sizeof(expected));
+  TEST_ASSERT_EACH_EQUAL_UINT8(0, page + 20, PAGE_SIZE - 20);
+  TEST_ASSERT_TRUE(executable);
+}
+
+void test_lazy_allocation_failure_leaves_region_uncommitted(void) {
+  vm_region_t* region = lazy_region(VM_REGION_MMAP, VM_REGION_FLAG_WRITE);
+  allocation_succeeds = false;
+  TEST_ASSERT_FALSE(vm_region_handle_fault(&process, base + PAGE_SIZE, false, true, true, false));
+  TEST_ASSERT_EQUAL_size_t(0, region->committed_pages);
+  TEST_ASSERT_EQUAL_size_t(1, process.vm_fault_stats.allocation_failures);
+}
+
+void test_region_rejects_overlap_overflow_and_invalid_backing(void) {
+  vm_region_t* region = lazy_region(VM_REGION_DATA, VM_REGION_FLAG_READ);
+  TEST_ASSERT_FALSE(vm_region_add(&process, base + PAGE_SIZE, PAGE_SIZE, VM_REGION_DATA, 0));
+  TEST_ASSERT_FALSE(vm_region_add(&process, UINT64_MAX - 1, PAGE_SIZE, VM_REGION_DATA, 0));
+  vm_backing_t* backing = vm_backing_create("abc", 3);
+  TEST_ASSERT_FALSE(vm_region_set_backing(region, backing, base, 2, 2));
+  TEST_ASSERT_FALSE(vm_region_set_backing(region, backing, base - 1, 0, 1));
+  vm_backing_unref(backing);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_lazy_region_types_populate_without_segment_registry);
+  RUN_TEST(test_sparse_hole_is_populated_inside_committed_bounds);
+  RUN_TEST(test_guard_protection_and_invalid_faults_do_not_allocate);
+  RUN_TEST(test_lazy_image_copies_only_segment_bytes_and_zeroes_tail);
+  RUN_TEST(test_lazy_allocation_failure_leaves_region_uncommitted);
+  RUN_TEST(test_region_rejects_overlap_overflow_and_invalid_backing);
+
   RUN_TEST(test_grow_down_registration_failure_releases_once);
   RUN_TEST(test_grow_up_registration_failure_releases_once);
   RUN_TEST(test_grow_down_mapping_failure_releases_frame);

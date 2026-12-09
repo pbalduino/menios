@@ -6,6 +6,7 @@
 #include <kernel/pmm.h>
 #include <kernel/proc.h>
 #include <kernel/serial.h>
+#include <kernel/msr.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -390,6 +391,31 @@ bool pmm_map_page_in_root(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t 
 
 bool pmm_map_page(virt_addr_t vaddr, phys_addr_t paddr, bool writable, bool user) {
   return pmm_map_page_in_root(read_cr3(), vaddr, paddr, writable, user);
+}
+
+bool pmm_set_page_executable(phys_addr_t root_phys, virt_addr_t vaddr, bool executable) {
+  pml4_walk_result_t walk = pmm_walk_address(root_phys, vaddr);
+  if(walk.pt_entry == NULL || !walk.pt_entry->present) {
+    return false;
+  }
+#ifndef MENIOS_HOST_TEST
+  if(!executable) {
+    uint32_t a, b, c, d;
+    asm volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0x80000000u), "c"(0));
+    if(a < 0x80000001u) {
+      return false;
+    }
+    asm volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0x80000001u), "c"(0));
+    if((d & (1u << 20)) == 0) {
+      return false;
+    }
+    // Enable NX before publishing an NX PTE on this CPU.
+    msr_write(IA32_EFER, msr_read(IA32_EFER) | (1ull << 11));
+  }
+#endif
+  walk.pt_entry->no_execute = !executable;
+  invlpg((void*)vaddr);
+  return true;
 }
 
 pml4_walk_result_t pmm_walk_address(phys_addr_t root_phys, virt_addr_t vaddr) {
