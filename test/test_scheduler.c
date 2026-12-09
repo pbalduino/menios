@@ -7,6 +7,7 @@
 #include "../src/kernel/proc/kcondvar.c"
 #include "../src/kernel/proc/kmutex.c"
 #include "../src/kernel/proc/ksemaphore.c"
+#include "../src/kernel/block/block_cache.c"
 
 static unsigned second_signal_deliveries;
 static proc_info_p signaled_process;
@@ -546,6 +547,50 @@ void test_spurious_wakeup_unlinks_stack_waiter(void) {
   kmutex_unlock(&handoff_mutex);
 }
 
+static buffer_head_t* oom_buffer;
+
+static bool unexpected_backend_read(block_device_t* device, uint64_t lba, void* data, size_t count) {
+  (void)device;
+  (void)lba;
+  (void)data;
+  (void)count;
+  TEST_FAIL_MESSAGE("The existing cache reservation must be reused");
+  return false;
+}
+
+static void release_buffer_under_memory_pressure(void) {
+  TEST_ASSERT_NULL(bcache_lock.owner);
+  current = &second;
+  brelse(oom_buffer);
+  TEST_ASSERT_EQUAL_PTR(&first, ready_queue_pop_highest());
+  TEST_ASSERT_NULL(ready_queue_pop_highest());
+  current = &first;
+  first.state = PROC_STATE_RUNNING;
+}
+
+void test_cache_wait_progresses_without_heap_or_stale_waiters(void) {
+  const block_device_ops_t ops = {.read_blocks = unexpected_backend_read};
+  block_device_t device = {.block_size = 512, .ops = &ops};
+  block_cache_initialize();
+  current = &second;
+  oom_buffer = bget(&device, 1);
+  TEST_ASSERT_NOT_NULL(oom_buffer);
+  memset(oom_buffer->data, 0x77, 512);
+  current = &first;
+  first.state = PROC_STATE_RUNNING;
+  fail_allocations = true;
+  restore_hook = release_buffer_under_memory_pressure;
+  buffer_head_t* read = bread(&device, 1);
+  TEST_ASSERT_EQUAL_PTR(oom_buffer, read);
+  TEST_ASSERT_EQUAL_HEX8(0x77, read->data[511]);
+  TEST_ASSERT_NULL(restore_hook);
+  TEST_ASSERT_NULL(bcache_cv.waiters_head);
+  TEST_ASSERT_NULL(bcache_cv.waiters_tail);
+  TEST_ASSERT_NULL(ready_queue_pop_highest());
+  brelse(read);
+  block_cache_shutdown();
+}
+
 static kmutex_t contended_mutex;
 
 static void unlock_at_mutex_handoff(void) {
@@ -623,6 +668,7 @@ void test_legacy_kill_preserves_status_after_blocked_syscall_unwinds(void) {
 
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_cache_wait_progresses_without_heap_or_stale_waiters);
   RUN_TEST(test_mutex_contention_parks_only_after_releasing_internal_lock);
   RUN_TEST(test_semaphore_wait_progresses_when_heap_allocation_fails);
   RUN_TEST(test_condition_wait_preserves_mutex_contract_without_heap);
