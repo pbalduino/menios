@@ -1,0 +1,2 @@
+# Preserve the upstream Terminus license byte-for-byte, including CRLF endings.
+fonts/OFL.TXT -text whitespace=cr-at-eol
