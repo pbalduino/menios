@@ -398,7 +398,7 @@ QEMU_OPTS = -smp cpus=2,maxcpus=4,sockets=1,dies=1,clusters=1,cores=2 \
 	-m $(QEMU_MEMORY) \
 	-device ahci,id=ahci \
 	-device ide-hd,drive=hd0,bus=ahci.0 \
-	-drive file=$(IMAGE_NAME).hdd,if=none,id=hd0 \
+	-drive file=$(IMAGE_NAME).hdd,format=raw,if=none,id=hd0 \
 	-usb \
 	-device usb-ehci,id=ehci \
 	-device usb-mouse \
@@ -963,7 +963,7 @@ ifeq ($(OS_NAME),linux)
 	$(OUTPUT_DIR)/limine bios-install $(IMAGE_NAME).hdd 1
 
 	@echo Building ISO
-	# cp /limine/bin/*.bin bin/
+	cp limine.conf $(OUTPUT_DIR)/limine.conf
 	xorriso -as mkisofs -b limine-bios-cd.bin \
         -no-emul-boot -boot-load-size 4 -boot-info-table \
         --efi-boot limine-uefi-cd.bin \

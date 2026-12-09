@@ -116,6 +116,41 @@ export MENIOS_HOST_CC=/opt/cross/bin/x86_64-elf-gcc
 export MENIOS_CROSS_PREFIX=x86_64-elf   # default prefix
 ```
 
+### Running an existing image
+
+Use `make run` from the repository root after a successful build. It boots
+`menios.hdd` with the AHCI controller required by the current root filesystem.
+It does not rebuild the image. A minimal equivalent manual command is:
+
+```sh
+qemu-system-x86_64 -M q35,hpet=on -m 2G -smp 2 -vga std \
+  -device ahci,id=ahci \
+  -drive file=menios.hdd,format=raw,if=none,id=hd0 \
+  -device ide-hd,drive=hd0,bus=ahci.0 \
+  -nic user,model=e1000
+```
+
+To boot the generated ISO, append these options to that command:
+
+```sh
+-drive file=menios.iso,format=raw,media=cdrom,readonly=on,if=none,id=cd0 \
+-device ide-cd,drive=cd0,bus=ahci.1,bootindex=1
+```
+
+Keep the HDD attached: the ISO supplies the bootloader and kernel, while init
+mounts the FAT32 HDD for `/bin`, `/home` and `/etc`. The ISO is not a standalone
+live filesystem. Use HDD and ISO images from the same build.
+
+A bare `menios.iso` argument is interpreted as a hard disk, not a CD-ROM.
+`-drive` requires `file=PATH` and comma-separated options; `-drive menios.hdd`
+and `-drive -file menios.hdd` are invalid. Explicit `format=raw` also avoids
+QEMU's image-format probing warnings.
+
+If Limine shows `[config file not found]`, check that the selected boot image
+contains `limine.conf`. Older builds omitted it from the ISO even though HDD
+boot worked. Update and rebuild to regenerate the ISO, or use `make run`
+with the existing HDD. Rebuilding replaces guest files as described above.
+
 ## Userland Tools
 
 MeniOS ships with a growing collection of userland utilities in `/bin`:
