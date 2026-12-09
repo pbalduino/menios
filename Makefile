@@ -1327,6 +1327,15 @@ else
 endif
 
 .PHONY: test-vm-region
+.PHONY: vm-check-payload
+vm-check-payload: sdk
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(OUTPUT_DIR)
+	$(SDK_BIN_DIR)/menios-gcc test/user_vm_check.c -o $(OUTPUT_DIR)/vm_check.elf
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make vm-check-payload"
+endif
+
 test-vm-region:
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(BUILD_DIR)/test
@@ -1334,6 +1343,11 @@ ifeq ($(OS_NAME),linux)
 		test/test_vm_region.c test/unity.c src/kernel/user/vm_region.c \
 		-o $(BUILD_DIR)/test/test_vm_region
 	$(BUILD_DIR)/test/test_vm_region
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		-ffunction-sections -fdata-sections test/test_vm_lazy.c test/unity.c \
+		src/kernel/user/vm_region.c src/kernel/user/vm.c src/kernel/mem/kmmap.c \
+		-Wl,--gc-sections -o $(BUILD_DIR)/test/test_vm_lazy
+	$(BUILD_DIR)/test/test_vm_lazy
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-vm-region"
 endif

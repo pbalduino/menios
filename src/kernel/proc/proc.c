@@ -1416,7 +1416,8 @@ int proc_exec_image(proc_info_p proc,
                     stack_base_vaddr,
                     PROC_USER_STACK_SIZE,
                     VM_REGION_STACK,
-                    VM_REGION_FLAG_READ | VM_REGION_FLAG_WRITE | VM_REGION_FLAG_USER | VM_REGION_FLAG_GROW_DOWN)) {
+                    VM_REGION_FLAG_READ | VM_REGION_FLAG_WRITE | VM_REGION_FLAG_USER | VM_REGION_FLAG_GROW_DOWN |
+                    VM_REGION_FLAG_LAZY | VM_REGION_FLAG_GUARDED)) {
     serial_printf("proc_exec_image: vm_region_add stack failed\n");
     goto fail;
   }
@@ -1444,18 +1445,20 @@ int proc_exec_image(proc_info_p proc,
     virt_addr_t page_addr = stack_top - (virt_addr_t)((page + 1u) * PAGE_SIZE);
     if(!pmm_map_page_in_root(new_root, page_addr, phys, true, true)) {
       serial_printf("proc_exec_image: map stack page failed (page=%zu)\n", page);
+      pmm_free_pages(phys, 1);
+      stack_phys[page] = 0;
       goto fail_stack_map;
     }
     stack_pages_mapped++;
 
-    if(!proc_register_user_segment(staging, phys, 1)) {
-      serial_printf("proc_exec_image: register stack segment failed (page=%zu)\n", page);
+    if(!pmm_set_page_executable(new_root, page_addr, false)) {
+      serial_printf("proc_exec_image: stack execute protection failed (page=%zu)\n", page);
       goto fail_stack_map;
     }
 
     vm_region_note_mapping(stack_region, page_addr, PAGE_SIZE);
   }
-  SCHED_TRACE("proc_exec_image: stack segment registered (%zu pages)\n",
+  SCHED_TRACE("proc_exec_image: initial stack mapped (%zu pages)\n",
               stack_pages_mapped);
 
   uint64_t entry = 0;
@@ -1484,6 +1487,7 @@ int proc_exec_image(proc_info_p proc,
   memcpy(proc->user_segments,
          staging->user_segments,
          staging->user_segment_count * sizeof(proc_user_segment_t));
+  proc->vm_fault_stats = staging->vm_fault_stats;
   proc->vm_region_count = staging->vm_region_count;
   memcpy(proc->vm_regions,
          staging->vm_regions,
@@ -1564,7 +1568,6 @@ fail_stack_map:
     if(phys != 0) {
       virt_addr_t page_addr = stack_top - (virt_addr_t)((stack_pages_mapped + 1u) * PAGE_SIZE);
       pmm_unmap_page_in_root(new_root, page_addr);
-      pmm_free_pages(phys, 1);
     }
   }
   goto fail;
@@ -1831,7 +1834,7 @@ bool proc_user_touch_range(proc_info_p proc, virt_addr_t addr, size_t length, bo
     virt_addr_t address = addr + offset;
     vm_region_t* region = vm_region_find(proc, address);
     uint32_t access = write ? VM_REGION_FLAG_WRITE : VM_REGION_FLAG_READ;
-    if(region == NULL || region->type == VM_REGION_GUARD ||
+    if(region == NULL || vm_region_is_guard(region, address) ||
        !(region->flags & VM_REGION_FLAG_USER) || !(region->flags & access)) {
       return false;
     }
@@ -1848,8 +1851,12 @@ bool proc_user_touch_range(proc_info_p proc, virt_addr_t addr, size_t length, bo
     }
     size_t chunk = PAGE_SIZE - (address & (PAGE_SIZE - 1));
     size_t region_remaining = region->length - (address - region->base);
-    if(chunk > region_remaining) chunk = region_remaining;
-    if(chunk > length - offset) chunk = length - offset;
+    if(chunk > region_remaining) {
+      chunk = region_remaining;
+    }
+    if(chunk > length - offset) {
+      chunk = length - offset;
+    }
     offset += chunk;
   }
   return true;
@@ -1979,7 +1986,8 @@ void proc_create_user(proc_info_p proc, const char* name, const void* code_blob,
                     stack_base_vaddr,
                     PROC_USER_STACK_SIZE,
                     VM_REGION_STACK,
-                    VM_REGION_FLAG_READ | VM_REGION_FLAG_WRITE | VM_REGION_FLAG_USER | VM_REGION_FLAG_GROW_DOWN)) {
+                    VM_REGION_FLAG_READ | VM_REGION_FLAG_WRITE | VM_REGION_FLAG_USER | VM_REGION_FLAG_GROW_DOWN |
+                    VM_REGION_FLAG_LAZY | VM_REGION_FLAG_GUARDED)) {
     serial_printf("proc_create_user: failed to register stack region\n");
     halt();
   }
@@ -2001,10 +2009,9 @@ void proc_create_user(proc_info_p proc, const char* name, const void* code_blob,
       halt();
     }
 
-    if(!proc_register_user_segment(proc, phys, 1)) {
-      serial_printf("proc_create_user: failed to register stack segment phys=%lx\n", phys);
+    if(!pmm_set_page_executable(new_root, page_addr, false)) {
+      serial_printf("proc_create_user: failed to protect stack frame phys=%lx\n", phys);
       pmm_unmap_page_in_root(new_root, page_addr);
-      pmm_free_pages(phys, 1);
       halt();
     }
 

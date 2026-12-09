@@ -181,6 +181,12 @@ void idt_pf_isr_handler(idt_exception_p cpu_state) {
     handled = vm_region_handle_fault(current, cr2, info.present, info.write, info.user,
                                      info.instruction_fetch);
   }
+#if defined(CONFIG_DEBUG_VM_FAULT) && CONFIG_DEBUG_VM_FAULT
+  if(info.user) {
+    exception_log("vm_fault_entry: pid=%u addr=%lx rip=%lx handled=%s\n",
+                  current ? current->pid : 0u, cr2, fault_rip, handled ? "yes" : "no");
+  }
+#endif
 
   if(handled) {
     return;

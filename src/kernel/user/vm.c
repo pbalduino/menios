@@ -20,52 +20,19 @@ static virt_addr_t align_down(virt_addr_t addr) {
   return addr & ~((virt_addr_t)PAGE_SIZE - 1);
 }
 
-static bool map_pages(proc_info_p proc,
-                      virt_addr_t base,
-                      phys_addr_t phys,
-                      size_t page_count,
-                      bool writable,
-                      bool user,
-                      vm_region_t* region) {
-  for(size_t page = 0; page < page_count; page++) {
-    virt_addr_t vaddr = base + (page * PAGE_SIZE);
-    phys_addr_t paddr = phys + (page * PAGE_SIZE);
-    if(!pmm_map_page_in_root(proc->address_space_root, vaddr, paddr, writable, user)) {
-      for(size_t rollback = 0; rollback < page; rollback++) {
-        virt_addr_t r_vaddr = base + (rollback * PAGE_SIZE);
-        pmm_unmap_page_in_root(proc->address_space_root, r_vaddr);
-      }
-      return false;
-    }
-    if(region != NULL) {
-      vm_region_note_mapping(region, vaddr, PAGE_SIZE);
-    }
-    if(!proc_register_user_segment(proc, paddr, 1)) {
-      pmm_unmap_page_in_root(proc->address_space_root, vaddr);
-      for(size_t rollback = 0; rollback < page; rollback++) {
-        size_t idx = page - rollback - 1;
-        virt_addr_t r_vaddr = base + (idx * PAGE_SIZE);
-        phys_addr_t r_paddr = phys + (idx * PAGE_SIZE);
-        pmm_unmap_page_in_root(proc->address_space_root, r_vaddr);
-        proc_unregister_user_segment(proc, r_paddr, 1);
-      }
-      return false;
-    }
-  }
-
-  return true;
-}
-
 bool vm_range_overlaps(proc_info_p proc, virt_addr_t base, size_t length) {
   if(proc == NULL || length == 0) {
     return false;
   }
 
+  if(base > UINT64_MAX - length) {
+    return true;
+  }
   virt_addr_t end = base + length;
   for(size_t i = 0; i < proc->vm_region_count; i++) {
     vm_region_t* region = &proc->vm_regions[i];
-    virt_addr_t region_base = region->base;
-    virt_addr_t region_end = region->base + region->length;
+    virt_addr_t region_base = vm_region_reserved_base(region);
+    virt_addr_t region_end = vm_region_reserved_top(region);
     if(!(end <= region_base || base >= region_end)) {
       return true;
     }
@@ -74,41 +41,15 @@ bool vm_range_overlaps(proc_info_p proc, virt_addr_t base, size_t length) {
 }
 
 bool vm_map(proc_info_p proc, const vm_map_params_t* params) {
-  if(proc == NULL || params == NULL || params->length == 0) {
+  if(proc == NULL || params == NULL || params->length == 0 ||
+     params->length > SIZE_MAX - (PAGE_SIZE - 1) || (params->base & (PAGE_SIZE - 1)) != 0) {
     return false;
   }
-
   size_t length = page_align_up(params->length);
-  virt_addr_t base = align_down(params->base);
-
-  if(!vm_region_add(proc, base, length, params->type, params->flags)) {
-    serial_printf("vm_map: failed to register region\n");
+  if(params->base >= 0x0000800000000000ull || length > 0x0000800000000000ull - params->base) {
     return false;
   }
-
-  vm_region_t* region = vm_region_find(proc, base);
-  if(region == NULL) {
-    return false;
-  }
-
-  size_t pages = length / PAGE_SIZE;
-  bool writable = (params->flags & VM_REGION_FLAG_WRITE) != 0;
-  bool user = (params->flags & VM_REGION_FLAG_USER) != 0;
-
-  phys_addr_t phys = pmm_alloc_pages(pages);
-  if(phys == 0) {
-    serial_printf("vm_map: failed to allocate %zu pages\n", pages);
-    return false;
-  }
-
-  memset((void*)physical_to_virtual(phys), 0, pages * PAGE_SIZE);
-
-  if(!map_pages(proc, base, phys, pages, writable, user, region)) {
-    pmm_free_pages(phys, pages);
-    return false;
-  }
-
-  return true;
+  return vm_region_add(proc, params->base, length, params->type, params->flags | VM_REGION_FLAG_LAZY);
 }
 
 bool vm_map_physical(proc_info_p proc,
@@ -205,7 +146,7 @@ bool vm_unmap(proc_info_p proc, virt_addr_t base, size_t length) {
   virt_addr_t aligned_base = align_down(base);
 
   vm_region_t* region = vm_region_find(proc, aligned_base);
-  if(region == NULL) {
+  if(region == NULL || region->base != aligned_base || region->length != aligned_len) {
     return false;
   }
 

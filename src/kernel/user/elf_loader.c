@@ -4,6 +4,7 @@
 #include <kernel/pmm.h>
 #include <kernel/serial.h>
 #include <kernel/vm_region.h>
+#include <kernel/vm.h>
 #include <string.h>
 
 #define ELF_MAGIC0 0x7f
@@ -85,7 +86,7 @@ static bool elf_validate(const Elf64_Ehdr* hdr, size_t size) {
     return false;
   }
 
-  if(hdr->e_phoff + (hdr->e_phnum * sizeof(Elf64_Phdr)) > size) {
+  if(hdr->e_phoff > size || hdr->e_phnum > (size - hdr->e_phoff) / sizeof(Elf64_Phdr)) {
     serial_printf("ELF: program header table exceeds image size\n");
     return false;
   }
@@ -93,102 +94,68 @@ static bool elf_validate(const Elf64_Ehdr* hdr, size_t size) {
   return true;
 }
 
-static bool map_segment(proc_info_p proc,
-                        phys_addr_t root_phys,
-                        const uint8_t* image,
-                        size_t size,
-                        const Elf64_Phdr* phdr) {
-  if(phdr->p_memsz == 0) {
-    return true;
-  }
-
-  if(phdr->p_offset + phdr->p_filesz > size) {
-    serial_printf("ELF: segment exceeds image size\n");
+static bool reserve_segment(proc_info_p proc, vm_backing_t* backing,
+                            size_t size, const Elf64_Phdr* phdr) {
+  if(phdr->p_memsz == 0) { return phdr->p_filesz == 0; }
+  const virt_addr_t user_limit = 0x0000800000000000ull;
+  if(phdr->p_filesz > phdr->p_memsz || phdr->p_offset > size ||
+     phdr->p_filesz > size - phdr->p_offset || phdr->p_vaddr < PAGE_SIZE ||
+     phdr->p_vaddr >= user_limit || phdr->p_memsz > user_limit - phdr->p_vaddr) {
     return false;
   }
-
-  virt_addr_t aligned_vaddr = phdr->p_vaddr & ~((virt_addr_t)PAGE_SIZE - 1);
-  size_t offset_into_page = phdr->p_vaddr - aligned_vaddr;
-  size_t total_size = offset_into_page + phdr->p_memsz;
-  size_t total_pages = (total_size + PAGE_SIZE - 1) / PAGE_SIZE;
-
-  phys_addr_t phys = pmm_alloc_pages(total_pages);
-  if(phys == 0) {
-    serial_printf("ELF: unable to allocate physical pages for segment\n");
+  virt_addr_t base = phdr->p_vaddr & ~((virt_addr_t)PAGE_SIZE - 1);
+  size_t length = phdr->p_vaddr - base + phdr->p_memsz;
+  if(length > SIZE_MAX - (PAGE_SIZE - 1)) { return false; }
+  length = (length + PAGE_SIZE - 1) & ~((size_t)PAGE_SIZE - 1);
+  uint32_t flags = VM_REGION_FLAG_USER | VM_REGION_FLAG_LAZY;
+  if(phdr->p_flags & PF_R) { flags |= VM_REGION_FLAG_READ; }
+  if(phdr->p_flags & PF_W) { flags |= VM_REGION_FLAG_WRITE; }
+  if(phdr->p_flags & PF_X) { flags |= VM_REGION_FLAG_EXEC; }
+  vm_region_type_t type = (phdr->p_flags & PF_X) ? VM_REGION_TEXT :
+                         !(phdr->p_flags & PF_W) ? VM_REGION_RODATA :
+                         phdr->p_filesz == 0 ? VM_REGION_BSS : VM_REGION_DATA;
+  if(!vm_region_add(proc, base, length, type, flags)) { return false; }
+  vm_region_t* region = &proc->vm_regions[proc->vm_region_count - 1];
+  if(phdr->p_filesz != 0 &&
+     !vm_region_set_backing(region, backing, phdr->p_vaddr, phdr->p_offset, phdr->p_filesz)) {
+    proc->vm_region_count--;
     return false;
   }
-
-  if(!proc_register_user_segment(proc, phys, total_pages)) {
-    serial_printf("ELF: too many user segments\n");
-    pmm_free_pages(phys, total_pages);
-    return false;
-  }
-
-  uint8_t* dest = (uint8_t*)physical_to_virtual(phys);
-  memset(dest, 0, total_pages * PAGE_SIZE);
-  memcpy(dest + offset_into_page, image + phdr->p_offset, phdr->p_filesz);
-
-  bool writable = (phdr->p_flags & PF_W) != 0;
-  for(size_t page = 0; page < total_pages; page++) {
-    virt_addr_t page_vaddr = aligned_vaddr + (page * PAGE_SIZE);
-    phys_addr_t page_phys = phys + (page * PAGE_SIZE);
-    if(!pmm_map_page_in_root(root_phys, page_vaddr, page_phys, writable, true)) {
-      serial_printf("ELF: failed to map page at %lx\n", page_vaddr);
-      return false;
-    }
-  }
-
-  vm_region_type_t region_type = VM_REGION_DATA;
-  uint32_t region_flags = VM_REGION_FLAG_READ | VM_REGION_FLAG_USER;
-
-  if((phdr->p_flags & PF_X) != 0) {
-    region_type = VM_REGION_TEXT;
-    region_flags |= VM_REGION_FLAG_EXEC;
-  } else if((phdr->p_flags & PF_W) == 0) {
-    region_type = VM_REGION_RODATA;
-  }
-
-  if((phdr->p_flags & PF_W) != 0) {
-    region_flags |= VM_REGION_FLAG_WRITE;
-  }
-
-  vm_region_add(proc, phdr->p_vaddr, phdr->p_memsz, region_type, region_flags);
-  vm_region_t* region = vm_region_find(proc, phdr->p_vaddr);
-  if(region != NULL) {
-    vm_region_note_mapping(region, phdr->p_vaddr, phdr->p_memsz);
-  }
-
   return true;
 }
 
-bool elf64_load_image(proc_info_p proc, phys_addr_t root_phys, const void* image_ptr, size_t size, uint64_t* entry_out) {
-  if(image_ptr == NULL || size == 0) {
+bool elf64_load_image(proc_info_p proc, phys_addr_t root_phys, const void* image_ptr,
+                       size_t size, uint64_t* entry_out) {
+  if(proc == NULL || image_ptr == NULL || size == 0 || root_phys == 0 ||
+     root_phys != proc->address_space_root) {
     return false;
   }
-
-  const uint8_t* image = (const uint8_t*)image_ptr;
+  const uint8_t* image = image_ptr;
   const Elf64_Ehdr* hdr = (const Elf64_Ehdr*)image;
-
-  if(!elf_validate(hdr, size)) {
-    return false;
-  }
-
+  if(!elf_validate(hdr, size)) { return false; }
+  vm_backing_t* backing = vm_backing_create(image, size);
+  if(backing == NULL) { return false; }
+  size_t original_regions = proc->vm_region_count;
   const Elf64_Phdr* phdrs = (const Elf64_Phdr*)(image + hdr->e_phoff);
-
+  bool valid_entry = false;
   for(uint16_t i = 0; i < hdr->e_phnum; i++) {
     const Elf64_Phdr* ph = &phdrs[i];
-    if(ph->p_type != PT_LOAD) {
-      continue;
-    }
-
-    if(!map_segment(proc, root_phys, image, size, ph)) {
-      return false;
+    if(ph->p_type != PT_LOAD) { continue; }
+    if(!reserve_segment(proc, backing, size, ph)) { goto fail; }
+    if((ph->p_flags & PF_X) && hdr->e_entry >= ph->p_vaddr &&
+       hdr->e_entry - ph->p_vaddr < ph->p_memsz) {
+      valid_entry = true;
     }
   }
-
-  if(entry_out) {
-    *entry_out = hdr->e_entry;
-  }
-
+  if(!valid_entry) { goto fail; }
+  vm_backing_unref(backing);
+  if(entry_out) { *entry_out = hdr->e_entry; }
   return true;
+fail:
+  while(proc->vm_region_count > original_regions) {
+    vm_region_t* region = &proc->vm_regions[--proc->vm_region_count];
+    vm_backing_unref(region->backing);
+  }
+  vm_backing_unref(backing);
+  return false;
 }

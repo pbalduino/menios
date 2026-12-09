@@ -11,7 +11,9 @@ Regions marked `VM_REGION_FLAG_LAZY` reserve virtual addresses without requiring
 physical pages. Text, rodata, data, BSS, heap, stack, and private mmap regions use
 the same population path. A new frame is zeroed, optionally filled from an
 immutable backing snapshot, and mapped with the region's write/execute flags.
-NX support is required to populate non-executable lazy mappings. Shared-memory
+NX support is required to populate non-executable lazy mappings. Guarded
+reservations include an unmapped page before and after the payload; overlap
+checks preserve those margins through allocation, fork, and unmap. Shared-memory
 and device mappings retain their separate ownership rules.
 
 A backing snapshot records initialized bytes and their virtual placement. Bytes
@@ -19,7 +21,9 @@ before or after that span remain zero, including partial pages and BSS tails.
 Snapshots are reference-counted across fork; committed user frames are copied
 privately. The final region unmap releases the backing reference. This mechanism
 supports retained ELF images without filesystem I/O in an exception handler.
-VFS reads inside page faults and a shared file-page cache are not implemented.
+Regular-file mmap snapshots are read from the VFS before returning from mmap,
+using positional reads that preserve the descriptor offset. VFS reads inside
+page faults and a shared file-page cache are not implemented.
 
 `committed_base` and `committed_top` summarize the mapped span, while
 `committed_pages` counts populated pages. The page tables determine whether a
@@ -39,8 +43,8 @@ syscall buffer. Wrapped ranges and kernel addresses are rejected.
 Each process keeps `vm_fault_stats`: allocations by region type, guard hits,
 protection/invalid faults, and allocation failures. Build with
 `EXTRA_CFLAGS=-DCONFIG_DEBUG_VM_FAULT=1` to log address, access, region type and
-allocation/rejection decisions. Fatal faults also report PID and instruction
-pointer through the existing exception diagnostics.
+allocation/rejection decisions. The exception entry logs the faulting instruction
+pointer when tracing is enabled; fatal faults always include that information.
 
 The current process model has one execution context per address space. Concurrent
 threads sharing an address space will require VM locking and TLB shootdowns.

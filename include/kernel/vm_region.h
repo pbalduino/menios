@@ -26,6 +26,7 @@ typedef enum vm_region_type_t {
 #define VM_REGION_FLAG_GROW_DOWN  (1u << 4)
 #define VM_REGION_FLAG_GROW_UP    (1u << 5)
 #define VM_REGION_FLAG_LAZY       (1u << 6)
+#define VM_REGION_FLAG_GUARDED    (1u << 7)
 
 typedef struct vm_backing vm_backing_t;
 
@@ -53,6 +54,9 @@ typedef struct vm_region_t {
 
 // Immutable snapshots can be shared by fork; populated user pages stay private.
 vm_backing_t* vm_backing_create(const void* bytes, size_t length);
+struct file;
+vm_backing_t* vm_backing_from_file(struct file* file, size_t offset, size_t length,
+                                  size_t* data_length, int* error);
 void vm_backing_ref(vm_backing_t* backing);
 void vm_backing_unref(vm_backing_t* backing);
 bool vm_region_set_backing(vm_region_t* region, vm_backing_t* backing,
@@ -65,6 +69,10 @@ bool vm_region_add(proc_info_p proc,
                    size_t length,
                    vm_region_type_t type,
                    uint32_t flags);
+
+virt_addr_t vm_region_reserved_base(const vm_region_t* region);
+virt_addr_t vm_region_reserved_top(const vm_region_t* region);
+bool vm_region_is_guard(const vm_region_t* region, virt_addr_t address);
 
 vm_region_t* vm_region_find(proc_info_p proc, virt_addr_t address);
 

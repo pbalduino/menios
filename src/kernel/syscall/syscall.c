@@ -1125,7 +1125,7 @@ static uint64_t syscall_mmap_handler(syscall_frame_t* frame) {
   int fd = (int)frame->r8;
   off_t offset = (off_t)frame->r9;
 
-  if((flags & MAP_ANON) != 0 || fd < 0) {
+  if((flags & (MAP_ANON | MAP_PRIVATE)) != 0 || fd < 0) {
     void* result = kmmap(addr, length, prot, flags, fd, offset);
     if(result == MAP_FAILED) {
       int err = current ? current->err_no : ENOMEM;

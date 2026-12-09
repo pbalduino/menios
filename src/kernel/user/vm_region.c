@@ -1,5 +1,7 @@
 #include <kernel/vm_region.h>
 #include <kernel/heap.h>
+#include <kernel/file.h>
+#include <errno.h>
 #include <kernel/pmm.h>
 #include <kernel/proc.h>
 #include <kernel/serial.h>
@@ -25,6 +27,47 @@ vm_backing_t* vm_backing_create(const void* bytes, size_t length) {
     backing->length = length;
     memcpy(backing->bytes, bytes, length);
   }
+  return backing;
+}
+
+vm_backing_t* vm_backing_from_file(file_t* file, size_t offset, size_t length,
+                                  size_t* data_length, int* error) {
+  *error = EINVAL;
+  if(file == NULL) { *error = EBADF; return NULL; }
+  if(length == 0) { return NULL; }
+  if(!(file->mode & FILE_MODE_READ)) { *error = EACCES; return NULL; }
+  if(file->ops == NULL || file->ops->stat == NULL || file->ops->read_at == NULL) {
+    *error = ENOSYS;
+    return NULL;
+  }
+  struct stat st;
+  int rc = file->ops->stat(file, &st);
+  if(rc < 0) { *error = -rc; return NULL; }
+  if(!S_ISREG(st.st_mode) || st.st_size < 0 || offset >= (size_t)st.st_size) { return NULL; }
+  size_t available = (size_t)st.st_size - offset;
+  // Whole pages beyond EOF are unsupported; only the final partial page is zero-filled.
+  if(available > SIZE_MAX - (PAGE_SIZE - 1) ||
+     length > ((available + PAGE_SIZE - 1) & ~((size_t)PAGE_SIZE - 1))) {
+    return NULL;
+  }
+  size_t bytes = length < available ? length : available;
+  if(bytes > SIZE_MAX - sizeof(vm_backing_t)) { return NULL; }
+  vm_backing_t* backing = kmalloc(sizeof(*backing) + bytes);
+  if(backing == NULL) { *error = ENOMEM; return NULL; }
+  backing->refs = 1;
+  backing->length = bytes;
+  size_t done = 0;
+  while(done < bytes) {
+    int64_t got = file->ops->read_at(file, backing->bytes + done, bytes - done, offset + done);
+    if(got <= 0 || (uint64_t)got > bytes - done) {
+      *error = got < 0 ? (int)-got : EIO;
+      kfree(backing);
+      return NULL;
+    }
+    done += (size_t)got;
+  }
+  *data_length = bytes;
+  *error = 0;
   return backing;
 }
 
@@ -58,15 +101,31 @@ bool vm_region_set_backing(vm_region_t* region, vm_backing_t* backing,
   return true;
 }
 
+virt_addr_t vm_region_reserved_base(const vm_region_t* region) {
+  return region->base - ((region->flags & VM_REGION_FLAG_GUARDED) ? PAGE_SIZE : 0);
+}
+
+virt_addr_t vm_region_reserved_top(const vm_region_t* region) {
+  return region->base + region->length + ((region->flags & VM_REGION_FLAG_GUARDED) ? PAGE_SIZE : 0);
+}
+
+bool vm_region_is_guard(const vm_region_t* region, virt_addr_t address) {
+  return region->type == VM_REGION_GUARD || address < region->base || address - region->base >= region->length;
+}
+
 bool vm_region_add(proc_info_p proc, virt_addr_t base, size_t length,
                    vm_region_type_t type, uint32_t flags) {
   if(proc == NULL || length == 0 || base > UINT64_MAX - length ||
      (unsigned)type >= VM_REGION_TYPE_COUNT || proc->vm_region_count >= PROC_MAX_VM_REGIONS) {
     return false;
   }
+  size_t guard = (flags & VM_REGION_FLAG_GUARDED) ? PAGE_SIZE : 0;
+  if(base < guard || base + length > UINT64_MAX - guard) {
+    return false;
+  }
   for(size_t i = 0; i < proc->vm_region_count; i++) {
     const vm_region_t* other = &proc->vm_regions[i];
-    if(base < other->base + other->length && other->base < base + length) {
+    if(base - guard < vm_region_reserved_top(other) && vm_region_reserved_base(other) < base + length + guard) {
       return false;
     }
   }
@@ -87,7 +146,7 @@ vm_region_t* vm_region_find(proc_info_p proc, virt_addr_t address) {
   }
   for(size_t i = 0; i < proc->vm_region_count; i++) {
     vm_region_t* region = &proc->vm_regions[i];
-    if(address >= region->base && address - region->base < region->length) {
+    if(address >= vm_region_reserved_base(region) && address < vm_region_reserved_top(region)) {
       return region;
     }
   }
@@ -130,7 +189,7 @@ bool vm_region_handle_fault(proc_info_p proc, virt_addr_t address,
     trace_fault(proc, region, address, write, execute, "invalid");
     return false;
   }
-  if(region->type == VM_REGION_GUARD) {
+  if(vm_region_is_guard(region, address)) {
     proc->vm_fault_stats.guard_hits++;
     trace_fault(proc, region, address, write, execute, "guard");
     return false;

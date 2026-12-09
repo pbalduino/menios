@@ -637,6 +637,17 @@ static int64_t vfs_file_read_impl(file_t* file, void* buffer, size_t length) {
   return (int64_t)to_copy;
 }
 
+static int64_t vfs_file_read_impl_at(file_t* file, void* buffer, size_t length, size_t offset) {
+  if(file == NULL || file->private_data == NULL) {
+    return -EINVAL;
+  }
+  vfs_file_buffer_t state = *(vfs_file_buffer_t*)file->private_data;
+  state.offset = offset;
+  file_t view = *file;
+  view.private_data = &state;
+  return vfs_file_read_impl(&view, buffer, length);
+}
+
 static int64_t vfs_file_write_impl(file_t* file, const void* buffer, size_t length) {
   if(file == NULL || buffer == NULL) {
     return -EINVAL;
@@ -897,6 +908,7 @@ static int64_t vfs_file_seek_impl(file_t* file, int64_t offset, int whence) {
 
 static const file_ops_t vfs_file_ops = {
   .read = vfs_file_read_impl,
+  .read_at = vfs_file_read_impl_at,
   .write = vfs_file_write_impl,
   .close = vfs_file_close_impl,
   .seek = vfs_file_seek_impl,

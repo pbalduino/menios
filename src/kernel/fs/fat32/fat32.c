@@ -3624,6 +3624,17 @@ static int64_t fat32_stream_read(file_t* file, void* buffer, size_t length) {
   return (int64_t)bytes;
 }
 
+static int64_t fat32_stream_read_at(file_t* file, void* buffer, size_t length, size_t offset) {
+  if(file == NULL || file->private_data == NULL) {
+    return -EINVAL;
+  }
+  fat32_stream_t state = *(fat32_stream_t*)file->private_data;
+  state.position = offset;
+  file_t view = *file;
+  view.private_data = &state;
+  return fat32_stream_read(&view, buffer, length);
+}
+
 static int64_t fat32_stream_write(file_t* file, const void* buffer, size_t length) {
   if(file == NULL || buffer == NULL) {
     return -EINVAL;
@@ -3774,6 +3785,7 @@ static int fat32_stream_close(file_t* file) {
 
 static const file_ops_t fat32_stream_file_ops = {
   .read = fat32_stream_read,
+  .read_at = fat32_stream_read_at,
   .write = fat32_stream_write,
   .close = fat32_stream_close,
   .seek = fat32_stream_seek,

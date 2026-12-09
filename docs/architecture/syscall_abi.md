@@ -95,11 +95,15 @@ promise.  Below is a summary of the calls that ship in meniOS v0.1.0.
 
 - **`SYS_MMAP` (9)** —
   `void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset);`
-  Currently limited to `MAP_ANONYMOUS | MAP_PRIVATE` mappings.  File-backed
-  mappings and `MAP_FIXED` are not yet supported.  Memory is allocated in page
-  sized chunks and aligned to the userland mmap window.
+  Anonymous private mappings reserve guarded virtual ranges and allocate zeroed
+  pages on first access. Regular files support `MAP_PRIVATE` snapshots on FAT32
+  and tmpfs; the descriptor offset is preserved and private writes are not saved
+  to disk. Existing `MAP_SHARED` device mappings use their driver callback.
+  `MAP_FIXED`, shared regular-file mappings, and pages wholly beyond EOF remain
+  unsupported. See [Per-Process Virtual Memory](per_process_vm.md).
 - **`SYS_MUNMAP` (11)** — `int munmap(void *addr, size_t length);`
-  Unmaps a region previously returned by `mmap`.
+  Unmaps a whole region previously returned by `mmap`, including its guard
+  reservation. Only committed frames are released; partial unmap is unsupported.
 - **`SYS_SHMGET` (74)** / **`SYS_SHMAT` (75)** / **`SYS_SHMDT` (76)** /
   **`SYS_SHMCTL` (77)** — System V shared memory primitives.  `SHM_REMAP` is
   rejected, and only `IPC_RMID`/`IPC_STAT` are implemented in `shmctl`.

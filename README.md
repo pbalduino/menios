@@ -32,6 +32,9 @@
 
 An `x86_64-elf` cross-compiler is preferred; the build falls back to the host compiler when unavailable.
 
+The guest CPU must support x86-64 with NX (execute-disable) for protected user pages.
+The default QEMU CPU provides this capability.
+
 ### Build & Run
 
 ```bash

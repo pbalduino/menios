@@ -580,6 +580,17 @@ static int64_t tmpfs_read_impl(file_t* file, void* buffer, size_t length) {
   return (int64_t)to_copy;
 }
 
+static int64_t tmpfs_read_impl_at(file_t* file, void* buffer, size_t length, size_t offset) {
+  if(file == NULL || file->private_data == NULL) {
+    return -EINVAL;
+  }
+  tmpfs_file_state_t state = *(tmpfs_file_state_t*)file->private_data;
+  state.offset = offset;
+  file_t view = *file;
+  view.private_data = &state;
+  return tmpfs_read_impl(&view, buffer, length);
+}
+
 static bool tmpfs_reserve(tmpfs_node_t* node, size_t new_capacity) {
   if(new_capacity <= node->capacity) {
     return true;
@@ -681,6 +692,7 @@ static int64_t tmpfs_seek_impl(file_t* file, int64_t offset, int whence) {
 
 static const file_ops_t tmpfs_file_ops = {
   .read = tmpfs_read_impl,
+  .read_at = tmpfs_read_impl_at,
   .write = tmpfs_write_impl,
   .close = tmpfs_close,
   .seek = tmpfs_seek_impl,

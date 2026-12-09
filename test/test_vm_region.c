@@ -24,17 +24,17 @@ static bool executable;
 
 void* kmalloc(size_t length) {
   void* p = malloc(length);
-  if(p) backing_allocations++;
+  if(p) { backing_allocations++; }
   return p;
 }
 void kfree(void* p) {
-  if(p) backing_allocations--;
+  if(p) { backing_allocations--; }
   free(p);
 }
 bool pmm_get_mapping(phys_addr_t root, virt_addr_t address, phys_addr_t* out, bool* w, bool* u) {
   (void)root; (void)w; (void)u;
-  if(!mapped || address != mapped_address) return false;
-  if(out) *out = frame;
+  if(!mapped || address != mapped_address) { return false; }
+  if(out) { *out = frame; }
   return true;
 }
 bool pmm_set_page_executable(phys_addr_t root, virt_addr_t address, bool value) {
@@ -67,7 +67,7 @@ bool pmm_map_page_in_root(phys_addr_t root, virt_addr_t address, phys_addr_t phy
   TEST_ASSERT_EQUAL_UINT64(base + PAGE_SIZE, address);
   TEST_ASSERT_EQUAL(expected_writable, writable);
   TEST_ASSERT_TRUE(user);
-  if(expected_zero) TEST_ASSERT_EACH_EQUAL_UINT8(0, page, sizeof(page));
+  if(expected_zero) { TEST_ASSERT_EACH_EQUAL_UINT8(0, page, sizeof(page)); }
   mapped_address = address;
   mapped = mapping_succeeds;
   return mapping_succeeds;
