@@ -12,7 +12,7 @@ app/          # User programs built into the image (e.g. mosh, moe, ls, netctl)
 build/        # Generated artifacts (kernel, userland binaries, disk images)
 docs/         # Architecture notes, roadmaps, design discussions
 include/      # Public headers exported to kernel and userland
-src/          # Kernel and shared libc sources
+src/          # Kernel, embedded user programs, and shared libc sources
 lib/lwip/     # Pinned TCP engine used by the network subsystem
 test/         # Unity-based host tests and stubs
 user/         # libc implementation and runtime support objects
@@ -68,13 +68,22 @@ When introducing new modules add headers alongside existing ones so callers can
 
 ## Userland & Runtime
 
-Userland support code is split between:
+Place new standalone user programs in `app/`, user-mode libc code in
+`user/libc/`, and startup code in `user/crt/`. Shared libc helpers, socket
+wrappers and the DNS resolver live in `src/libc/`.
 
-- `user/libc/` – User-mode entry glue, stdio shims, and libc-facing helpers.
-- `user/crt/` – Startup/termination objects linked into every program.
-- `app/` – Standalone programs that are installed into `/bin` at build time.
-- `src/kernel/user/` – Boot-time userland payloads (`init`, `user_demo`) and loaders.
-- `src/libc/` – Shared libc helpers, socket wrappers and the DNS resolver.
+`src/usermode/` holds the sources for the two user programs embedded in the
+kernel image. Their launchers run in the kernel alongside the ELF loader
+in `src/kernel/user/`.
+
+| Program | User program source | Kernel launcher |
+|---------|---------------------|-----------------|
+| `init` | [src/usermode/init.c](../../src/usermode/init.c) | [src/kernel/user/init.c](../../src/kernel/user/init.c) |
+| `user_demo` | [src/usermode/user_demo.S](../../src/usermode/user_demo.S) | [src/kernel/user/user_demo.c](../../src/kernel/user/user_demo.c) |
+
+The `$(INIT_ELF)` and `$(USER_ELF)` rules link the programs as separate ELFs.
+The `$(INIT_ELF_OBJ)` and `$(USER_ELF_OBJ)` rules wrap those ELFs in objects
+linked into the kernel. [Makefile](../../Makefile)
 
 `app/moe/` separates bounded text-buffer operations, escape-key decoding,
 verified file saves and console rendering. `app/ls/` owns display ordering;
