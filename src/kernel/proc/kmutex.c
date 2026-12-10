@@ -28,8 +28,7 @@ int kmutex_init_recursive(kmutex_t* m) {
 
 static void acquired(kmutex_t* m, proc_info_p task, uint64_t now) {
   m->owner = task;
-  m->depth = 1;
-  m->acquired_us = now;
+  if(m->profile_hold_time) { m->acquired_us = now; }
   ++m->stats.acquisitions;
 }
 
@@ -65,41 +64,47 @@ static void unlink_waiter(kmutex_t* m, kmutex_wait_node_t* w) {
   }
 }
 
+static int wait_locked(kmutex_t* m, uint64_t flags, bool timed, uint64_t ms, bool interruptible) {
+  int err = 0;
+  uint64_t now = unix_time_us();
+  uint64_t deadline = !timed ? 0 : ms > (UINT64_MAX - now) / 1000 ? UINT64_MAX : now + ms * 1000;
+  kmutex_wait_node_t w = {.proc = current, .deadline = deadline, .interruptible = interruptible};
+  enqueue(m, &w);
+  while(!w.result && !(err = stop_waiting(&w, unix_time_us()))) {
+    proc_park_mutex(deadline);
+    spinlock_unlock(&m->lock);
+    interrupts_restore(flags);
+    enable_interrupts();
+    while(current->state == PROC_STATE_WAITING || current->state == PROC_STATE_SLEEPING) {
+      __asm__ volatile("hlt");
+    }
+    // Restore the caller's original interrupt state when leaving this operation.
+    (void)interrupts_save_disable();
+    spinlock_lock(&m->lock);
+  }
+  if(!w.result) { unlink_waiter(m, &w); proc_update_donations(); }
+  else { err = w.result == 1 ? 0 : w.result; }
+  if(err == EINTR) { ++m->stats.interruptions; }
+  if(err == ETIMEDOUT) { ++m->stats.timeouts; }
+  uint64_t elapsed = (uint64_t)unix_time_us() - now;
+  m->stats.total_wait_us += elapsed;
+  if(elapsed > m->stats.max_wait_us) { m->stats.max_wait_us = elapsed; }
+  return err;
+}
+
 static int take(kmutex_t* m, bool try_only, bool timed, uint64_t ms, bool interruptible) {
   if(!m || !current) { return finish(EINVAL); }
   uint64_t flags = interrupts_save_disable();
   spinlock_lock(&m->lock);
-  uint64_t now = unix_time_us();
   int err = 0;
-  if(!m->owner) { acquired(m, current, now); }
+  if(!m->owner) { acquired(m, current, m->profile_hold_time ? unix_time_us() : 0); }
   else if(m->owner == current && m->recursive) {
     if(m->depth == UINT_MAX) { err = EAGAIN; } else { ++m->depth; }
   } else if(try_only) { err = EBUSY; }
   else if(proc_wait_cycle(current, m->owner)) { ++m->stats.deadlocks; err = EDEADLK; }
   else if(timed && !ms) { ++m->stats.timeouts; err = ETIMEDOUT; }
   else {
-    uint64_t deadline = !timed ? 0 : ms > (UINT64_MAX - now) / 1000 ? UINT64_MAX : now + ms * 1000;
-    kmutex_wait_node_t w = {.proc = current, .deadline = deadline, .interruptible = interruptible};
-    enqueue(m, &w);
-    while(!w.result && !(err = stop_waiting(&w, unix_time_us()))) {
-      proc_park_mutex(deadline);
-      spinlock_unlock(&m->lock);
-      interrupts_restore(flags);
-      enable_interrupts();
-      while(current->state == PROC_STATE_WAITING || current->state == PROC_STATE_SLEEPING) {
-        __asm__ volatile("hlt");
-      }
-      // Restore the caller's original interrupt state when leaving this operation.
-      (void)interrupts_save_disable();
-      spinlock_lock(&m->lock);
-    }
-    if(!w.result) { unlink_waiter(m, &w); proc_update_donations(); }
-    else { err = w.result == 1 ? 0 : w.result; }
-    if(err == EINTR) { ++m->stats.interruptions; }
-    if(err == ETIMEDOUT) { ++m->stats.timeouts; }
-    uint64_t elapsed = (uint64_t)unix_time_us() - now;
-    m->stats.total_wait_us += elapsed;
-    if(elapsed > m->stats.max_wait_us) { m->stats.max_wait_us = elapsed; }
+    err = wait_locked(m, flags, timed, ms, interruptible);
   }
   spinlock_unlock(&m->lock);
   interrupts_restore(flags);
@@ -112,38 +117,44 @@ int kmutex_lock_timeout(kmutex_t* m, uint64_t ms) { return take(m, false, true, 
 int kmutex_lock_interruptible(kmutex_t* m) { return take(m, false, false, 0, true); }
 int kmutex_lock_timeout_interruptible(kmutex_t* m, uint64_t ms) { return take(m, false, true, ms, true); }
 
+static void handoff(kmutex_t* m, uint64_t now) {
+  kmutex_wait_node_t* best = NULL;
+  for(kmutex_wait_node_t* w = m->waiters_head; w; ) {
+    kmutex_wait_node_t* next = w->next;
+    int reason = stop_waiting(w, now);
+    if(reason || w->proc->thread_finished || w->proc->state == PROC_STATE_TERMINATED) {
+      unlink_waiter(m, w);
+      w->result = reason ? reason : EINTR;
+      proc_mark_ready(w->proc);
+    } else if(!best || w->proc->priority > best->proc->priority) { best = w; }
+    w = next;
+  }
+  if(best) {
+    unlink_waiter(m, best);
+    acquired(m, best->proc, now);
+    best->result = 1;
+    for(kmutex_wait_node_t* w = m->waiters_head; w; w = w->next) { w->proc->wait_owner = best->proc; }
+    proc_mark_ready(best->proc);
+  }
+  proc_update_donations();
+}
+
 int kmutex_unlock(kmutex_t* m) {
   if(!m || !current) { return finish(EINVAL); }
   uint64_t flags = interrupts_save_disable();
   spinlock_lock(&m->lock);
   int err = 0;
   if(m->owner != current) { err = EPERM; }
-  else if(--m->depth == 0) {
-    uint64_t now = unix_time_us();
-    uint64_t held = now - m->acquired_us;
-    m->stats.total_hold_us += held;
-    if(held > m->stats.max_hold_us) { m->stats.max_hold_us = held; }
+  else if(m->depth) { --m->depth; }
+  else {
+    uint64_t now = (m->waiters_head || m->profile_hold_time) ? unix_time_us() : 0;
+    if(m->profile_hold_time) {
+      uint64_t held = now - m->acquired_us;
+      m->stats.total_hold_us += held;
+      if(held > m->stats.max_hold_us) { m->stats.max_hold_us = held; }
+    }
     m->owner = NULL;
-    bool had_waiters = m->waiters_head != NULL;
-    kmutex_wait_node_t* best = NULL;
-    for(kmutex_wait_node_t* w = m->waiters_head; w; ) {
-      kmutex_wait_node_t* next = w->next;
-      int reason = stop_waiting(w, now);
-      if(reason || w->proc->thread_finished || w->proc->state == PROC_STATE_TERMINATED) {
-        unlink_waiter(m, w);
-        w->result = reason ? reason : EINTR;
-        proc_mark_ready(w->proc);
-      } else if(!best || w->proc->priority > best->proc->priority) { best = w; }
-      w = next;
-    }
-    if(best) {
-      unlink_waiter(m, best);
-      acquired(m, best->proc, now);
-      best->result = 1;
-      for(kmutex_wait_node_t* w = m->waiters_head; w; w = w->next) { w->proc->wait_owner = best->proc; }
-      proc_mark_ready(best->proc);
-    }
-    if(had_waiters) { proc_update_donations(); }
+    if(m->waiters_head) { handoff(m, now); }
   }
   spinlock_unlock(&m->lock);
   interrupts_restore(flags);

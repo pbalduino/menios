@@ -19,8 +19,8 @@ typedef struct kmutex_t {
   struct proc_info_t* owner;
   kmutex_wait_node_t* waiters_head;
   kmutex_wait_node_t* waiters_tail;
-  bool recursive;
-  unsigned depth;
+  bool recursive, profile_hold_time;
+  unsigned depth; // Additional acquisitions by a recursive owner.
   uint64_t acquired_us;
   kmutex_stats_t stats;
 } kmutex_t;
@@ -29,6 +29,8 @@ static inline void kmutex_init(kmutex_t* mutex) {
   *mutex = (kmutex_t){0};
   spinlock_init(&mutex->lock);
 }
+// Enable before publishing the mutex to other tasks.
+static inline void kmutex_profile_hold_time(kmutex_t* mutex) { mutex->profile_hold_time = true; }
 int kmutex_init_recursive(kmutex_t* mutex);
 int kmutex_lock(kmutex_t* mutex);
 bool kmutex_trylock(kmutex_t* mutex);

@@ -173,7 +173,18 @@ tries an immediate acquisition. Timed waiters use the scheduler sleep queue.
 `-EINTR` for pending deliverable signals. A granted handoff wins the race
 with a later interrupt. `kmutex_init_recursive` enables nested acquisition
 by the owner; ordinary self-lock and wait cycles return `-EDEADLK`.
-`kmutex_get_stats` snapshots queue depth, contention and wait/hold times.
+`kmutex_get_stats` snapshots queue depth, contention and time spent waiting.
+Enable hold-time sampling with `kmutex_profile_hold_time` after initialization,
+before sharing the lock. An uncontended acquire/release otherwise reads no clock.
+
+Timeout expiry is checked by the scheduler on timer interrupts. A single-vCPU
+QEMU probe during boot with the periodic LAPIC timer requested a 2 ms mutex
+wait five times. All returned ETIMEDOUT, after 171–226 ms measured from the
+guest TSC. This misses the 1 ms accuracy target in #100. Calibrated timer
+interrupts and sleep accuracy are tracked in #101. In a Linux x86-64 host
+microbenchmark (300,000 uncontended acquire/release pairs, median of seven
+runs), opt-in hold timing reduced the default path from approximately 81 ms
+to 2.7 ms, compared with 2.4 ms before the advanced mutex implementation.
 
 ## Kernel thread-local data
 

@@ -116,8 +116,9 @@ bool fb_release_owner(uint32_t pid) {
 
 void shm_region_decrement_attachments(shm_region_t* region) { (void)region; }
 void shm_region_unref(shm_region_t* region) { (void)region; }
+static unsigned clock_reads;
 static useconds_t test_us;
-useconds_t unix_time_us(void) { return 10000 + test_us; }
+useconds_t unix_time_us(void) { ++clock_reads; return 10000 + test_us; }
 bool proc_signal_has_unblocked(proc_info_p p) { return p->signal_pending != 0; }
 int proc_signal_send(proc_info_p proc, int signo) { signaled_process=proc; signaled_number=signo; return 0; }
 proc_signal_delivery_t proc_signal_handle_pending(proc_info_p proc, cpu_state_p frame) {
@@ -721,6 +722,55 @@ void test_thread_lookup_is_scoped_to_the_callers_process(void) {
   TEST_ASSERT_NULL(proc_find_by_pid(8));
 }
 
+static void test_uncontended_mutex_only_samples_hold_time_when_requested(void) {
+  kmutex_t m;
+  kmutex_init(&m);
+  current = &first;
+  unsigned before = clock_reads;
+  TEST_ASSERT_EQUAL_INT(0, kmutex_lock(&m));
+  TEST_ASSERT_EQUAL_INT(0, kmutex_unlock(&m));
+  TEST_ASSERT_EQUAL_UINT(before, clock_reads);
+  kmutex_profile_hold_time(&m);
+  TEST_ASSERT_TRUE(kmutex_trylock(&m));
+  test_us += 37;
+  TEST_ASSERT_EQUAL_INT(0, kmutex_unlock(&m));
+  kmutex_stats_t stats;
+  TEST_ASSERT_EQUAL_INT(0, kmutex_get_stats(&m,&stats));
+  TEST_ASSERT_EQUAL_UINT64(37, stats.total_hold_us);
+  TEST_ASSERT_EQUAL_UINT64(37, stats.max_hold_us);
+  TEST_ASSERT_EQUAL_UINT64(2, stats.acquisitions);
+}
+
+static void test_mutex_handoff_prefers_effective_priority_then_fifo(void) {
+  kmutex_t mutex;
+  kmutex_init(&mutex);
+  proc_info_t tasks[3] = {0};
+  kmutex_wait_node_t waiters[3] = {0};
+  current = &first;
+  procs[1] = current;
+  proc_set_priority(current, PROC_PRIO_LOW);
+  TEST_ASSERT_EQUAL_INT(0, kmutex_lock(&mutex));
+  for(unsigned i = 0; i < 3; ++i) {
+    procs[i + 2] = &tasks[i];
+    proc_set_priority(&tasks[i], i ? PROC_PRIO_HIGH : PROC_PRIO_NORMAL);
+    tasks[i].state = PROC_STATE_WAITING;
+    waiters[i].proc = &tasks[i];
+    enqueue(&mutex, &waiters[i]);
+  }
+  TEST_ASSERT_EQUAL_UINT(PROC_PRIO_HIGH, current->priority);
+  const unsigned expected[] = {1, 2, 0};
+  for(unsigned i = 0; i < 3; ++i) {
+    TEST_ASSERT_EQUAL_INT(0, kmutex_unlock(&mutex));
+    TEST_ASSERT_EQUAL_UINT(current->base_priority, current->priority);
+    TEST_ASSERT_EQUAL_PTR(&tasks[expected[i]], mutex.owner);
+    current = ready_queue_pop_highest();
+    TEST_ASSERT_EQUAL_PTR(mutex.owner, current);
+    current->state = PROC_STATE_RUNNING;
+  }
+  TEST_ASSERT_EQUAL_INT(0, kmutex_unlock(&mutex));
+  TEST_ASSERT_NULL(mutex.owner);
+}
+
 static void expire_mutex(void) {
   test_us += 2000;
   scheduler_wake_sleepers(unix_time_us());
@@ -731,6 +781,7 @@ static void expire_mutex(void) {
 static void test_mutex_deadline_recursion_and_signal_cleanup(void) {
   kmutex_t m;
   kmutex_init_recursive(&m);
+  kmutex_profile_hold_time(&m);
   current = &second;
   TEST_ASSERT_EQUAL_INT(0, kmutex_lock(&m));
   TEST_ASSERT_EQUAL_INT(0, kmutex_lock(&m));
@@ -780,6 +831,8 @@ static void test_kernel_tls_isolation_generation_and_cleanup(void) {
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_kernel_tls_isolation_generation_and_cleanup);
+  RUN_TEST(test_mutex_handoff_prefers_effective_priority_then_fifo);
+  RUN_TEST(test_uncontended_mutex_only_samples_hold_time_when_requested);
   RUN_TEST(test_mutex_deadline_recursion_and_signal_cleanup);
   RUN_TEST(test_transitive_priority_donation_restores_ready_queue);
   RUN_TEST(test_task_table_full_preserves_registered_tasks);
