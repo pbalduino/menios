@@ -229,3 +229,20 @@ copies that template into disjoint slots before publishing any AP entry point.
 `per_cpu(name, index)` and `this_cpu(name)` select a copy. Logical identity
 comes from the limit of a CPU-local GDT data descriptor via LSL. This leaves
 user FS and syscall GS state available to their existing consumers.
+
+### Kernel threads on secondary CPUs
+
+`kthread_create_on(thread, cpu, priority, name, entry, argument)` creates a
+joinable kernel thread with its own kernel stack, task identity and TLS. Use a
+logical AP index for affinity or `KTHREAD_CPU_ANY` for placement across online
+APs. An unavailable destination returns ENODEV. The existing `kthread_create`
+continues to place a task on the BSP and supports the full kernel blocking API.
+
+Each AP dispatches its highest-priority runnable thread and rotates equal
+priorities. An idle AP can steal an unbound thread from another AP's ready
+queue. A directed IPI wakes the destination. Local LAPIC ticks preempt compute
+threads and wake timed sleepers. Idle CPUs mask their periodic timer when
+their sleep and ready lists are empty. A retiring task publishes completion
+after switching off its stack, so a joiner can reclaim it. Use `kthread_yield`,
+`ksleep`, TLS and IRQ-safe locks in AP threads. User address spaces and blocking
+operations that use the process-wide wait lists are still scheduled on the BSP.

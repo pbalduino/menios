@@ -145,6 +145,9 @@ KERNEL_SRC = $(LWIP_SOURCES) \
 	src/kernel/proc/krwlock.c \
 	src/kernel/proc/ksemaphore.c \
 	src/kernel/proc/kthread.c \
+	src/kernel/proc/current.c \
+	src/kernel/proc/smp_scheduler.c \
+	src/kernel/proc/smp_selftest.c \
 	src/kernel/proc/tls.c \
 	src/kernel/proc/proc.c \
 	src/kernel/proc/signal.c \
@@ -578,8 +581,8 @@ sdk: docker $(SDK_LIB) $(SDK_LIB_DIR)/libpthread.a $(SDK_STARTUP) $(SDK_LINKER_S
 $(BUILD_DIR)/.timer-selftest-config: timer-selftest-config
 	@mkdir -p $(BUILD_DIR)
 	@printf '%s\n' '$(TIMER_SELFTEST)' | cmp -s - $@ || printf '%s\n' '$(TIMER_SELFTEST)' > $@
-src/kernel/timer/selftest.o: $(BUILD_DIR)/.timer-selftest-config
-src/kernel/timer/selftest.o: override CFLAGS += $(if $(filter 1,$(TIMER_SELFTEST)),-DMENIOS_TIMER_SELFTEST,)
+src/kernel/proc/smp_selftest.o src/kernel/timer/selftest.o: $(BUILD_DIR)/.timer-selftest-config
+src/kernel/proc/smp_selftest.o src/kernel/timer/selftest.o: override CFLAGS += $(if $(filter 1,$(TIMER_SELFTEST)),-DMENIOS_TIMER_SELFTEST,)
 
 .PHONY: net-selftest-config
 $(BUILD_DIR)/.net-selftest-config: net-selftest-config

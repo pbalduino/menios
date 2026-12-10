@@ -282,6 +282,10 @@ static inline uint64_t proc_kernel_stack_top(proc_info_p proc) {
 extern proc_info_t kernel_process_info;
 extern proc_info_p procs[PROC_MAX];
 extern proc_info_p current;
+#if defined(MENIOS_KERNEL) && !defined(MENIOS_HOST_TEST)
+proc_info_p* proc_current_slot(void);
+#define current (*proc_current_slot())
+#endif
 
 void scheduler_initialize(void);
 void proc_create(proc_info_p proc, const char* name, void (*entrypoint)(void *), void* arg);

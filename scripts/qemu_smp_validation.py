@@ -18,7 +18,8 @@ def check(image, count, out, calls):
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             log = serial.read_text(errors='replace') if serial.exists() else ''
-            if 'Kernel entering idle loop' in log:
+            threads_done = not calls or count == 1 or 'SMP threads spinner=' in log
+            if 'Kernel entering idle loop' in log and threads_done:
                 break
             if proc.poll() is not None:
                 raise RuntimeError(f'Guest exited during boot: {serial}')
@@ -36,6 +37,8 @@ def check(image, count, out, calls):
         ipis = re.findall(r'SMP ipi cpu=(\d+) received=(\d+)', log)
         assert {cpu for cpu, n in ipis if int(n) == 1} == {r[0] for r in rows[1:]}, ipis
         if calls:
+            if count > 1:
+                assert 'SMP threads spinner=0 high=0 mobile=0 destructors=3 status=PASS' in log, serial
             assert f'SMP calls cpus={count} increments={count * 512} status=PASS' in log, serial
         print(f'PASS {count} vCPU(s): {serial}', flush=True)
     finally:

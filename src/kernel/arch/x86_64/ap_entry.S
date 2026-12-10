@@ -10,9 +10,10 @@ smp_enter_stack:
     .section .note.GNU-stack,"",@progbits
 
     .text
-    .globl smp_ipi_entry
-    .type smp_ipi_entry, @function
-smp_ipi_entry:
+    .macro smp_handler name, handler
+    .globl \name
+    .type \name, @function
+\name:
     cld
     pushq %rax
     pushq %rcx
@@ -26,7 +27,7 @@ smp_ipi_entry:
     pushq %rbp
     movq %rsp, %rbp
     andq $-16, %rsp
-    call smp_ipi_received
+    call \handler
     movq %rbp, %rsp
     popq %rbp
     popq %r11
@@ -39,6 +40,10 @@ smp_ipi_entry:
     popq %rcx
     popq %rax
     iretq
+
+    .endm
+    smp_handler smp_ipi_entry, smp_ipi_received
+    smp_handler smp_timer_entry, smp_timer_tick
 
     .globl smp_spurious_entry
 smp_spurious_entry:

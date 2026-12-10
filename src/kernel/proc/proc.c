@@ -1,3 +1,4 @@
+#include "runqueue.h"
 #include <kernel/percpu.h>
 #include <kernel/console.h>
 #include <kernel/futex.h>
@@ -39,6 +40,7 @@
 #endif
 
 uint64_t last_pid = 0;
+uint32_t proc_allocate_id(void) { return __atomic_fetch_add(&last_pid, 1, __ATOMIC_RELAXED); }
 static uint64_t last_exec = 0;
 
 static void __attribute__((noreturn)) proc_first_entry(void);
@@ -69,7 +71,9 @@ proc_info_p procs[PROC_MAX] = {
   &kernel_process_info
 };
 
+#if !defined(MENIOS_KERNEL) || defined(MENIOS_HOST_TEST)
 proc_info_p current = &kernel_process_info;
+#endif
 
 proc_info_p proc_find_by_pid(uint32_t pid) {
   for(size_t i = 0; i < PROC_MAX; i++) {
@@ -81,16 +85,14 @@ proc_info_p proc_find_by_pid(uint32_t pid) {
   return NULL;
 }
 
-typedef struct scheduler_queue_t {
-  proc_info_p head;
-  proc_info_p tail;
-} scheduler_queue_t;
-
-static scheduler_queue_t bootstrap_queues[PROC_PRIORITY_COUNT];
-static scheduler_queue_t* ready_queues = bootstrap_queues;
+typedef scheduler_queue_t priority_queues_t[PROC_PRIORITY_COUNT];
 #ifdef MENIOS_KERNEL
-static struct percpu* cpu_queues;
+static DEFINE_PERCPU(priority_queues_t, bootstrap_queues);
+scheduler_queue_t* proc_cpu_queues(size_t cpu) { return per_cpu(bootstrap_queues, cpu); }
+#else
+static priority_queues_t bootstrap_queues;
 #endif
+static scheduler_queue_t* ready_queues = bootstrap_queues;
 static proc_info_p sleep_queue_head = NULL;
 static proc_info_p retired_processes = NULL;
 static uint32_t scheduler_actions = 0;
@@ -122,7 +124,7 @@ static void scheduler_timer_callback(void* arg) {
   (void)proc_switch((cpu_state_p)arg);
 }
 
-static void proc_prepare_switch_frame(proc_info_p proc) {
+void proc_prepare_kernel_frame(proc_info_p proc, void (*entry)(void)) {
   if(proc == NULL || proc->stack_base == NULL) {
     if(proc != NULL) {
       proc->cpu_state = NULL;
@@ -141,11 +143,13 @@ static void proc_prepare_switch_frame(proc_info_p proc) {
   top -= sizeof(uint64_t);
   *((uint64_t*)top) = 0;
   top -= sizeof(uint64_t);
-  *((uint64_t*)top) = (uint64_t)proc_first_entry;
+  *((uint64_t*)top) = (uint64_t)entry;
   top -= 6 * sizeof(uint64_t);
   memset(top, 0, 6 * sizeof(uint64_t));
   proc->kernel_rsp = (uint64_t)top;
 }
+
+static void proc_prepare_switch_frame(proc_info_p proc) { proc_prepare_kernel_frame(proc, proc_first_entry); }
 
 static void __attribute__((noreturn)) proc_first_entry(void) {
   // A newly started task does not return through proc_switch.
@@ -190,15 +194,7 @@ static void ready_queue_remove(proc_info_p proc) {
     proc_info_p node = queue->head;
     while(node) {
       if(node == proc) {
-        if(prev) {
-          prev->next = node->next;
-        } else {
-          queue->head = node->next;
-        }
-        if(queue->tail == node) {
-          queue->tail = prev;
-        }
-        node->next = NULL;
+        queue_take(queue, prev, node);
         return;
       }
       prev = node;
@@ -327,13 +323,7 @@ static void ready_queue_push(proc_info_p proc) {
   }
 
   scheduler_queue_t* queue = &ready_queues[proc->priority];
-  proc->next = NULL;
-  if(queue->tail) {
-    queue->tail->next = proc;
-  } else {
-    queue->head = proc;
-  }
-  queue->tail = proc;
+  queue_append(queue, proc);
 }
 
 static proc_info_p ready_queue_pop_at_priority(uint8_t priority) {
@@ -343,12 +333,7 @@ static proc_info_p ready_queue_pop_at_priority(uint8_t priority) {
 
   scheduler_queue_t* queue = &ready_queues[priority];
   while(queue->head) {
-    proc_info_p proc = queue->head;
-    queue->head = proc->next;
-    if(queue->head == NULL) {
-      queue->tail = NULL;
-    }
-    proc->next = NULL;
+    proc_info_p proc = queue_take(queue, NULL, queue->head);
 
     if(proc->state == PROC_STATE_ZOMBIE) {
       continue;
@@ -793,7 +778,7 @@ void proc_create(proc_info_p proc, const char* name, void (*entrypoint)(void *),
   proc->sibling_next = NULL;
   proc->children_count = 0;
   proc->parent = current;
-  proc->pid = last_pid++;
+  proc->pid = proc_allocate_id();
   proc->tid = proc->pid;
   proc->group_leader = NULL;
   proc->thread_name_set = false;
@@ -1391,7 +1376,7 @@ proc_info_p proc_fork(proc_info_p parent, const syscall_frame_t* frame, int* err
   SCHED_TRACE("proc_fork: proc_info allocated\n");
 
   child->parent = parent;
-  child->pid = last_pid++;
+  child->pid = proc_allocate_id();
   child->tid = child->pid;
   if(!proc_table_insert(child)) {
     proc_file_table_cleanup(child);
@@ -2074,10 +2059,6 @@ void scheduler_initialize(void) {
   logk("Initing scheduler");
   current = &kernel_process_info;
   proc_signal_state_initialize(current);
-#ifdef MENIOS_KERNEL
-  cpu_queues = percpu_alloc(sizeof(bootstrap_queues), 64);
-  if(cpu_queues) { ready_queues = percpu_at(cpu_queues, 0); }
-#endif
   memset(ready_queues, 0, sizeof(bootstrap_queues));
   sleep_queue_head = NULL;
   scheduler_actions = 0;
@@ -2097,7 +2078,7 @@ void scheduler_initialize(void) {
   memset(current->cpu_state, 0, sizeof(cpu_state_t));
   current->kernel_rsp = (uint64_t)current->cpu_state;
 
-  current->pid = last_pid++;
+  current->pid = proc_allocate_id();
   current->address_space_root = pmm_get_kernel_cr3();
   proc_set_priority(current, PROC_PRIO_IDLE);
   current->state = PROC_STATE_RUNNING;
@@ -2145,7 +2126,7 @@ long proc_thread_create(uintptr_t entry, uintptr_t routine, uintptr_t arg, size_
   task->user_stack_base_vaddr = (uintptr_t)base;
   task->user_stack_size = stack_size;
   task->pid = owner->pid;
-  task->tid = last_pid++;
+  task->tid = proc_allocate_id();
   task->user_mode = true;
   proc_save_fp(task);
   task->thread_detached = detached;

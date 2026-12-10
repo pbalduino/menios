@@ -1,3 +1,4 @@
+#include <kernel/smp_scheduler.h>
 #include <kernel/heap.h>
 #include <kernel/kernel.h>
 #include <kernel/proc.h>
@@ -42,6 +43,7 @@ int kthread_create(kthread_t* thread, const char* name, int (*entrypoint)(void *
   thread->entrypoint = entrypoint;
   thread->arguments = arg;
   thread->proc = NULL;
+  thread->on_ap = false;
   thread->finished = false;
   thread->joined = false;
   thread->exit_code = 0;
@@ -61,6 +63,9 @@ int kthread_create(kthread_t* thread, const char* name, int (*entrypoint)(void *
 
 void ksleep(uint64_t milliseconds) {
   if(!milliseconds) { return; }
+#ifdef MENIOS_KERNEL
+  if(smp_thread_active()) { smp_thread_sleep(milliseconds); return; }
+#endif
   uint64_t now = unix_time_us();
   uint64_t deadline = milliseconds > (UINT64_MAX - now) / 1000 ?
                       UINT64_MAX : now + milliseconds * 1000;
@@ -79,6 +84,9 @@ void ksleep(uint64_t milliseconds) {
 }
 
 void kexit(int code) {
+#ifdef MENIOS_KERNEL
+  if(smp_thread_active()) { smp_thread_exit(code); }
+#endif
   proc_exit(code);
   enable_interrupts();
   for(;;) {
@@ -91,6 +99,9 @@ int kthread_join(kthread_t* thread) {
     return -EINVAL;
   }
 
+#ifdef MENIOS_KERNEL
+  if(thread->on_ap) { return smp_thread_join(thread); }
+#endif
   kmutex_lock(&thread->lock);
 
   if(thread->proc == NULL) {

@@ -1,3 +1,4 @@
+#include <kernel/smp_scheduler.h>
 #include <kernel/arch/x86_64/apic.h>
 #include <kernel/hpet.h>
 #include <kernel/kernel.h>
@@ -238,3 +239,10 @@ void timer_log_event_source(void) {
 }
 
 void timer_eoi(void) { write_lapic(LAPIC_EOI,0); }
+
+
+void lapic_start_ap_ticks(void) {
+  write_lapic(LAPIC_TIMER_DIV, DIV_BY_8);
+  write_lapic(LAPIC_TIMER_LVT, SMP_TIMER_VECTOR | (1u << 17));
+  write_lapic(LAPIC_TIMER_INIT, heartbeat_count);
+}

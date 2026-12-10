@@ -1,3 +1,5 @@
+#include <kernel/smp_scheduler.h>
+#include <kernel/proc.h>
 #include <boot/limine.h>
 #include <kernel/arch/x86_64/apic.h>
 #include <kernel/arch/x86_64/cpu.h>
@@ -40,6 +42,12 @@ static bool send_ipi(uint32_t apic_id) {
   return attempts != 0;
 }
 
+bool smp_kick_cpu(size_t index) {
+  struct smp_cpu* cpu = smp_cpu_at(index);
+  return index && cpu && __atomic_load_n(&cpu->state, __ATOMIC_ACQUIRE) == CPU_ONLINE &&
+         send_ipi(cpu->apic_id);
+}
+
 void smp_ipi_received(void) {
   struct smp_cpu* cpu = smp_find_cpu(apic_current_processor_id());
   if(cpu) { __atomic_add_fetch(&cpu->ipi_count, 1, __ATOMIC_RELAXED); }
@@ -78,6 +86,7 @@ static void dispatch_calls(struct smp_cpu* cpu) {
     }
     spinlock_unlock(&cpu->call_lock);
     if(!call) {
+      if(smp_schedule_one()) { continue; }
       asm volatile("sti; hlt; cli" ::: "memory");
       continue;
     }
@@ -92,6 +101,7 @@ void smp_ap_idle(struct smp_cpu* cpu) {
   asm volatile("mov %%rsp, %0" : "=r"(rsp));
   cpu->initial_rsp = rsp;
   gdt_initialize_ap(cpu->local_gdt, cpu->stack_top, cpu - smp_cpu_at(0));
+  current = NULL; // The AP dispatcher has no running task until it dequeues one.
   idt_load_current();
   cpu_enable_sse();
   write_lapic(LAPIC_TIMER_LVT, 1u << 16);
@@ -119,6 +129,7 @@ void smp_start_aps(void) {
   struct limine_smp_response* boot = boot_mp.response;
   if(!boot || smp_cpu_count() <= 1) { return; }
   if(!percpu_initialize_static()) { serial_log("SMP CPU-local initialization failed"); return; }
+  idt_add_isr(SMP_TIMER_VECTOR, smp_timer_entry);
   idt_add_isr(IPI_VECTOR, smp_ipi_entry);
   idt_add_isr(SPURIOUS_VECTOR, smp_spurious_entry);
   ap_stacks = percpu_alloc(AP_STACK_SIZE, 64);

@@ -1,3 +1,4 @@
+#include <kernel/smp_scheduler.h>
 #include <kernel/timer.h>
 
 #ifdef MENIOS_TIMER_SELFTEST
@@ -108,6 +109,7 @@ static void smp_test_calls(void) {
 void timer_selftest_start(void) {
 #ifdef MENIOS_TIMER_SELFTEST
   smp_test_calls();
+  smp_thread_selftest_start();
   if(kthread_create(&owner,"timer-owner",hold_mutex,NULL)) {
     serial_printf("TIMER_MUTEX failed to start owner\n");
   }
