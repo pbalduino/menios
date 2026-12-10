@@ -406,6 +406,7 @@ static void scheduler_wake_sleepers(uint64_t now) {
   while(sleep_queue_head && sleep_queue_head->sleep_until <= now) {
     proc_info_p proc = sleep_queue_head;
     sleep_queue_head = proc->next;
+    proc->last_wake_us = now;
     proc->next = NULL;
     proc->state = PROC_STATE_READY;
     proc->time_slice_remaining_us = proc->quantum_us;

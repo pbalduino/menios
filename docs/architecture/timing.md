@@ -84,3 +84,9 @@ The scheduler saves its kernel stack and resumes it after handoff, timeout or
 interruption. A short timeout programs the LAPIC once for the deadline and
 avoids an additional virtual interrupt just to switch off the waiting stack.
 The serial measurement includes interrupt delivery and scheduler dispatch.
+
+Each sample also logs `TIMER_WAKE late_us=... resume_us=...`. The first
+interval runs from the deadline to removal from the sleep queue. The second
+runs from that removal to the resumed waiter observing the clock. On a
+host-paced one-vCPU QEMU run the two intervals reached 898 µs and 402 µs
+respectively, with one of five waits exceeding 3 ms.

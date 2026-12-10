@@ -1,3 +1,4 @@
+#include <kernel/proc.h>
 #include <kernel/smp_scheduler.h>
 #include <kernel/timer.h>
 
@@ -20,6 +21,10 @@ static int measure_timeout(void* unused) {
     int result = kmutex_lock_timeout(&measured_lock,2);
     uint64_t elapsed = (ns_from_boot() - start) / 1000;
     if(result == -ETIMEDOUT && elapsed >= 2000 && elapsed <= 3000) { ++within_budget; }
+    uint64_t resumed = unix_time_us();
+    uint64_t due = current->sleep_until, wake = current->last_wake_us;
+    serial_printf("TIMER_WAKE late_us=%lu resume_us=%lu\n",
+                  wake > due ? wake - due : 0, resumed > wake ? resumed - wake : 0);
     serial_printf("TIMER_MUTEX elapsed_us=%lu result=%d\n",(unsigned long)elapsed,result);
     if(!result) { kmutex_unlock(&measured_lock); break; }
   }

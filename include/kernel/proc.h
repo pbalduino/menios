@@ -165,6 +165,7 @@ typedef struct proc_info_t {
   proc_state_t state;
   uint8_t      priority;
   uint64_t     sleep_until;
+  uint64_t     last_wake_us;
   uint64_t     quantum_us;
   uint64_t     time_slice_remaining_us;
   uint64_t     last_dispatch_us;
