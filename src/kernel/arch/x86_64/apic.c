@@ -25,6 +25,7 @@ typedef struct ioapicdesc_t {
 } ioapicdesc_t;
 
 static ioapicdesc_t *ioapics;
+static spinlock_t ioapic_lock;
 
 static struct acpi_madt *madt;
 static struct acpi_entry_hdr *liststart;
@@ -95,8 +96,9 @@ static void writeiored(void *ioapic, uint8_t entry, uint8_t vector, uint8_t deli
 	val |= (mode & 1) << 15;
 	val |= (mask & 1) << 16;
 
-	writeioapic(ioapic, 0x10 + entry * 2, val);
+	writeioapic(ioapic, 0x10 + entry * 2, val | (1u << 16));
 	writeioapic(ioapic, 0x11 + entry * 2, (uint32_t)dest << 24);
+	if(!mask) { writeioapic(ioapic, 0x10 + entry * 2, val); }
 }
 
 static uacpi_ns_iteration_decision acpi_init_one_device(void *ctx, uacpi_namespace_node *node){
@@ -317,6 +319,14 @@ bool apic_configure_irq(uint32_t gsi,
                         uint8_t vector,
                         bool level_triggered,
                         bool active_low) {
+  return apic_configure_irq_on(gsi, vector, level_triggered, active_low, 0);
+}
+
+bool apic_configure_irq_on(uint32_t gsi, uint8_t vector, bool level_triggered,
+                           bool active_low, size_t index) {
+  struct smp_cpu* cpu = smp_cpu_at(index);
+  if(!cpu || __atomic_load_n(&cpu->state, __ATOMIC_ACQUIRE) != CPU_ONLINE ||
+     cpu->apic_id >= 255) { return false; }
   ioapicdesc_t* desc = apic_find_ioapic(gsi);
   if(desc == NULL) {
     serial_printf("apic_configure_irq: no IOAPIC covers GSI %u\n", gsi);
@@ -327,6 +337,7 @@ bool apic_configure_irq(uint32_t gsi,
   uint8_t polarity = active_low ? 1 : 0;
   uint8_t trigger_mode = level_triggered ? 1 : 0;
 
+  uint64_t flags = spinlock_lock_irqsave(&ioapic_lock);
   writeiored(desc->addr,
              entry,
              vector,
@@ -335,15 +346,15 @@ bool apic_configure_irq(uint32_t gsi,
              polarity,
              trigger_mode,
              0,            // unmask entry
-             0);           // target CPU 0
+             (uint8_t)cpu->apic_id);
+  pic_set_mask(gsi, true);
+  spinlock_unlock_irqrestore(&ioapic_lock, flags);
 
-  serial_printf("apic_configure_irq: GSI %u routed to vector 0x%02x (level=%s, active_low=%s)\n",
+  serial_printf("apic_configure_irq: GSI %u routed to vector 0x%02x (level=%s, active_low=%s cpu=%zu)\n",
                 gsi,
                 (unsigned)vector,
                 level_triggered ? "yes" : "no",
-                active_low ? "yes" : "no");
-
-  pic_set_mask(gsi, true);
+                active_low ? "yes" : "no", index);
 
   return true;
 }
@@ -374,6 +385,7 @@ bool apic_update_irq_mask(uint32_t gsi, bool masked) {
   }
 
   uint8_t entry = (uint8_t)(gsi - (uint32_t)desc->base);
+  uint64_t flags = spinlock_lock_irqsave(&ioapic_lock);
   uint32_t value = readioapic(desc->addr, 0x10 + entry * 2);
   if(masked) {
     value |= (1u << 16);
@@ -383,6 +395,7 @@ bool apic_update_irq_mask(uint32_t gsi, bool masked) {
   writeioapic(desc->addr, 0x10 + entry * 2, value);
 
   pic_set_mask(gsi, true);
+  spinlock_unlock_irqrestore(&ioapic_lock, flags);
 
   return true;
 }

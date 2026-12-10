@@ -6,6 +6,8 @@
 #include <assert.h>
 #include <errno.h>
 #include <kernel/mutex.h>
+#include <kernel/irq.h>
+#include <kernel/rtc.h>
 #include <kernel/serial.h>
 #include <kernel/thread.h>
 #include <kernel/tsc.h>
@@ -97,6 +99,39 @@ static bool probe_mapping_on_all(size_t count, uint64_t expected) {
   return true;
 }
 
+static size_t rtc_observed_cpu;
+static bool probe_rtc_irq(void* unused) {
+  (void)unused;
+  if(!(rtc_read(0x0c) & 0x40)) { return false; }
+  __atomic_store_n(&rtc_observed_cpu, smp_current_index(), __ATOMIC_RELEASE);
+  return true;
+}
+
+// QEMU q35 wires the legacy RTC to GSI 8.
+static void smp_test_irq_affinity(void) {
+  if(smp_cpu_count() == 1) { return; }
+  size_t target = smp_cpu_count() - 1;
+  irq_config_t cfg = {.cpu = target};
+  struct irq_handle* handle = NULL;
+  rtc_observed_cpu = SIZE_MAX;
+  if(irq_register(8, probe_rtc_irq, NULL, &cfg, &handle)) { return; }
+  uint8_t control = rtc_read(RTC_REGISTER_B);
+  (void)rtc_read(0x0c);
+  rtc_write(RTC_REGISTER_B, control | 0x40);
+  uint64_t start = read_tsc();
+  size_t observed;
+  do {
+    observed = __atomic_load_n(&rtc_observed_cpu, __ATOMIC_ACQUIRE);
+    if(observed != SIZE_MAX) { break; }
+    asm volatile("pause");
+  } while(read_tsc() - start < tsc_frequency_hz());
+  rtc_write(RTC_REGISTER_B, control);
+  (void)rtc_read(0x0c);
+  int result = irq_unregister(handle);
+  serial_printf("SMP rtc target=%zu observed=%zu status=%s\n", target, observed,
+                !result && target == observed ? "PASS" : "FAIL");
+}
+
 static void smp_test_tlb(void) {
   size_t count = smp_cpu_count();
   phys_addr_t root = pmm_get_kernel_cr3();
@@ -161,6 +196,7 @@ void timer_selftest_start(void) {
 #ifdef MENIOS_TIMER_SELFTEST
   smp_test_calls();
   smp_test_tlb();
+  smp_test_irq_affinity();
   smp_thread_selftest_start();
   if(kthread_create(&owner,"timer-owner",hold_mutex,NULL)) {
     serial_printf("TIMER_MUTEX failed to start owner\n");

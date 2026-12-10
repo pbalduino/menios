@@ -1,12 +1,25 @@
 #include <kernel/kernel.h>
 #include <kernel/rtc.h>
+#include <kernel/spinlock.h>
 #include <kernel/serial.h>
 
 #include <types.h>
 
+static spinlock_t rtc_lock;
+
 uint8_t rtc_read(uint8_t reg) {
+  uint64_t flags = spinlock_lock_irqsave(&rtc_lock);
   outb(RTC_INDEX_PORT, reg);  // Select the register
-  return inb(RTC_DATA_PORT);   // Read the data
+  uint8_t value = inb(RTC_DATA_PORT);
+  spinlock_unlock_irqrestore(&rtc_lock, flags);
+  return value;
+}
+
+void rtc_write(uint8_t reg, uint8_t value) {
+  uint64_t flags = spinlock_lock_irqsave(&rtc_lock);
+  outb(RTC_INDEX_PORT, reg);
+  outb(RTC_DATA_PORT, value);
+  spinlock_unlock_irqrestore(&rtc_lock, flags);
 }
 
 uint8_t bcd_to_binary(uint8_t bcd) {

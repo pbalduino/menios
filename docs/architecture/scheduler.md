@@ -253,3 +253,16 @@ bind different values to the same key. A higher-priority AP task preempts a
 busy thread pinned to the same CPU. The tasks check their bindings after
 preemption, sleep and yield, and the joiner verifies all three destructors.
 The guest prints `SMP threads spinner=0 high=0 mobile=0 destructors=3 status=PASS`.
+
+Device drivers can set `irq_config_t.cpu` to the logical destination when
+registering a GSI. Zero selects the BSP. The IOAPIC accepts an online CPU with
+a representable physical destination ID. Subscribers sharing a line must
+agree on the CPU, polarity and trigger. A handler running on an AP must use
+IRQ-safe synchronization and defer any work that needs BSP process services.
+The QEMU q35 regression sends an actual periodic RTC interrupt to the last AP,
+records the receiving CPU in the handler, restores the RTC and removes the
+subscription. Ordinary device handlers retain their configured affinity.
+
+A directed scheduler or function-call IPI interrupts a running AP thread and
+returns to the dispatcher on its own stack. TLB invalidations use a separate
+vector and can complete while a scheduler queue is locked.

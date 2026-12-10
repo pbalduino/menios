@@ -105,7 +105,8 @@ bool smp_kick_cpu(size_t index) {
 void smp_ipi_received(void) {
   struct smp_cpu* cpu = smp_find_cpu(apic_current_processor_id());
   if(cpu) { __atomic_add_fetch(&cpu->ipi_count, 1, __ATOMIC_RELAXED); }
-  apic_send_eoi();
+  // Preempt a running AP task so requests are handled on the dispatcher stack.
+  smp_timer_tick();
 }
 
 int smp_call_submit(size_t index, struct smp_call* call, void (*fn)(void*), void* argument) {

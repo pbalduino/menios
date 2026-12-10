@@ -20,6 +20,7 @@ typedef bool (*irq_handler_fn)(void *ctx);
 typedef struct irq_config {
   bool level_triggered;
   bool active_low;
+  size_t cpu;  // Logical CPU. All subscribers to a shared GSI must agree.
 } irq_config_t;
 
 void irq_initialize(void);

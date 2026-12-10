@@ -58,6 +58,9 @@ bool apic_configure_irq(uint32_t gsi,
                         bool level_triggered,
                         bool active_low);
 
+bool apic_configure_irq_on(uint32_t gsi, uint8_t vector, bool level_triggered,
+                           bool active_low, size_t cpu);
+
 bool apic_update_irq_mask(uint32_t gsi, bool masked);
 
 void apic_send_eoi(void);

@@ -9,7 +9,6 @@
 #include <kernel/irq.h>
 #include <kernel/kernel.h>
 #include <kernel/serial.h>
-#include <kernel/semaphore.h>
 #include <kernel/spinlock.h>
 #include <kernel/heap.h>
 
@@ -24,7 +23,7 @@ typedef struct irq_subscription {
   bool removed;
   uint32_t active_calls;
   bool waiting_cleanup;
-  ksem_t cleanup_sem;
+  bool cleanup_done;
 } irq_subscription_t;
 
 typedef struct irq_line {
@@ -39,6 +38,7 @@ typedef struct irq_line {
   irq_subscription_t* handlers;
   bool level_triggered;
   bool active_low;
+  size_t cpu;
 } irq_line_t;
 
 struct irq_handle {
@@ -159,10 +159,10 @@ static bool irq_configure_line(irq_line_t* line) {
     return true;
   }
 
-  bool configured = apic_configure_irq(line->irq,
+  bool configured = apic_configure_irq_on(line->irq,
                                       line->vector,
                                       line->level_triggered,
-                                      line->active_low);
+                                      line->active_low, line->cpu);
   if(!configured) {
     serial_printf("irq: failed to configure GSI %u -> vector 0x%02x\n",
                   line->irq,
@@ -201,9 +201,8 @@ static void irq_prune_removed(irq_line_t* line) {
       }
       subscription->line = NULL;
       if(subscription->waiting_cleanup) {
-        ksem_post(&subscription->cleanup_sem);
+        __atomic_store_n(&subscription->cleanup_done, true, __ATOMIC_RELEASE);
       } else {
-        ksem_destroy(&subscription->cleanup_sem);
         kfree(subscription);
       }
       continue;
@@ -244,7 +243,7 @@ void irq_initialize(void) {
 }
 
 void irq_apic_online(void) {
-  spinlock_lock(&irq_lock);
+  uint64_t flags = spinlock_lock_irqsave(&irq_lock);
   irq_apic_ready = true;
 
   for(size_t index = 0; index < IRQ_VECTOR_COUNT; ++index) {
@@ -257,7 +256,7 @@ void irq_apic_online(void) {
     }
   }
 
-  spinlock_unlock(&irq_lock);
+  spinlock_unlock_irqrestore(&irq_lock, flags);
 }
 
 int irq_register(uint32_t irq,
@@ -287,9 +286,9 @@ int irq_register(uint32_t irq,
   subscription->removed = false;
   subscription->active_calls = 0;
   subscription->waiting_cleanup = false;
-  ksem_initialize(&subscription->cleanup_sem, 0);
+  subscription->cleanup_done = false;
 
-  spinlock_lock(&irq_lock);
+  uint64_t flags = spinlock_lock_irqsave(&irq_lock);
 
   irq_line_t* line = irq_find_line(irq);
   if(line == NULL) {
@@ -297,11 +296,13 @@ int irq_register(uint32_t irq,
     if(line != NULL && config != NULL) {
       line->level_triggered = config->level_triggered;
       line->active_low = config->active_low;
+      line->cpu = config->cpu;
     }
-  } else if(config != NULL) {
-    if(line->level_triggered != config->level_triggered ||
-       line->active_low != config->active_low) {
-      spinlock_unlock(&irq_lock);
+  } else {
+    if(line->cpu != (config ? config->cpu : 0) ||
+       (config && (line->level_triggered != config->level_triggered ||
+                   line->active_low != config->active_low))) {
+      spinlock_unlock_irqrestore(&irq_lock, flags);
       kfree(handle);
       kfree(subscription);
       return -EINVAL;
@@ -309,7 +310,7 @@ int irq_register(uint32_t irq,
   }
 
   if(line == NULL) {
-    spinlock_unlock(&irq_lock);
+    spinlock_unlock_irqrestore(&irq_lock, flags);
     kfree(handle);
     kfree(subscription);
     return -ENOSPC;
@@ -327,7 +328,7 @@ int irq_register(uint32_t irq,
       if(line->handler_count == 0) {
         irq_line_disable(line);
       }
-      spinlock_unlock(&irq_lock);
+      spinlock_unlock_irqrestore(&irq_lock, flags);
       kfree(handle);
       kfree(subscription);
       return -EIO;
@@ -336,7 +337,7 @@ int irq_register(uint32_t irq,
 
   handle->subscription = subscription;
 
-  spinlock_unlock(&irq_lock);
+  spinlock_unlock_irqrestore(&irq_lock, flags);
 
   *out_handle = handle;
   return 0;
@@ -353,15 +354,15 @@ int irq_unregister(struct irq_handle* handle) {
   bool in_dispatch = false;
   uint32_t cpu_index = irq_current_cpu_index();
 
-  spinlock_lock(&irq_lock);
+  uint64_t flags = spinlock_lock_irqsave(&irq_lock);
 
   if(line == NULL || !line->in_use) {
-    spinlock_unlock(&irq_lock);
+    spinlock_unlock_irqrestore(&irq_lock, flags);
     return -EINVAL;
   }
 
   for(size_t i = 0; i < irq_dispatch_stack_depth[cpu_index]; ++i) {
-    if(irq_dispatch_stack[cpu_index][i] == subscription) {
+    if(irq_dispatch_stack[cpu_index][i]->line == line) {
       in_dispatch = true;
       break;
     }
@@ -379,13 +380,12 @@ int irq_unregister(struct irq_handle* handle) {
     wait_needed = true;
   }
 
-  spinlock_unlock(&irq_lock);
+  spinlock_unlock_irqrestore(&irq_lock, flags);
 
   handle->subscription = NULL;
 
   if(wait_needed) {
-    ksem_wait(&subscription->cleanup_sem);
-    ksem_destroy(&subscription->cleanup_sem);
+    while(!__atomic_load_n(&subscription->cleanup_done, __ATOMIC_ACQUIRE)) { spinlock_cpu_relax(); }
     kfree(subscription);
   }
 
@@ -395,7 +395,7 @@ int irq_unregister(struct irq_handle* handle) {
 
 void irq_dispatch(uint8_t vector) {
   irq_line_t* line = irq_line_from_vector(vector);
-  if(line == NULL || !line->in_use) {
+  if(line == NULL) {
     apic_send_eoi();
     return;
   }
@@ -403,6 +403,7 @@ void irq_dispatch(uint8_t vector) {
   uint32_t cpu_index = irq_current_cpu_index();
 
   spinlock_lock(&irq_lock);
+  if(!line->in_use) { spinlock_unlock(&irq_lock); apic_send_eoi(); return; }
   uint32_t gsi = line->irq;
   line->dispatch_depth++;
   irq_subscription_t* current = line->handlers;
