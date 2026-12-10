@@ -89,6 +89,7 @@ void gdt_initialize(void) {
   gdt_set_entry(GDT_ENTRY_KERNEL_DATA, 0, 0, 0x92, 0x00);
   gdt_set_entry(GDT_ENTRY_USER_CODE, 0, 0, 0xfa, 0x20);
   gdt_set_entry(GDT_ENTRY_USER_DATA, 0, 0x000fffff, 0xf2, 0xcf);
+  gdt_set_entry(GDT_ENTRY_CPU_INDEX, 0, 0, 0x92, 0);
   gdt_initialize_tss();
 
   // Create a GDT pointer
@@ -121,9 +122,11 @@ struct ap_gdt {
 
 size_t gdt_ap_storage_size(void) { return sizeof(struct ap_gdt); }
 
-void gdt_initialize_ap(void* storage, uintptr_t stack_top) {
+void gdt_initialize_ap(void* storage, uintptr_t stack_top, size_t index) {
   struct ap_gdt* local = storage;
   memcpy(local->entries, gdt, sizeof(gdt));
+  local->entries[GDT_ENTRY_CPU_INDEX].limit_low = index & 0xffff;
+  local->entries[GDT_ENTRY_CPU_INDEX].granularity = (index >> 16) & 0xf;
   local->tss.rsp0 = stack_top;
   local->tss.io_map_base = sizeof(tss_t);
   gdt_set_tss(local->entries, (uintptr_t)&local->tss, sizeof(tss_t) - 1);

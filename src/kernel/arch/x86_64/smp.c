@@ -91,7 +91,7 @@ void smp_ap_idle(struct smp_cpu* cpu) {
   uintptr_t rsp;
   asm volatile("mov %%rsp, %0" : "=r"(rsp));
   cpu->initial_rsp = rsp;
-  gdt_initialize_ap(cpu->local_gdt, cpu->stack_top);
+  gdt_initialize_ap(cpu->local_gdt, cpu->stack_top, cpu - smp_cpu_at(0));
   idt_load_current();
   cpu_enable_sse();
   write_lapic(LAPIC_TIMER_LVT, 1u << 16);
@@ -118,6 +118,7 @@ static void smp_ap_entry(struct limine_smp_info* info) {
 void smp_start_aps(void) {
   struct limine_smp_response* boot = boot_mp.response;
   if(!boot || smp_cpu_count() <= 1) { return; }
+  if(!percpu_initialize_static()) { serial_log("SMP CPU-local initialization failed"); return; }
   idt_add_isr(IPI_VECTOR, smp_ipi_entry);
   idt_add_isr(SPURIOUS_VECTOR, smp_spurious_entry);
   ap_stacks = percpu_alloc(AP_STACK_SIZE, 64);

@@ -39,6 +39,10 @@ SECTIONS
 
     .data : {
         *(.data .data.*)
+        . = ALIGN(4096);
+        __percpu_start = .;
+        KEEP(*(menios_percpu))
+        __percpu_end = .;
     } :data
 
     /* Dynamic section for relocations, both in its own PHDR and inside data PHDR */

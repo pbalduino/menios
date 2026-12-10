@@ -50,12 +50,14 @@ struct smp_probe {
   phys_addr_t frame;
   uint64_t timestamp;
 };
+static DEFINE_PERCPU(uint64_t, local_probe_value) = 0x1234;
 static spinlock_t probe_lock;
 static unsigned probe_counter;
 static void probe_cpu(void* argument) {
   struct smp_probe* probe = argument;
   probe->timestamp = read_tsc();
   probe->observed_cpu = smp_current_index();
+  if(this_cpu(local_probe_value) == 0x1234) { this_cpu(local_probe_value) = 1 + probe->observed_cpu; }
   probe->frame = pmm_alloc_pages(1);
   for(unsigned i = 0; i < 512; ++i) {
     spinlock_lock(&probe_lock);
@@ -89,6 +91,7 @@ static void smp_test_calls(void) {
   uint64_t end = read_tsc();
   for(size_t i = 0; i < count; ++i) {
     struct smp_probe* p = percpu_at(probes, i);
+    if(per_cpu(local_probe_value, i) != i + 1) { passed = false; }
     if(!p->frame || p->observed_cpu != i || p->timestamp < start || p->timestamp > end) { passed = false; }
     for(size_t j = 0; j < i; ++j) {
       struct smp_probe* other = percpu_at(probes, j);

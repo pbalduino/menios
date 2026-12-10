@@ -222,3 +222,10 @@ callbacks outside the queue lock. Callers retain the request and argument
 until `smp_call_done` returns true. These callbacks can use IRQ-safe spinlocks
 and the physical frame allocator. The BSP scheduler owns blocking kernel
 threads and user processes.
+
+`DEFINE_PERCPU(type, name)` declares a statically initialized CPU-local symbol.
+The linker collects its initial value in a page-aligned template. AP startup
+copies that template into disjoint slots before publishing any AP entry point.
+`per_cpu(name, index)` and `this_cpu(name)` select a copy. Logical identity
+comes from the limit of a CPU-local GDT data descriptor via LSL. This leaves
+user FS and syscall GS state available to their existing consumers.
