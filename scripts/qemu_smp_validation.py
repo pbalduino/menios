@@ -33,6 +33,8 @@ def check(image, count, out):
         assert {(r[0], r[1]) for r in online} == {(r[0], r[1]) for r in rows[1:]}, online
         assert len({r[3] for r in online}) == len(online) == count - 1, online
         assert all(0 < int(top, 16) - int(rsp, 16) <= 16384 for _, _, rsp, top in online), online
+        ipis = re.findall(r'SMP ipi cpu=(\d+) received=(\d+)', log)
+        assert {cpu for cpu, n in ipis if int(n) == 1} == {r[0] for r in rows[1:]}, ipis
         print(f'PASS {count} vCPU(s): {serial}', flush=True)
     finally:
         if proc.poll() is None:

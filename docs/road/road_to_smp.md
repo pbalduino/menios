@@ -324,3 +324,8 @@ IDT. Each AP verifies its hardware ID and stack before publishing its online
 state. The BSP logs the observed stack pointer and bounds startup to one second
 per AP. APs park until cross-CPU dispatch is available. The QEMU smoke test
 checks each AP's acknowledgement and stack range.
+
+APs enable maskable interrupts in their idle loop with the local timer masked.
+Vector 0xf1 receives directed IPIs and acknowledges the local controller. The
+boot smoke test requires one acknowledged interrupt per AP. Device IRQs still
+target the BSP while their handlers use BSP-owned scheduler state.

@@ -14,6 +14,7 @@ struct smp_cpu {
   uintptr_t stack_top;
   uintptr_t initial_rsp;
   void* local_gdt;
+  uint64_t ipi_count;
 };
 
 void smp_start_aps(void);

@@ -5,6 +5,8 @@
 #include <kernel/arch/x86_64/idt.h>
 #include <kernel/percpu.h>
 #include <kernel/pmm.h>
+#include <kernel/kernel.h>
+#include <kernel/msr.h>
 #include <kernel/serial.h>
 #include <kernel/smp.h>
 #include <kernel/tsc.h>
@@ -15,6 +17,33 @@ static struct percpu* ap_stacks;
 
 extern void smp_enter_stack(uintptr_t top, struct smp_cpu* cpu) __attribute__((noreturn));
 
+enum { IPI_VECTOR = 0xf1, SPURIOUS_VECTOR = 0xff, LAPIC_ICR = 0x300, LAPIC_ICR_HIGH = 0x310 };
+extern void smp_ipi_entry(void);
+extern void smp_spurious_entry(void);
+
+static bool send_ipi(uint32_t apic_id) {
+  if(apic_is_x2apic_enabled()) {
+    msr_write(IA32_X2APIC_BASE + (LAPIC_ICR >> 4), ((uint64_t)apic_id << 32) | IPI_VECTOR);
+    return true;
+  }
+  if(apic_id > 255) { return false; }
+  uint64_t flags = interrupts_save_disable();
+  unsigned attempts = 100000;
+  while((read_lapic(LAPIC_ICR) & (1u << 12)) && --attempts) { asm volatile("pause"); }
+  if(attempts) {
+    write_lapic(LAPIC_ICR_HIGH, apic_id << 24);
+    write_lapic(LAPIC_ICR, IPI_VECTOR);
+  }
+  interrupts_restore(flags);
+  return attempts != 0;
+}
+
+void smp_ipi_received(void) {
+  struct smp_cpu* cpu = smp_find_cpu(apic_current_processor_id());
+  if(cpu) { __atomic_add_fetch(&cpu->ipi_count, 1, __ATOMIC_RELAXED); }
+  apic_send_eoi();
+}
+
 void smp_ap_idle(struct smp_cpu* cpu) {
   uintptr_t rsp;
   asm volatile("mov %%rsp, %0" : "=r"(rsp));
@@ -22,13 +51,15 @@ void smp_ap_idle(struct smp_cpu* cpu) {
   gdt_initialize_ap(cpu->local_gdt, cpu->stack_top);
   idt_load_current();
   cpu_enable_sse();
+  write_lapic(LAPIC_TIMER_LVT, 1u << 16);
+  write_lapic(LAPIC_SVR, SPURIOUS_VECTOR | 0x100);
   enum cpu_state expected = CPU_STARTING;
   if(apic_current_processor_id() == cpu->apic_id && rsp < cpu->stack_top &&
      rsp >= cpu->stack_top - AP_STACK_SIZE) {
     __atomic_compare_exchange_n(&cpu->state, &expected, CPU_ONLINE, false,
                                 __ATOMIC_RELEASE, __ATOMIC_RELAXED);
   }
-  for(;;) { asm volatile("cli; hlt"); }
+  for(;;) { asm volatile("sti; hlt; cli" ::: "memory"); }
 }
 
 static void smp_ap_entry(struct limine_smp_info* info) {
@@ -44,6 +75,8 @@ static void smp_ap_entry(struct limine_smp_info* info) {
 void smp_start_aps(void) {
   struct limine_smp_response* boot = boot_mp.response;
   if(!boot || smp_cpu_count() <= 1) { return; }
+  idt_add_isr(IPI_VECTOR, smp_ipi_entry);
+  idt_add_isr(SPURIOUS_VECTOR, smp_spurious_entry);
   ap_stacks = percpu_alloc(AP_STACK_SIZE, 64);
   struct percpu* gdts = percpu_alloc(gdt_ap_storage_size(), 64);
   if(!ap_stacks || !gdts) {
@@ -71,6 +104,13 @@ void smp_start_aps(void) {
     if(__atomic_load_n(&cpu->state, __ATOMIC_ACQUIRE) == CPU_ONLINE) {
       serial_printf("SMP online cpu=%zu apic=%u rsp=%lx top=%lx\n", index,
                     cpu->apic_id, cpu->initial_rsp, cpu->stack_top);
+      start = read_tsc();
+      if(send_ipi(cpu->apic_id)) {
+        while(!__atomic_load_n(&cpu->ipi_count, __ATOMIC_ACQUIRE) &&
+              read_tsc() - start < tsc_frequency_hz()) { asm volatile("pause"); }
+      }
+      serial_printf("SMP ipi cpu=%zu received=%lu\n", index,
+                    __atomic_load_n(&cpu->ipi_count, __ATOMIC_ACQUIRE));
     } else { serial_printf("SMP startup failed cpu=%zu apic=%u\n", index, cpu->apic_id); }
   }
 }
