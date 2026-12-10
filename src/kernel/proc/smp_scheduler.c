@@ -196,8 +196,11 @@ int kthread_create_on(kthread_t* thread, size_t affinity, unsigned priority, con
 }
 
 int smp_thread_join(kthread_t* thread) {
-  if(thread->proc == current && current) { return -EDEADLK; }
   if(__atomic_exchange_n(&thread->joined, true, __ATOMIC_ACQ_REL)) { return -EINVAL; }
+  if(current && thread->proc == current) {
+    __atomic_store_n(&thread->joined, false, __ATOMIC_RELEASE);
+    return -EDEADLK;
+  }
   while(!__atomic_load_n(&thread->finished, __ATOMIC_ACQUIRE)) { ksleep(1); }
   proc_info_p task = thread->proc;
   int result = thread->exit_code;
