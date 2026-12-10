@@ -603,6 +603,7 @@ void proc_file_table_initialize(struct proc_info_t* proc) {
 }
 
 void proc_file_table_clone(struct proc_info_t* child, struct proc_info_t* parent) {
+  parent = proc_group(parent);
   if(child == NULL || parent == NULL) {
     return;
   }
@@ -654,6 +655,7 @@ static int find_free_fd(struct proc_info_t* proc, int start) {
 }
 
 int proc_file_install_at(struct proc_info_t* proc, int fd, file_t* file, uint32_t flags) {
+  proc = proc_group(proc);
   if(proc == NULL || file == NULL) {
     set_errno(EINVAL);
     return -EINVAL;
@@ -676,6 +678,7 @@ int proc_file_install_at(struct proc_info_t* proc, int fd, file_t* file, uint32_
 }
 
 int proc_file_install(struct proc_info_t* proc, file_t* file, uint32_t flags) {
+  proc = proc_group(proc);
   if(proc == NULL || file == NULL) {
     set_errno(EINVAL);
     return -EINVAL;
@@ -689,6 +692,7 @@ int proc_file_install(struct proc_info_t* proc, file_t* file, uint32_t flags) {
 }
 
 file_t* proc_file_get(struct proc_info_t* proc, int fd, uint32_t* flags_out) {
+  proc = proc_group(proc);
   if(proc == NULL || fd < 0 || fd >= PROC_MAX_FILES) {
     set_errno(EBADF);
     return NULL;
@@ -709,6 +713,7 @@ file_t* proc_file_get(struct proc_info_t* proc, int fd, uint32_t* flags_out) {
 }
 
 int proc_file_set_flags(struct proc_info_t* proc, int fd, uint32_t flags) {
+  proc = proc_group(proc);
   if(proc == NULL || fd < 0 || fd >= PROC_MAX_FILES) {
     set_errno(EBADF);
     return -EBADF;
@@ -725,6 +730,7 @@ int proc_file_set_flags(struct proc_info_t* proc, int fd, uint32_t flags) {
 }
 
 int proc_file_close(struct proc_info_t* proc, int fd) {
+  proc = proc_group(proc);
   if(proc == NULL || fd < 0 || fd >= PROC_MAX_FILES) {
     set_errno(EBADF);
     return -EBADF;
@@ -745,6 +751,7 @@ int proc_file_close(struct proc_info_t* proc, int fd) {
 }
 
 int proc_file_dup(struct proc_info_t* proc, int oldfd, int newfd, bool cloexec) {
+  proc = proc_group(proc);
   if(proc == NULL) {
     set_errno(EINVAL);
     return -EINVAL;

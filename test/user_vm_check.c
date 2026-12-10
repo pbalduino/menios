@@ -117,8 +117,10 @@ static int heap_worker(unsigned seed, int ready, int release) {
   return 0;
 }
 
-static int heap_batch(long* after) {
-  *after = -1;
+struct heap_sample { long before, loaded, after; int ok; };
+
+static int heap_batch(struct heap_sample* sample) {
+  sample->after = -1;
   long before = free_pages();
   if(before < 0) { return 0; }
   int ready[2], release[2];
@@ -153,8 +155,9 @@ static int heap_batch(long* after) {
   for(unsigned i = 0; i < started; i++) {
     if(!wait_code(children[i], 0)) { ok = 0; }
   }
-  *after = free_pages();
-  printf("VM_PAGES before=%ld resident=%ld after=%ld\n", before, loaded, *after);
+  sample->before = before;
+  sample->loaded = loaded;
+  sample->after = free_pages();
   return ok;
 }
 
@@ -173,20 +176,26 @@ static int grow_heap_and_exit(void) {
 }
 
 static void lifecycle_case(void) {
-  long after;
-  if(!heap_batch(&after)) {
+  struct heap_sample warmup = {0}, batches[3] = {{0}};
+  if(!heap_batch(&warmup)) {
     check(0, "resident-heap-warmup");
     return;
   }
   struct timespec start, finish;
   int timed = clock_gettime(CLOCK_MONOTONIC, &start) == 0;
-  // Sample after the parent's reporting and clock code have also faulted in.
+  // Keep formatted output and its buffer allocations outside the measured interval.
+  fflush(stdout);
   long baseline = free_pages();
   for(unsigned batch = 0; batch < 3; batch++) {
-    check(heap_batch(&after), "concurrent-resident-heaps");
-    check(baseline > 0 && after == baseline, "free-pages-after-waitpid");
+    batches[batch].ok = heap_batch(&batches[batch]);
   }
   timed = timed && clock_gettime(CLOCK_MONOTONIC, &finish) == 0;
+  for(unsigned batch = 0; batch < 3; batch++) {
+    struct heap_sample* sample = &batches[batch];
+    printf("VM_PAGES before=%ld resident=%ld after=%ld\n", sample->before, sample->loaded, sample->after);
+    check(sample->ok, "concurrent-resident-heaps");
+    check(baseline > 0 && sample->after == baseline, "free-pages-after-waitpid");
+  }
   check(timed, "lifecycle-clock");
   if(timed) {
     long ms = (finish.tv_sec - start.tv_sec) * 1000 +
@@ -205,10 +214,12 @@ static void lifecycle_case(void) {
       return;
     }
   }
-  after = free_pages();
+  long after = free_pages();
   printf("VM_PAGES rapid-before=%ld after=%ld\n", baseline, after);
   check(baseline > 0 && after == baseline, "rapid-heap-growth-and-exit");
 }
+int pthread_check(void);
+
 int main(void) {
   check(stack_probe(), "sparse-stack-growth");
   pid_t overflow = fork();
@@ -260,6 +271,7 @@ int main(void) {
   file_case("/home/vm-check");
   lifecycle_case();
 done:
+  check(pthread_check(), "pthread-lifecycle");
   printf("VM_CHECK %s failures=%d\n", failures ? "FAIL" : "PASS", failures);
   return failures ? 1 : 0;
 }

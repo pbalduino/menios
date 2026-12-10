@@ -276,7 +276,10 @@ SDK_LIB_DIR     = $(SDK_DIR)/lib
 SDK_BIN_DIR     = $(SDK_DIR)/bin
 SDK_OBJ_DIR     = $(SDK_DIR)/obj
 
+PTHREAD_SOURCES = user/libc/pthread.c user/libc/pthread_keys.c user/libc/pthread_attr.c
+
 USERLIBC_SOURCES = \
+	$(PTHREAD_SOURCES) \
 	user/libc/init.c \
 	user/libc/stdlib.c \
 	user/libc/stdio.c \
@@ -312,6 +315,7 @@ CRT_SOURCES = user/crt/crt0.S
 USERLIBC_CFLAGS = $(USER_CCFLAGS) -Iuser/libc
 
 USERLIBC_OBJS = $(patsubst %.c,$(SDK_OBJ_DIR)/%.o,$(USERLIBC_SOURCES))
+$(patsubst %.c,$(SDK_OBJ_DIR)/%.o,$(PTHREAD_SOURCES)): include/pthread.h user/libc/pthread_internal.h
 $(SDK_OBJ_DIR)/src/libc/math.o: USER_CCFLAGS := $(filter-out -mno-80387 -mno-sse -mno-sse2,$(USER_CCFLAGS)) -msse2 -m80387
 CRT_OBJS = $(patsubst %.S,$(SDK_OBJ_DIR)/%.o,$(CRT_SOURCES))
 
@@ -501,7 +505,9 @@ else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --platform=linux/amd64 --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' $@"
 endif
 
+$(SDK_LIB_DIR)/libpthread.a: $(patsubst %.c,$(SDK_OBJ_DIR)/%.o,$(PTHREAD_SOURCES))
 $(SDK_LIB): $(USERLIBC_OBJS)
+$(SDK_LIB_DIR)/libpthread.a $(SDK_LIB):
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(SDK_LIB_DIR)
 	$(USER_AR) rcs $@ $^
@@ -552,7 +558,7 @@ else
 endif
 
 .PHONY: sdk
-sdk: docker $(SDK_LIB) $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp
+sdk: docker $(SDK_LIB) $(SDK_LIB_DIR)/libpthread.a $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp
 
 .PHONY: net-selftest-config
 $(BUILD_DIR)/.net-selftest-config: net-selftest-config
@@ -1336,7 +1342,7 @@ check-vm: build vm-check-payload test-vm-region
 vm-check-payload: sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(OUTPUT_DIR)
-	$(SDK_BIN_DIR)/menios-gcc test/user_vm_check.c -o $(OUTPUT_DIR)/vm_check.elf
+	$(SDK_BIN_DIR)/menios-gcc test/user_vm_check.c test/user_pthread_check.c -o $(OUTPUT_DIR)/vm_check.elf
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make vm-check-payload"
 endif

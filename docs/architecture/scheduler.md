@@ -116,3 +116,25 @@ The `user_demo_launch()` helper now spawns three user processes (low, normal,
 and high priority) that repeatedly write to stdout, sleep for 200 ms, and issue
 explicit yields. This provides an out-of-the-box way to observe preemption,
 sleep/wake transitions, and priority ordering on the serial console.
+
+## Userspace pthreads
+
+The SDK exports the pthread functions in `<pthread.h>` and `libpthread.a`.
+Each created thread uses one scheduler slot and has its own kernel stack,
+user stack, TID, signal mask and pending signal set. The PID, working
+directory, descriptor table, signal dispositions and VM belong to the process.
+Stack size defaults to 1 MiB. The minimum is 16 KiB. `pthread_create`
+returns `EAGAIN` if the kernel cannot reserve a task, stack or VM region.
+
+A thread's return value is available to one joiner. Detaching releases the
+join record when the thread finishes. Returning from a start routine runs
+thread-specific destructors. Explicit exit and cancellation also unwind
+registered cleanup handlers in reverse order. Deferred cancellation is
+checked at cancellation points. Asynchronous cancellation redirects a user
+return frame to the libc cleanup routine.
+
+`make check-vm` runs the pthread lifecycle regression inside the guest.
+`make test-scheduler` checks task-table capacity and process-scoped TID lookup.
+The scheduler currently runs on one CPU. Exec prepares the new image and
+argument stack before asking sibling tasks to unwind. A worker that calls exec
+becomes the new leader and preserves the process PID and parent/child links.

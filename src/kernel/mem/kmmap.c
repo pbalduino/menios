@@ -20,6 +20,7 @@ void* kmmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset
     if(current) { current->err_no = ENOSYS; }
     return MAP_FAILED;
   }
+  proc_info_p owner = proc_group(current);
   current->err_no = EINVAL;
   bool anonymous = (flags & MAP_ANONYMOUS) != 0;
   if(length == 0 || length > SIZE_MAX - 3 * PAGE_SIZE ||
@@ -31,24 +32,24 @@ void* kmmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset
   }
   size_t aligned_len = (length + PAGE_SIZE - 1) & ~((size_t)PAGE_SIZE - 1);
   size_t reserved_len = aligned_len + 2 * PAGE_SIZE;
-  virt_addr_t first = current->mmap_base + PAGE_SIZE;
-  virt_addr_t base = addr ? (virt_addr_t)addr : current->mmap_next;
-  if(!addr && (base < first || base >= current->mmap_limit)) { base = first; }
+  virt_addr_t first = owner->mmap_base + PAGE_SIZE;
+  virt_addr_t base = addr ? (virt_addr_t)addr : owner->mmap_next;
+  if(!addr && (base < first || base >= owner->mmap_limit)) { base = first; }
   current->err_no = ENOMEM;
   bool wrapped = false;
   while(true) {
-    if(base < first || base >= current->mmap_limit ||
-       aligned_len + PAGE_SIZE > current->mmap_limit - base) {
+    if(base < first || base >= owner->mmap_limit ||
+       aligned_len + PAGE_SIZE > owner->mmap_limit - base) {
       if(addr || wrapped) { return MAP_FAILED; }
       base = first;
       wrapped = true;
       continue;
     }
-    if(!vm_range_overlaps(current, base - PAGE_SIZE, reserved_len)) { break; }
+    if(!vm_range_overlaps(owner, base - PAGE_SIZE, reserved_len)) { break; }
     if(addr) { current->err_no = EINVAL; return MAP_FAILED; }
     virt_addr_t next = base + PAGE_SIZE;
-    for(size_t i = 0; i < current->vm_region_count; i++) {
-      vm_region_t* r = &current->vm_regions[i];
+    for(size_t i = 0; i < owner->vm_region_count; i++) {
+      vm_region_t* r = &owner->vm_regions[i];
       if(base - PAGE_SIZE < vm_region_reserved_top(r) &&
          vm_region_reserved_base(r) < base + aligned_len + PAGE_SIZE) {
         next = vm_region_reserved_top(r) + PAGE_SIZE;
@@ -72,21 +73,21 @@ void* kmmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset
     .base = base, .length = aligned_len,
     .flags = prot_to_region_flags(prot), .type = VM_REGION_MMAP
   };
-  if(!vm_map(current, &params)) {
+  if(!vm_map(owner, &params)) {
     vm_backing_unref(backing);
     current->err_no = ENOMEM;
     return MAP_FAILED;
   }
   if(backing != NULL) {
-    bool ok = vm_region_set_backing(vm_region_find(current, base), backing, base, 0, data_length);
+    bool ok = vm_region_set_backing(vm_region_find(owner, base), backing, base, 0, data_length);
     vm_backing_unref(backing);
     if(!ok) {
-      vm_unmap(current, base, aligned_len);
+      vm_unmap(owner, base, aligned_len);
       current->err_no = EINVAL;
       return MAP_FAILED;
     }
   }
-  if(!addr) { current->mmap_next = base + aligned_len + 2 * PAGE_SIZE; }
+  if(!addr) { owner->mmap_next = base + aligned_len + 2 * PAGE_SIZE; }
   current->err_no = 0;
   return (void*)base;
 }
@@ -97,19 +98,20 @@ int kmunmap(void* addr, size_t len) {
     if(current) { current->err_no = EINVAL; }
     return -EINVAL;
   }
+  proc_info_p owner = proc_group(current);
   virt_addr_t base = (virt_addr_t)addr;
   size_t length = (len + PAGE_SIZE - 1) & ~((size_t)PAGE_SIZE - 1);
-  vm_region_t* region = vm_region_find(current, base);
+  vm_region_t* region = vm_region_find(owner, base);
   if(region == NULL || region->base != base || region->type != VM_REGION_MMAP || region->length != length) {
     current->err_no = EINVAL;
     return -EINVAL;
   }
   size_t guards = (region->flags & VM_REGION_FLAG_GUARDED) ? 2 * PAGE_SIZE : 0;
-  if(!vm_unmap(current, base, length)) {
+  if(!vm_unmap(owner, base, length)) {
     current->err_no = EFAULT;
     return -EFAULT;
   }
-  if(base + length + guards == current->mmap_next) { current->mmap_next = base; }
+  if(base + length + guards == owner->mmap_next) { owner->mmap_next = base; }
   current->err_no = 0;
   return 0;
 }

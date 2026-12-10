@@ -3,6 +3,9 @@
 #include <kernel/arch/x86_64/gdt.h>
 #include <kernel/heap.h>
 #include <kernel/kernel.h>
+#include <kernel/mman.h>
+#include <kernel/msr.h>
+#include <limits.h>
 #include <kernel/pmm.h>
 #include <kernel/proc.h>
 #include <kernel/context_switch.h>
@@ -68,7 +71,7 @@ proc_info_p current = &kernel_process_info;
 proc_info_p proc_find_by_pid(uint32_t pid) {
   for(size_t i = 0; i < PROC_MAX; i++) {
     proc_info_p proc = procs[i];
-    if(proc != NULL && proc->pid == pid) {
+    if(proc != NULL && !proc->group_leader && proc->pid == pid) {
       return proc;
     }
   }
@@ -85,23 +88,14 @@ static proc_info_p sleep_queue_head = NULL;
 static proc_info_p retired_processes = NULL;
 static uint32_t scheduler_actions = 0;
 
-static void proc_table_insert(proc_info_p proc) {
-  if(proc == NULL) {
-    return;
-  }
-
+static bool proc_table_insert(proc_info_p proc) {
   for(size_t i = 0; i < PROC_MAX; ++i) {
-    if(procs[i] == proc) {
-      return; // already registered
-    }
     if(procs[i] == NULL) {
       procs[i] = proc;
-      return;
+      return true;
     }
   }
-
-  serial_printf("proc_table_insert: no free slot for pid=%u\n", proc->pid);
-  halt();
+  return false;
 }
 
 static void proc_table_remove(proc_info_p proc) {
@@ -288,18 +282,20 @@ static void proc_free_resources(proc_info_p proc) {
 
   proc_table_remove(proc);
 
-  proc_shm_detach_all(proc);
+  if(!proc->group_leader) {
+    proc_shm_detach_all(proc);
 
-  if(fb_is_owner(proc->pid)) {
-    fb_release_owner(proc->pid);
-  }
+    if(fb_is_owner(proc->pid)) {
+      fb_release_owner(proc->pid);
+    }
 
-  proc_release_user_memory(proc);
-  proc_file_table_cleanup(proc);
+    proc_release_user_memory(proc);
+    proc_file_table_cleanup(proc);
 
-  if(proc->address_space_root && proc->address_space_root != pmm_get_kernel_cr3()) {
-    pmm_free_pages(proc->address_space_root, 1);
-    proc->address_space_root = 0;
+    if(proc->address_space_root && proc->address_space_root != pmm_get_kernel_cr3()) {
+      pmm_free_pages(proc->address_space_root, 1);
+      proc->address_space_root = 0;
+    }
   }
 
   proc->cpu_state = NULL;
@@ -508,6 +504,35 @@ void proc_debug(cpu_state_p state) {
   SCHED_TRACE("proc_debug: rdx: %lx r8:  %lx r9:  %lx r10: %lx\n", state->rdx, state->r8, state->r9, state->r10);
 }
 
+// Kernel C is built without floating point. Preserve user x87, MXCSR and XMM
+// state around switches and take a snapshot for fork and pthread creation.
+static void proc_save_fp(proc_info_p task) {
+#ifndef MENIOS_HOST_TEST
+  if(task && task->user_mode) {
+    uintptr_t ptr = ((uintptr_t)task->fp_storage + 15) & ~(uintptr_t)15;
+    asm volatile("fxsave64 (%0)" : : "r"(ptr) : "memory");
+    task->fp_saved = true;
+  }
+#else
+  (void)task;
+#endif
+}
+
+static void proc_restore_fp(proc_info_p task) {
+#ifndef MENIOS_HOST_TEST
+  static const unsigned char initial[512] __attribute__((aligned(16))) = {
+    [0] = 0x7f, [1] = 0x03, [24] = 0x80, [25] = 0x1f
+  };
+  if(task->user_mode) {
+    uintptr_t ptr = task->fp_saved ? (((uintptr_t)task->fp_storage + 15) & ~(uintptr_t)15) :
+                                    (uintptr_t)initial;
+    asm volatile("fxrstor64 (%0)" : : "r"(ptr) : "memory");
+  }
+#else
+  (void)task;
+#endif
+}
+
 cpu_state_p proc_switch(cpu_state_p frame) {
   if(current == NULL) {
     current = &kernel_process_info;
@@ -530,7 +555,8 @@ cpu_state_p proc_switch(cpu_state_p frame) {
                   frame ? frame->rax : 0);
     }
     if(frame != NULL && (frame->cs & 3u) == 3u) {
-      proc_signal_handle_pending(current, frame);
+      if(!current->syscall_gs_active) { proc_deliver_cancel(current, frame); }
+      if(!current->syscall_defer_signals) { proc_signal_handle_pending(current, frame); }
     }
   }
 
@@ -717,6 +743,9 @@ cpu_state_p proc_switch(cpu_state_p frame) {
               (void*)prev_slot,
               previous ? (unsigned long)*prev_slot : (unsigned long)next_rsp,
               (unsigned long)next_rsp);
+  msr_write(IA32_FS_BASE, current->thread_context);
+  proc_save_fp(previous);
+  proc_restore_fp(current);
   context_switch(prev_slot, next_rsp);
   scheduler_reap_deferred();
   // The original caller resumes here when its own stack is selected again.
@@ -731,7 +760,9 @@ void proc_create(proc_info_p proc, const char* name, void (*entrypoint)(void *),
   proc->children_count = 0;
   proc->parent = current;
   proc->pid = last_pid++;
-  proc_table_insert(proc);
+  proc->tid = proc->pid;
+  proc->group_leader = NULL;
+  if(!proc_table_insert(proc)) { halt(); }
   proc_file_table_initialize(proc);
   if(current != NULL) {
     proc_file_table_clone(proc, current);
@@ -1157,6 +1188,7 @@ void proc_request_block(void) {
 }
 
 void proc_mark_ready(proc_info_p proc) {
+  if(proc && (proc->thread_finished || proc->stopped)) { return; }
   if(proc == NULL) {
     return;
   }
@@ -1178,61 +1210,53 @@ void proc_mark_ready(proc_info_p proc) {
   interrupts_restore(flags);
 }
 
-void proc_mark_stopped(proc_info_p proc, int signo) {
-  if(proc == NULL || proc == &kernel_process_info) {
-    return;
-  }
-
-  proc->stop_status = encode_stopped_status(signo);
-  proc->stop_status_pending = true;
-  proc->stopped = true;
-  proc->continue_status = 0;
-  proc->continued_pending = false;
-
-  if(proc->state == PROC_STATE_SLEEPING) {
-    sleep_queue_remove(proc);
-  } else if(proc->state == PROC_STATE_READY) {
-    ready_queue_remove(proc);
-  }
-
-  stdin_release_owner(proc->pid);
-  proc->state = PROC_STATE_STOPPED;
-  proc->time_slice_remaining_us = 0;
-
-  proc_info_p parent = proc->parent;
-  if(parent != NULL && parent->waitpid_waiting) {
-    if(parent->waitpid_target == -1 || parent->waitpid_target == (int)proc->pid) {
-      parent->waitpid_waiting = false;
-      parent->waitpid_target = -1;
-      proc_mark_ready(parent);
+static void proc_wake_waiting_parent(proc_info_p owner) {
+  for(size_t i = 0; i < PROC_MAX; i++) {
+    proc_info_p p = procs[i];
+    if(p && proc_group(p) == owner->parent && p->waitpid_waiting &&
+       (p->waitpid_target == -1 || p->waitpid_target == (int)owner->pid)) {
+      p->waitpid_waiting = false;
+      p->waitpid_target = -1;
+      proc_mark_ready(p);
     }
   }
+}
 
+void proc_mark_stopped(proc_info_p proc, int signo) {
+  proc_info_p owner = proc_group(proc);
+  if(!owner || owner == &kernel_process_info) { return; }
+  owner->stop_status = encode_stopped_status(signo);
+  owner->stop_status_pending = true;
+  owner->continue_status = 0;
+  owner->continued_pending = false;
+  for(size_t i = 0; i < PROC_MAX; i++) {
+    proc_info_p t = procs[i];
+    if(!t || proc_group(t) != owner || t->thread_finished) { continue; }
+    if(t->state == PROC_STATE_SLEEPING) { sleep_queue_remove(t); }
+    if(t->state == PROC_STATE_READY) { ready_queue_remove(t); }
+    t->stopped = true;
+    t->state = PROC_STATE_STOPPED;
+    t->time_slice_remaining_us = 0;
+  }
+  stdin_release_owner(owner->pid);
+  proc_wake_waiting_parent(owner);
   scheduler_actions |= SCHED_ACTION_FORCE;
 }
 
 void proc_mark_continued(proc_info_p proc) {
-  if(proc == NULL || proc == &kernel_process_info) {
-    return;
-  }
-
-  proc->stopped = false;
-  proc->stop_status_pending = false;
-  proc->continue_status = 0xffff;
-  proc->continued_pending = true;
-
-  if(proc->state == PROC_STATE_STOPPED) {
-    proc_mark_ready(proc);
-  }
-
-  proc_info_p parent = proc->parent;
-  if(parent != NULL && parent->waitpid_waiting) {
-    if(parent->waitpid_target == -1 || parent->waitpid_target == (int)proc->pid) {
-      parent->waitpid_waiting = false;
-      parent->waitpid_target = -1;
-      proc_mark_ready(parent);
+  proc_info_p owner = proc_group(proc);
+  if(!owner || owner == &kernel_process_info) { return; }
+  owner->stop_status_pending = false;
+  owner->continue_status = 0xffff;
+  owner->continued_pending = true;
+  for(size_t i = 0; i < PROC_MAX; i++) {
+    proc_info_p t = procs[i];
+    if(t && proc_group(t) == owner && t->state == PROC_STATE_STOPPED) {
+      t->stopped = false;
+      proc_mark_ready(t);
     }
   }
+  proc_wake_waiting_parent(owner);
 }
 
 proc_info_p proc_fork(proc_info_p parent, const syscall_frame_t* frame, int* err_out) {
@@ -1253,6 +1277,8 @@ proc_info_p proc_fork(proc_info_p parent, const syscall_frame_t* frame, int* err
   memset(child, 0, sizeof(proc_info_t));
   proc_file_table_initialize(child);
   proc_file_table_clone(child, parent);
+  proc_info_p caller = parent;
+  parent = proc_group(parent);
   if(parent->cwd_len > 0 && parent->cwd[0] != '\0') {
     size_t copy_len = parent->cwd_len;
     if(copy_len >= PROC_CWD_MAX) {
@@ -1267,17 +1293,29 @@ proc_info_p proc_fork(proc_info_p parent, const syscall_frame_t* frame, int* err
     child->cwd_len = 1;
   }
   proc_signal_state_copy(child, parent);
+  child->signal_blocked = caller->signal_blocked;
+  child->thread_context = caller->thread_context;
+  child->cancel_handler = caller->cancel_handler;
+  child->cancel_async = caller->cancel_async;
+  child->cancel_disabled = caller->cancel_disabled;
   memcpy(child->timers, parent->timers, sizeof(parent->timers));
   SCHED_TRACE("proc_fork: proc_info allocated\n");
 
   child->parent = parent;
   child->pid = last_pid++;
-  proc_table_insert(child);
+  child->tid = child->pid;
+  if(!proc_table_insert(child)) {
+    proc_file_table_cleanup(child);
+    kfree(child);
+    if(err_out) { *err_out = -EAGAIN; }
+    return NULL;
+  }
   strncpy(child->name, parent->name, sizeof(child->name) - 1);
   child->name[sizeof(child->name) - 1] = '\0';
   child->user_mode = parent->user_mode;
-  child->user_stack_base_vaddr = parent->user_stack_base_vaddr;
-  child->user_stack_size = parent->user_stack_size;
+  proc_save_fp(child);
+  child->user_stack_base_vaddr = caller->user_stack_base_vaddr;
+  child->user_stack_size = caller->user_stack_size;
   child->brk = parent->brk;
   child->heap = parent->heap;
   child->mmap_base = parent->mmap_base;
@@ -1362,6 +1400,58 @@ static bool proc_setup_exec_stack(proc_info_p proc,
                                  syscall_frame_t* frame,
                                  const proc_exec_args_t* args);
 
+// Finish sibling syscalls on their own kernel stacks before replacing the VM.
+static void proc_exec_stop_siblings(proc_info_p owner, proc_info_p caller, syscall_frame_t* frame) {
+  owner->exec_requester = caller;
+  for(;;) {
+    bool waiting = false;
+    for(size_t i = 0; i < PROC_MAX; i++) {
+      proc_info_p t = procs[i];
+      if(!t || t == caller || proc_group(t) != owner || t->thread_finished) { continue; }
+      waiting = true;
+      t->exit_for_exec = true;
+      if(t->state == PROC_STATE_STOPPED) { t->stopped = false; }
+      if(t->state == PROC_STATE_WAITING || t->state == PROC_STATE_SLEEPING || t->state == PROC_STATE_STOPPED) {
+        proc_mark_ready(t);
+      }
+    }
+    if(!waiting) { break; }
+    caller->state = PROC_STATE_WAITING;
+    proc_request_block();
+    proc_switch((cpu_state_p)frame);
+  }
+  for(size_t i = 0; i < PROC_MAX; i++) {
+    proc_info_p t = procs[i];
+    if(t && t != caller && t->group_leader == owner) { scheduler_retire_process(t); }
+  }
+  owner->exec_requester = NULL;
+}
+
+// The calling task keeps its active kernel stack. Move process ownership and
+// family links to it if another task was the leader before exec.
+static void proc_exec_promote(proc_info_p owner, proc_info_p caller) {
+  if(owner == caller) { return; }
+  caller->parent = owner->parent;
+  caller->sibling_next = owner->sibling_next;
+  caller->first_child = owner->first_child;
+  caller->children_count = owner->children_count;
+  if(caller->parent) {
+    proc_info_p* link = &caller->parent->first_child;
+    while(*link && *link != owner) { link = &(*link)->sibling_next; }
+    if(*link) { *link = caller; }
+  }
+  for(proc_info_p c = caller->first_child; c; c = c->sibling_next) { c->parent = caller; }
+  memcpy(caller->files, owner->files, sizeof(caller->files));
+  memcpy(caller->signal_actions, owner->signal_actions, sizeof(caller->signal_actions));
+  memcpy(caller->timers, owner->timers, sizeof(caller->timers));
+  memcpy(caller->cwd, owner->cwd, sizeof(caller->cwd));
+  caller->cwd_len = owner->cwd_len;
+  caller->group_leader = NULL;
+  caller->tid = caller->pid;
+  owner->group_leader = caller;
+  scheduler_retire_process(owner);
+}
+
 int proc_exec_image(proc_info_p proc,
                     const uint8_t* image,
                     size_t size,
@@ -1371,6 +1461,8 @@ int proc_exec_image(proc_info_p proc,
     return -EINVAL;
   }
 
+  proc_info_p owner = proc_group(proc);
+  if(owner->exec_requester || owner->group_exiting) { return -EBUSY; }
   SCHED_TRACE("proc_exec_image: pid=%u size=%lu\n", proc->pid, (unsigned long)size);
 
   uint8_t* elf_copy = kmalloc(size);
@@ -1402,8 +1494,7 @@ int proc_exec_image(proc_info_p proc,
   staging->pid = proc->pid;
   staging->address_space_root = new_root;
 
-  proc_file_table_prepare_exec(proc);
-  SCHED_TRACE("proc_exec_image: file table prepared\n");
+
 
   virt_addr_t stack_top = user_stack_top(proc->pid);
   virt_addr_t stack_base_vaddr = stack_top - PROC_USER_STACK_SIZE;
@@ -1469,12 +1560,28 @@ int proc_exec_image(proc_info_p proc,
   }
   SCHED_TRACE("proc_exec_image: elf loaded entry=%lx\n", entry);
 
+  syscall_frame_t prepared = {
+    .rip = entry, .rsp = stack_top, .rbp = stack_top, .cs = USER_CODE_SEGMENT,
+    .ss = USER_DATA_SEGMENT, .rflags = 0x202
+  };
+  if(!proc_setup_exec_stack(staging, &prepared, args)) { result = -EFAULT; goto fail; }
+  if(!proc->cpu_state) {
+    proc->cpu_state = kmalloc(sizeof(cpu_state_t));
+    if(!proc->cpu_state) { result = -ENOMEM; goto fail; }
+  }
+  if(owner->exec_requester || owner->group_exiting) { result = -EBUSY; goto fail; }
+  proc_exec_stop_siblings(owner, proc, frame);
+  if(owner->group_exiting) { result = -EINTR; goto fail; }
+  proc_file_table_prepare_exec(owner);
+  proc_shm_detach_all(owner);
+  proc_release_user_memory(owner);
+  if(current == proc) { write_cr3(new_root); }
+  proc_exec_promote(owner, proc);
+  proc->thread_detached = false;
   proc->brk = 0;
   proc->heap = 0;
 
   phys_addr_t old_root = proc->address_space_root;
-  proc_shm_detach_all(proc);
-  proc_release_user_memory(proc);
 
   if(old_root != 0 && old_root != new_root && old_root != pmm_get_kernel_cr3()) {
     pmm_free_pages(old_root, 1);
@@ -1505,42 +1612,7 @@ int proc_exec_image(proc_info_p proc,
     write_cr3(proc->address_space_root);
   }
 
-  frame->rip = entry;
-  frame->rsp = stack_top;
-  frame->rbp = stack_top;
-  frame->rax = 0;
-  frame->rbx = 0;
-  frame->rcx = 0;
-  frame->rdx = 0;
-  frame->rsi = 0;
-  frame->rdi = 0;
-  frame->r8 = 0;
-  frame->r9 = 0;
-  frame->r10 = 0;
-  frame->r11 = 0;
-  frame->r12 = 0;
-  frame->r13 = 0;
-  frame->r14 = 0;
-  frame->r15 = 0;
-  frame->cs = USER_CODE_SEGMENT;
-  frame->ss = USER_DATA_SEGMENT;
-  frame->rflags = 0x202;
-
-  if(proc->cpu_state == NULL) {
-    proc->cpu_state = kmalloc(sizeof(cpu_state_t));
-    if(proc->cpu_state == NULL) {
-      serial_printf("proc_exec_image: cpu_state allocation failed\n");
-      result = -ENOMEM;
-      goto fail;
-    }
-  }
-
-  if(!proc_setup_exec_stack(proc, frame, args)) {
-    result = -EFAULT;
-    serial_printf("proc_exec_image: setup_exec_stack failed\n");
-    goto fail;
-  }
-
+  *frame = prepared;
   memcpy(proc->cpu_state, frame, sizeof(syscall_frame_t));
   SCHED_TRACE("proc_exec_image: completed successfully\n");
 
@@ -1558,6 +1630,12 @@ int proc_exec_image(proc_info_p proc,
   kfree(staging);
 
   // Handler and restorer addresses belong to the replaced executable.
+  proc->fp_saved = false;
+  proc_restore_fp(proc);
+  proc->cancel_handler = 0;
+  proc->cancel_async = proc->cancel_disabled = proc->cancel_pending = false;
+  proc->thread_context = 0;
+  msr_write(IA32_FS_BASE, 0);
   proc_signal_reset_on_exec(proc);
   return 0;
 
@@ -1589,142 +1667,53 @@ fail:
   return result;
 }
 
-static bool proc_setup_exec_stack(proc_info_p proc,
-                                 syscall_frame_t* frame,
-                                 const proc_exec_args_t* args) {
-  if(proc == NULL || frame == NULL) {
-    return false;
+static bool proc_push_args(proc_info_p image, char* const* strings, size_t count,
+                           uintptr_t* sp, uintptr_t* vector) {
+  if(count > (SIZE_MAX / sizeof(uintptr_t)) - 1) { return false; }
+  size_t bytes = (count + 1) * sizeof(uintptr_t);
+  uintptr_t* pointers = kmalloc(bytes);
+  if(!pointers) { return false; }
+  pointers[count] = 0;
+  bool ok = true;
+  for(size_t i = 0; i < count; i++) {
+    pointers[i] = 0;
+    if(!strings || !strings[i]) { continue; }
+    size_t size = strlen(strings[i]) + 1;
+    if(size > *sp - image->user_stack_base_vaddr) { ok = false; break; }
+    *sp -= size;
+    if(!proc_user_copy_out(image, *sp, strings[i], size)) { ok = false; break; }
+    pointers[i] = *sp;
   }
+  *sp &= ~(uintptr_t)15;
+  if(ok && bytes <= *sp - image->user_stack_base_vaddr) {
+    *sp -= bytes;
+    *vector = *sp;
+    ok = proc_user_copy_out(image, *sp, pointers, bytes);
+  } else { ok = false; }
+  kfree(pointers);
+  return ok;
+}
 
-  if(args == NULL) {
-    frame->rdi = 0;
-    frame->rsi = 0;
-    frame->rdx = 0;
-    return true;
-  }
-
-  size_t argc = args->argc;
-  size_t envc = args->envc;
-  char** argv = args->argv;
-  char** envp = args->envp;
-
+static bool proc_setup_exec_stack(proc_info_p image, syscall_frame_t* frame,
+                                  const proc_exec_args_t* args) {
+  if(!args) { return true; }
   uintptr_t sp = frame->rsp;
-  uintptr_t stack_base = proc->user_stack_base_vaddr;
-
-  uintptr_t* argv_ptrs = NULL;
-  uintptr_t* envp_ptrs = NULL;
-
-  if(argc > 0) {
-    argv_ptrs = kmalloc(sizeof(uintptr_t) * argc);
-    if(argv_ptrs == NULL) {
-      return false;
-    }
-  }
-
-  if(envc > 0) {
-    envp_ptrs = kmalloc(sizeof(uintptr_t) * envc);
-    if(envp_ptrs == NULL) {
-      kfree(argv_ptrs);
-      return false;
-    }
-  }
-
-  for(size_t i = 0; i < envc; i++) {
-    const char* str = envp ? envp[i] : NULL;
-    if(str == NULL) {
-      envp_ptrs[i] = 0;
-      continue;
-    }
-    size_t len = strlen(str) + 1;
-    if(sp < stack_base + len) {
-      if(argv_ptrs) {
-        kfree(argv_ptrs);
-      }
-      if(envp_ptrs) {
-        kfree(envp_ptrs);
-      }
-      return false;
-    }
-    sp -= len;
-    memcpy((void*)sp, str, len);
-    envp_ptrs[i] = sp;
-  }
-
-  for(size_t i = 0; i < argc; i++) {
-    const char* str = argv ? argv[i] : NULL;
-    if(str == NULL) {
-      argv_ptrs[i] = 0;
-      continue;
-    }
-    size_t len = strlen(str) + 1;
-    if(sp < stack_base + len) {
-      if(argv_ptrs) {
-        kfree(argv_ptrs);
-      }
-      if(envp_ptrs) {
-        kfree(envp_ptrs);
-      }
-      return false;
-    }
-    sp -= len;
-    memcpy((void*)sp, str, len);
-    argv_ptrs[i] = sp;
-  }
-
-  sp &= ~((uintptr_t)0xf);
-
-  if(sp < stack_base + sizeof(uintptr_t)) {
-    if(argv_ptrs) {
-      kfree(argv_ptrs);
-    }
-    if(envp_ptrs) {
-      kfree(envp_ptrs);
-    }
-    return false;
-  }
-
+  uintptr_t envp, argv;
+  if(!proc_push_args(image, args->envp, args->envc, &sp, &envp) ||
+     !proc_push_args(image, args->argv, args->argc, &sp, &argv)) { return false; }
+  sp &= ~(uintptr_t)15;
+  if(sp < image->user_stack_base_vaddr + sizeof(uintptr_t)) { return false; }
   sp -= sizeof(uintptr_t);
-  *((uintptr_t*)sp) = 0;
-  for(size_t i = envc; i > 0; i--) {
-    sp -= sizeof(uintptr_t);
-    *((uintptr_t*)sp) = envp_ptrs ? envp_ptrs[i - 1] : 0;
-  }
-  uintptr_t envp_user = sp;
-
-  sp -= sizeof(uintptr_t);
-  *((uintptr_t*)sp) = 0;
-  for(size_t i = argc; i > 0; i--) {
-    sp -= sizeof(uintptr_t);
-    *((uintptr_t*)sp) = argv_ptrs ? argv_ptrs[i - 1] : 0;
-  }
-  uintptr_t argv_user = sp;
-
-  sp &= ~((uintptr_t)0xf);
-
-  sp -= sizeof(uintptr_t);
-  *((uintptr_t*)sp) = argc;
-
+  if(!proc_user_write64(image, sp, args->argc)) { return false; }
   frame->rsp = sp;
-  frame->rdi = argc;
-  frame->rsi = argv_user;
-  frame->rdx = envp_user;
-  SCHED_TRACE("proc_setup_exec_stack: argc=%lu argv=%lx envp=%lx sp=%lx\n",
-              (unsigned long)argc,
-              (unsigned long)argv_user,
-              (unsigned long)envp_user,
-              (unsigned long)sp);
-
-  if(argv_ptrs) {
-    kfree(argv_ptrs);
-  }
-  if(envp_ptrs) {
-    kfree(envp_ptrs);
-  }
-
+  frame->rdi = args->argc;
+  frame->rsi = argv;
+  frame->rdx = envp;
   return true;
 }
 
-int proc_waitpid(proc_info_p parent, int pid, int options, int* status_out) {
+int proc_waitpid(proc_info_p caller, int pid, int options, int* status_out) {
+  proc_info_p parent = proc_group(caller);
   if(parent == NULL) {
     return -EINVAL;
   }
@@ -1751,8 +1740,8 @@ int proc_waitpid(proc_info_p parent, int pid, int options, int* status_out) {
             *status_out = child->stop_status;
           }
           child->stop_status_pending = false;
-          parent->waitpid_waiting = false;
-          parent->waitpid_target = -1;
+          caller->waitpid_waiting = false;
+          caller->waitpid_target = -1;
           return (int)child->pid;
         }
       }
@@ -1764,8 +1753,8 @@ int proc_waitpid(proc_info_p parent, int pid, int options, int* status_out) {
           }
           child->continued_pending = false;
           child->continue_status = 0;
-          parent->waitpid_waiting = false;
-          parent->waitpid_target = -1;
+          caller->waitpid_waiting = false;
+          caller->waitpid_target = -1;
           return (int)child->pid;
         }
       }
@@ -1819,6 +1808,7 @@ bool proc_user_buffer_accessible(proc_info_p proc, const void* ptr, size_t lengt
 }
 
 bool proc_user_touch_range(proc_info_p proc, virt_addr_t addr, size_t length, bool write) {
+  proc = proc_group(proc);
   if(proc == NULL) {
     return false;
   }
@@ -1863,97 +1853,34 @@ bool proc_user_touch_range(proc_info_p proc, virt_addr_t addr, size_t length, bo
 }
 
 bool proc_user_write64(proc_info_p proc, virt_addr_t addr, uint64_t value) {
-  if(!proc_user_touch_range(proc, addr, sizeof(uint64_t), true)) {
-    return false;
-  }
+  return proc_user_copy_out(proc, addr, &value, sizeof(value));
+}
 
-  phys_addr_t root = proc->address_space_root;
-  if(root == 0) {
-    root = pmm_get_kernel_cr3();
+// Menios schedules on a single CPU. Hold mappings stable from validation
+// through the byte copy, including calls resumed from an interruptible wait.
+static bool proc_user_copy(proc_info_p proc, uintptr_t user_addr, void* buffer,
+                           size_t length, bool to_user) {
+  if(!length) { return true; }
+  uint64_t flags = interrupts_save_disable();
+  bool ok = proc_user_touch_range(proc, user_addr, length, to_user);
+  if(ok) {
+    phys_addr_t root = proc->address_space_root;
+    phys_addr_t original = read_cr3();
+    if(original != root) { write_cr3(root); }
+    if(to_user) { memcpy((void*)user_addr, buffer, length); }
+    else { memcpy(buffer, (void*)user_addr, length); }
+    if(original != root) { write_cr3(original); }
   }
-
-  bool needs_switch = read_cr3() != root;
-  phys_addr_t original = 0;
-  if(needs_switch) {
-    original = read_cr3();
-    write_cr3(root);
-  }
-
-  pml4_walk_result_t walk = pmm_walk_address(root, addr);
-  if(walk.pt_entry == NULL || !walk.pt_entry->present) {
-    if(needs_switch) {
-      write_cr3(original);
-    }
-    return false;
-  }
-
-  uint64_t* dest = (uint64_t*)addr;
-  *dest = value;
-
-  if(needs_switch) {
-    write_cr3(original);
-  }
-  return true;
+  interrupts_restore(flags);
+  return ok;
 }
 
 bool proc_user_copy_in(proc_info_p proc, void* dest, virt_addr_t src, size_t length) {
-  if(length == 0) {
-    return true;
-  }
-
-  if(!proc_user_touch_range(proc, src, length, false)) {
-    return false;
-  }
-
-  phys_addr_t root = proc->address_space_root;
-  if(root == 0) {
-    root = pmm_get_kernel_cr3();
-  }
-
-  bool needs_switch = read_cr3() != root;
-  phys_addr_t original = 0;
-  if(needs_switch) {
-    original = read_cr3();
-    write_cr3(root);
-  }
-
-  memcpy(dest, (const void*)src, length);
-
-  if(needs_switch) {
-    write_cr3(original);
-  }
-
-  return true;
+  return proc_user_copy(proc, src, dest, length, false);
 }
 
 bool proc_user_copy_out(proc_info_p proc, virt_addr_t dest, const void* src, size_t length) {
-  if(length == 0) {
-    return true;
-  }
-
-  if(!proc_user_touch_range(proc, dest, length, true)) {
-    return false;
-  }
-
-  phys_addr_t root = proc->address_space_root;
-  if(root == 0) {
-    root = pmm_get_kernel_cr3();
-  }
-
-  bool needs_switch = read_cr3() != root;
-  phys_addr_t original = 0;
-  if(needs_switch) {
-    original = read_cr3();
-    write_cr3(root);
-  }
-
-  memcpy((void*)dest, src, length);
-
-  if(needs_switch) {
-    write_cr3(original);
-  }
-
-  return true;
+  return proc_user_copy(proc, dest, (void*)src, length, true);
 }
 
 void proc_create_user(proc_info_p proc, const char* name, const void* code_blob, size_t code_size, void* arg) {
@@ -2089,6 +2016,96 @@ void scheduler_initialize(void) {
   printf(".OK\n");
 }
 
+proc_info_p proc_thread_lookup(uint32_t tid) {
+  for(size_t i = 0; i < PROC_MAX; i++) {
+    proc_info_p t = procs[i];
+    if(t && t->tid == tid && proc_group(t) == proc_group(current)) { return t; }
+  }
+  return NULL;
+}
+
+long proc_thread_create(uintptr_t entry, uintptr_t routine, uintptr_t arg, size_t stack_size, bool detached) {
+  proc_info_p owner = proc_group(current);
+  vm_region_t* code = vm_region_find(owner, entry);
+  if(!current->user_mode || !code || vm_region_is_guard(code, entry) ||
+     !(code->flags & VM_REGION_FLAG_USER) || !(code->flags & VM_REGION_FLAG_EXEC)) {
+    return -EINVAL;
+  }
+  if(stack_size < PTHREAD_STACK_MIN || stack_size > SIZE_MAX - PAGE_SIZE) { return -EINVAL; }
+  if(owner->group_exiting || owner->exec_requester) { return -EAGAIN; }
+  proc_info_p task = kmalloc(sizeof(*task));
+  if(!task) { return -EAGAIN; }
+  memset(task, 0, sizeof(*task));
+  task->group_leader = owner;
+  if(!proc_table_insert(task)) { kfree(task); return -EAGAIN; }
+  task->stack_pointer = kmalloc(PROC_STACK_SIZE + 15);
+  if(!task->stack_pointer) { proc_free_resources(task); return -EAGAIN; }
+  task->stack_base = (uintptr_t*)(((uintptr_t)task->stack_pointer + 15) & ~(uintptr_t)15);
+  stack_size = (stack_size + PAGE_SIZE - 1) & ~(size_t)(PAGE_SIZE - 1);
+  void* base = kmmap(NULL, stack_size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+  if(base == MAP_FAILED) { proc_free_resources(task); return -EAGAIN; }
+  vm_region_find(owner, (uintptr_t)base)->type = VM_REGION_THREAD_STACK;
+  task->user_stack_base_vaddr = (uintptr_t)base;
+  task->user_stack_size = stack_size;
+  task->pid = owner->pid;
+  task->tid = last_pid++;
+  task->user_mode = true;
+  proc_save_fp(task);
+  task->thread_detached = detached;
+  task->address_space_root = owner->address_space_root;
+  memcpy(task->name, owner->name, sizeof(task->name));
+  task->signal_blocked = current->signal_blocked;
+  proc_prepare_switch_frame(task);
+  task->cpu_state->rip = entry;
+  task->cpu_state->rsp = (uintptr_t)base + stack_size - 8;
+  task->cpu_state->rdi = routine;
+  task->cpu_state->rsi = arg;
+  task->cpu_state->cs = USER_CODE_SEGMENT;
+  task->cpu_state->ss = USER_DATA_SEGMENT;
+  task->cpu_state->rflags = 0x202;
+  proc_set_priority(task, current->priority);
+  proc_execute(task);
+  return task->tid;
+}
+
+long proc_thread_join(uint32_t tid, uintptr_t result, syscall_frame_t* frame) {
+  proc_info_p task = proc_thread_lookup(tid);
+  if(!task) { return -ESRCH; }
+  if(task->thread_detached) { return -EINVAL; }
+  for(proc_info_p t = task; t; t = t->joining) {
+    if(t == current) { return -EDEADLK; }
+  }
+  for(size_t i = 0; i < PROC_MAX; i++) {
+    if(procs[i] && procs[i]->joining == task) { return -EINVAL; }
+  }
+  current->joining = task;
+  while(!task->thread_finished) {
+    current->state = PROC_STATE_WAITING;
+    proc_request_block();
+    proc_switch((cpu_state_p)frame);
+    if(proc_signal_has_unblocked(current)) { current->joining = NULL; return -EINTR; }
+  }
+  current->joining = NULL;
+  if(result && !proc_user_copy_out(current, result, &task->thread_result, sizeof(uintptr_t))) {
+    return -EFAULT;
+  }
+  task->thread_detached = true;
+  if(task->group_leader) { scheduler_cleanup_process(task); }
+  return 0;
+}
+
+long proc_thread_detach(uint32_t tid) {
+  proc_info_p task = proc_thread_lookup(tid);
+  if(!task) { return -ESRCH; }
+  if(task->thread_detached) { return -EINVAL; }
+  for(size_t i = 0; i < PROC_MAX; i++) {
+    if(procs[i] && procs[i]->joining == task) { return -EINVAL; }
+  }
+  task->thread_detached = true;
+  if(task->thread_finished && task->group_leader) { scheduler_cleanup_process(task); }
+  return 0;
+}
+
 static inline int encode_exit_status(int code) {
   return (code & 0xff) << 8;
 }
@@ -2097,25 +2114,56 @@ static inline int encode_signal_status(int signo) {
   return signo & 0x7f;
 }
 
-static void proc_exit_with_status(int status) {
-  if(current->exit_pending) { status = current->exit_code; current->exit_pending = false; }
-  current->state = PROC_STATE_ZOMBIE;
-  current->exit_code = status;
-  current->stopped = false;
-  current->stop_status_pending = false;
-  current->continued_pending = false;
-  SCHED_TRACE("proc_exit: Process %s exited with status %d\n", current->name, status);
+void proc_thread_exit(uintptr_t result) {
+  proc_info_p owner = proc_group(current);
+  current->thread_result = result;
+  current->thread_finished = true;
+  current->joining = NULL;
+  if(current->group_leader && current->user_stack_size) {
+    vm_unmap(owner, current->user_stack_base_vaddr, current->user_stack_size);
+    current->user_stack_size = 0;
+  }
+  proc_info_p exec = owner->exec_requester;
+  if(exec && (exec->state == PROC_STATE_WAITING || exec->state == PROC_STATE_SLEEPING)) {
+    proc_mark_ready(exec);
+  }
+  bool alive = false;
+  for(size_t i = 0; i < PROC_MAX; i++) {
+    proc_info_p t = procs[i];
+    if(!t || proc_group(t) != owner) { continue; }
+    if(t->joining == current) { proc_mark_ready(t); }
+    if(!t->thread_finished) { alive = true; }
+  }
+  current->state = current->group_leader && current->thread_detached ?
+                   PROC_STATE_TERMINATED : PROC_STATE_WAITING;
+  if(!alive) {
+    for(size_t i = 0; i < PROC_MAX; i++) {
+      proc_info_p t = procs[i];
+      if(t && t != current && t->group_leader == owner) { scheduler_retire_process(t); }
+    }
+    if(current != owner) { current->state = PROC_STATE_TERMINATED; }
+    owner->state = PROC_STATE_ZOMBIE;
+    owner->exit_code = owner->group_status;
+    owner->stopped = owner->stop_status_pending = owner->continued_pending = false;
+    proc_wake_waiting_parent(owner);
+  }
+  scheduler_actions |= SCHED_ACTION_FORCE;
+}
 
-  proc_info_p parent = current->parent;
-  if(parent != NULL && parent->waitpid_waiting) {
-    if(parent->waitpid_target == -1 || parent->waitpid_target == (int)current->pid) {
-      parent->waitpid_waiting = false;
-      parent->waitpid_target = -1;
-      proc_mark_ready(parent);
+static void proc_exit_with_status(int status) {
+  proc_info_p owner = proc_group(current);
+  if(!owner->group_exiting) {
+    owner->group_exiting = true;
+    owner->group_status = current->exit_pending ? current->exit_code : status;
+    for(size_t i = 0; i < PROC_MAX; i++) {
+      proc_info_p t = procs[i];
+      if(t && t != current && proc_group(t) == owner && !t->thread_finished) {
+        proc_signal_send(t, SIGKILL);
+      }
     }
   }
-
-  scheduler_actions |= SCHED_ACTION_FORCE;
+  current->exit_pending = false;
+  proc_thread_exit(0);
 }
 
 void proc_exit(int code) {
@@ -2136,7 +2184,18 @@ int proc_kill_pid(uint32_t pid, int code) {
     return -ESRCH;
   }
 
-  if(target->syscall_defer_signals) {
+  // A task may have siblings or a suspended syscall with registered waiters.
+  // Deliver termination on its own stack so each outstanding wait can unwind.
+  for(size_t i = 0; i < PROC_MAX; i++) {
+    proc_info_p sibling = procs[i];
+    if(sibling && sibling->group_leader == target) {
+      target->group_exiting = true;
+      target->group_status = code;
+      if(!sibling->thread_finished) { proc_signal_send(sibling, SIGKILL); }
+    }
+  }
+  if(target->thread_finished) { return 0; }
+  if(target->group_exiting || target->syscall_defer_signals) {
     target->exit_code = code;
     target->exit_pending = true;
     return proc_signal_send(target, SIGKILL);

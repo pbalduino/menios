@@ -5,6 +5,10 @@
 extern "C" {
 #endif
 
+#define PTHREAD_KEYS_MAX 1024
+#define PTHREAD_DESTRUCTOR_ITERATIONS 4
+#define PTHREAD_STACK_MIN 16384
+
 #define CHAR_BIT 8
 
 #define SCHAR_MIN  (-128)

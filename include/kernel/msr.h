@@ -36,6 +36,7 @@ static inline void msr_write(uint32_t msr, uint64_t value) {
 #define IA32_STAR               0xC0000081u
 #define IA32_LSTAR              0xC0000082u
 #define IA32_FMASK              0xC0000084u
+#define IA32_FS_BASE            0xC0000100u
 #define IA32_GS_BASE            0xC0000101u
 #define IA32_KERNEL_GS_BASE     0xC0000102u
 

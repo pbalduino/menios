@@ -49,44 +49,15 @@ Other points:
 * `vm_region_handle_fault()` handles lazy ELF, stack, anonymous and private file-snapshot pages, enforcing region permissions and guards. Invalid accesses or allocation failures take the `SIGSEGV` path. Kernel copies validate and populate user ranges before accessing them.
 * Private regular-file mappings snapshot data during mmap, preserve descriptor position and survive descriptor closure. The fault handler does not perform disk I/O. See [per-process VM](per_process_vm.md) and [fault diagnostics](page_fault_handler.md).
 
-## User Copy Concurrency (Reviewed 2026-12-07)
+## User copies and shared address spaces
 
-`proc_user_copy_in()` and `proc_user_copy_out()` prepare mappings with
-`proc_user_touch_range()` and then copy bytes. They do not pin pages or provide a
-general fault-recovery mechanism for a concurrent unmap.
+Each pthread has a guarded user stack and a kernel stack. Threads in one
+process share the page-table root and the leader's VM region table. User copy
+helpers disable interrupts on the scheduling CPU while validating the entire
+range, resolving lazy pages, and copying bytes. They restore the original
+interrupt state on success and failure. This relies on the single-CPU
+scheduler. Running siblings simultaneously on multiple CPUs requires an
+address-space lock or page pinning.
 
-The current user API does not create threads sharing one address space:
-`include/menios/syscall.h` has no clone/thread-creation syscall, and
-`proc_fork()` allocates a new page-table root before `vm_clone()` copies the
-private regions. `kmunmap()` acts on `current`, not on another process. Shared
-memory shares backing pages through separate per-process mappings; detaching
-one process does not remove another process's page-table entries. Signal sending
-queues delivery rather than synchronously destroying the target's mappings.
-
-Consequently, the code-review scenario of a second user thread unmapping the
-same address space during `listdir` is not available through the current API.
-This closes that specific hypothesis, not every possible user-pointer fault.
-Before adding shared-address-space threads, concurrent address-space teardown,
-or SMP execution of such threads, define synchronization/page pinning and
-recoverable copy faults, and add concurrent unmap/copy regression tests.
-
-## User Address Spaces (Planned Enhancements)
-
-Work remaining after issue #28 (also expanded in `docs/architecture/per_process_vm.md`):
-
-* **Canonical Layout**: Define fixed bases for text, rodata, data/BSS, heap, stack, and mmappable regions so PIDs no longer influence addresses, preserving the existing guard margins.
-* **Native Kernel Heap Region**: Introduce a true kernel-managed grow-up heap region for `brk`/`sbrk` syscalls, and wire it into the existing region-based lazy allocation and cleanup paths. (Currently, userland uses a libc shim backed by `mmap`.)
-* **Address-Space Isolation**: Replace the "clone kernel CR3" strategy with a curated template that maps only the required shared kernel ranges plus user regions, and extend protection and teardown for future shared-address-space threads. Region-based unmap already releases lazy frames and backing references.
-* **File Paging**: Extend the existing lazy snapshot mechanism with disk I/O on fault and a shared file-page cache if required. Shared writable file mappings and copy-on-write remain future work.
-
-## Open Questions / Future Work
-
-* Backing snapshots retain initialized file bytes in memory. Paging directly from storage would require explicit I/O, lifetime and synchronization rules.
-* The kernel heap uses a bounded virtual arena; larger or per-CPU arenas should follow demonstrated demand.
-* `/proc/meminfo` (procfs) now reports physical allocator statistics (usable/free bytes) so userland tools can observe system memory without digging through serial logs. For user-mode heap details, libc exposes `menios_malloc_stats()` with arena/direct-mmap counters.
-
-* We have not finalised the layout for kernel modules, PCI MMIO windows, or per-CPU structures. When SMP work begins, the memory map will need to document per-CPU stacks and data segments.
-
----
-
-_Last updated: 2026-12-09_
+Blocking file operations hold a kernel buffer across the wait. Reads validate
+the destination again when copying the result back to userspace.

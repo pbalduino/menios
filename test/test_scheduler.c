@@ -666,8 +666,33 @@ void test_legacy_kill_preserves_status_after_blocked_syscall_unwinds(void) {
   current=&kernel_process_info;
 }
 
+void test_task_table_full_preserves_registered_tasks(void) {
+  for(unsigned i = 1; i < PROC_MAX; i++) { procs[i] = &first; }
+  TEST_ASSERT_FALSE(proc_table_insert(&second));
+  for(unsigned i = 1; i < PROC_MAX; i++) { TEST_ASSERT_EQUAL_PTR(&first, procs[i]); }
+  procs[3] = NULL;
+  TEST_ASSERT_TRUE(proc_table_insert(&second));
+  TEST_ASSERT_EQUAL_PTR(&second, procs[3]);
+}
+
+void test_thread_lookup_is_scoped_to_the_callers_process(void) {
+  first.pid = first.tid = 5;
+  second.pid = 5;
+  second.tid = 8;
+  second.group_leader = &first;
+  procs[1] = &first;
+  procs[2] = &second;
+  TEST_ASSERT_NULL(proc_thread_lookup(8));
+  current = &second;
+  TEST_ASSERT_EQUAL_PTR(&second, proc_thread_lookup(8));
+  TEST_ASSERT_EQUAL_PTR(&first, proc_thread_lookup(5));
+  TEST_ASSERT_NULL(proc_find_by_pid(8));
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_task_table_full_preserves_registered_tasks);
+  RUN_TEST(test_thread_lookup_is_scoped_to_the_callers_process);
   RUN_TEST(test_cache_wait_progresses_without_heap_or_stale_waiters);
   RUN_TEST(test_mutex_contention_parks_only_after_releasing_internal_lock);
   RUN_TEST(test_semaphore_wait_progresses_when_heap_allocation_fails);

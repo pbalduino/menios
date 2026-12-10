@@ -7,6 +7,7 @@
 #include <kernel/heap.h>
 #include <kernel/kernel.h>
 #include <kernel/mman.h>
+#include <kernel/msr.h>
 #include <kernel/proc.h>
 #include <kernel/pmm.h>
 #include <kernel/serial.h>
@@ -217,7 +218,7 @@ static bool mmap_select_base(void* addr_hint,
     return false;
   }
 
-  virt_addr_t base_hint = current->mmap_next ? current->mmap_next : current->mmap_base;
+  virt_addr_t base_hint = proc_group(current)->mmap_next ? proc_group(current)->mmap_next : proc_group(current)->mmap_base;
   virt_addr_t base = addr_hint ? page_align_down_addr((virt_addr_t)addr_hint)
                                : page_align_up_addr(base_hint);
   bool hint = (addr_hint != NULL);
@@ -227,12 +228,12 @@ static bool mmap_select_base(void* addr_hint,
   }
 
   virt_addr_t end = base + aligned_len;
-  if(base < current->mmap_base || end > current->mmap_limit || base >= end) {
+  if(base < proc_group(current)->mmap_base || end > proc_group(current)->mmap_limit || base >= end) {
     return false;
   }
 
   if(!hint) {
-    while(end <= current->mmap_limit && vm_range_overlaps(current, base, aligned_len)) {
+    while(end <= proc_group(current)->mmap_limit && vm_range_overlaps(proc_group(current), base, aligned_len)) {
       base = page_align_up_addr(end);
       if(check_overflow(base, aligned_len)) {
         return false;
@@ -240,10 +241,10 @@ static bool mmap_select_base(void* addr_hint,
       end = base + aligned_len;
     }
 
-    if(end > current->mmap_limit || base >= end) {
+    if(end > proc_group(current)->mmap_limit || base >= end) {
       return false;
     }
-  } else if(vm_range_overlaps(current, base, aligned_len)) {
+  } else if(vm_range_overlaps(proc_group(current), base, aligned_len)) {
     return false;
   }
 
@@ -597,7 +598,11 @@ static uint64_t syscall_finalize(syscall_frame_t* frame) {
   }
 
   // Blocking socket operations have now released waiters, buffers and file refs.
-  if(current) { current->syscall_defer_signals = false; }
+  if(current) {
+    current->syscall_defer_signals = false;
+    proc_deliver_cancel(current, (cpu_state_p)frame);
+    current->cancel_point = false;
+  }
   proc_signal_delivery_t delivery =
       proc_signal_handle_pending(current, (cpu_state_t*)frame);
   if(delivery == PROC_SIGNAL_DELIVERY_TERMINATED ||
@@ -721,6 +726,55 @@ out:
   return false;
 }
 
+static uint64_t syscall_thread_handler(syscall_frame_t* frame) {
+  if(!current || !current->user_mode) { return -EPERM; }
+  switch(frame->rax) {
+    case SYS_THREAD_CREATE:
+      if(frame->r8 > 1) { return -EINVAL; }
+      return proc_thread_create(frame->rdi, frame->rsi, frame->rdx, frame->r10, frame->r8);
+    case SYS_THREAD_EXIT:
+      proc_thread_exit(frame->rdi);
+      proc_switch((cpu_state_p)frame);
+      return 0;
+    case SYS_THREAD_JOIN: return proc_thread_join(frame->rdi, frame->rsi, frame);
+    case SYS_THREAD_DETACH: return proc_thread_detach(frame->rdi);
+    case SYS_THREAD_SELF: return current->tid;
+    case SYS_THREAD_CONTEXT: return current->thread_context;
+    case SYS_THREAD_SET_CONTEXT:
+      if(frame->rdi >= (1ull << 47)) { return -EINVAL; }
+      if(frame->rsi >= (1ull << 47)) { return -EINVAL; }
+      current->cancel_handler = frame->rsi;
+      current->thread_context = frame->rdi;
+      msr_write(IA32_FS_BASE, frame->rdi);
+      return 0;
+    case SYS_THREAD_CANCEL: {
+      proc_info_p t = proc_thread_lookup(frame->rdi);
+      if(!t || t->thread_finished) { return -ESRCH; }
+      t->cancel_pending = true;
+      if(proc_cancel_requested(t) && (t->state == PROC_STATE_WAITING || t->state == PROC_STATE_SLEEPING)) {
+        proc_mark_ready(t);
+      }
+      return 0;
+    }
+    case SYS_THREAD_CANCELSTATE:
+    case SYS_THREAD_CANCELTYPE: {
+      if(frame->rdi > 1) { return -EINVAL; }
+      bool* setting = frame->rax == SYS_THREAD_CANCELSTATE ? &current->cancel_disabled : &current->cancel_async;
+      int old = *setting;
+      if(frame->rsi && !proc_user_copy_out(current, frame->rsi, &old, sizeof(old))) { return -EFAULT; }
+      *setting = frame->rdi;
+      return 0;
+    }
+    case SYS_THREAD_TESTCANCEL: return 0;
+    case SYS_THREAD_KILL: {
+      proc_info_p target = proc_thread_lookup(frame->rdi);
+      if(!target || target->thread_finished) { return -ESRCH; }
+      return frame->rsi ? proc_signal_send(target, frame->rsi) : 0;
+    }
+    default: return -ENOSYS;
+  }
+}
+
 static void syscall_register(uint64_t number, syscall_handler_t handler) {
   if(number >= SYSCALL_MAX) {
     serial_printf("syscall_register: number %lu out of range\n", number);
@@ -736,6 +790,9 @@ void syscall_initialize(void) {
     syscall_table[i] = syscall_stub_unimplemented;
   }
 
+  for(unsigned i = SYS_THREAD_CREATE; i <= SYS_THREAD_TESTCANCEL; i++) {
+    syscall_register(i, syscall_thread_handler);
+  }
   syscall_register(SYS_POLL, poll_syscall);
   syscall_register(SYS_READ, syscall_read_handler);
   syscall_register(SYS_WRITE, syscall_write_handler);
@@ -818,6 +875,13 @@ uint64_t syscall_dispatch(syscall_frame_t* frame) {
   uint64_t number = frame->rax;
 
   if(current != NULL) {
+    current->cancel_point = number == SYS_THREAD_TESTCANCEL || number == SYS_THREAD_JOIN ||
+      number == SYS_READ || number == SYS_WRITE || number == SYS_OPEN || number == SYS_CLOSE ||
+      number == SYS_WAITPID || number == SYS_NANOSLEEP || number == SYS_POLL ||
+      number == SYS_SIGSUSPEND || number == SYS_SIGWAITINFO || number == SYS_CONNECT ||
+      number == SYS_ACCEPT || number == SYS_RECVFROM || number == SYS_RECVMSG ||
+      number == SYS_SENDTO || number == SYS_SENDMSG;
+    current->syscall_defer_signals = true;
     current->syscall_gs_active = true;
     current->syscall_gs_needs_restore = false;
   }
@@ -832,6 +896,7 @@ uint64_t syscall_dispatch(syscall_frame_t* frame) {
   if(number < SYSCALL_MAX) {
     syscall_handler_t handler = syscall_table[number];
     if(handler) {
+      if(proc_cancel_requested(current)) { return syscall_finalize(frame); }
       uint64_t result = handler(frame);
       frame->rax = result;
       SYSCALL_TRACE("syscall_dispatch: post-handler rip=%lx cs=%lx rsp=%lx rax=%lx\n",
@@ -961,7 +1026,7 @@ static uint64_t syscall_open_handler(syscall_frame_t* frame) {
   }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(current->cwd, path, absolute, sizeof(absolute))) {
+  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
     frame->rax = (uint64_t)(-ENAMETOOLONG);
     return frame->rax;
   }
@@ -1013,7 +1078,7 @@ static int kernel_stat_copy_to_user(const char* user_path, struct stat* user_buf
   }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(current->cwd, path, absolute, sizeof(absolute))) {
+  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
     return -ENAMETOOLONG;
   }
 
@@ -1246,7 +1311,7 @@ static uint64_t syscall_mmap_handler(syscall_frame_t* frame) {
   }
 
   uint32_t region_flags = prot_to_region_flags(prot);
-  if(!vm_map_physical(current, base, result.phys_addr, aligned_len, region_flags)) {
+  if(!vm_map_physical(proc_group(current), base, result.phys_addr, aligned_len, region_flags)) {
     if(current) {
       current->err_no = ENOMEM;
     }
@@ -1256,8 +1321,8 @@ static uint64_t syscall_mmap_handler(syscall_frame_t* frame) {
 
   if(!used_hint) {
     virt_addr_t next = page_align_up_addr(base + aligned_len);
-    if(next > current->mmap_next) {
-      current->mmap_next = next;
+    if(next > proc_group(current)->mmap_next) {
+      proc_group(current)->mmap_next = next;
     }
   }
 
@@ -1409,7 +1474,7 @@ static uint64_t syscall_execve_handler(syscall_frame_t* frame) {
   }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(current->cwd, path, absolute, sizeof(absolute))) {
+  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
     if(current) {
       current->err_no = ENAMETOOLONG;
     }
@@ -1515,6 +1580,7 @@ static uint64_t syscall_waitpid_handler(syscall_frame_t* frame) {
 
   for(;;) {
     int status = 0;
+    if(proc_signal_has_unblocked(caller)) { return -EINTR; }
     int result = proc_waitpid(caller, pid, options, &status);
     SYSCALL_TRACE("waitpid: loop result=%d status=%d\n", result, status);
 
@@ -1581,7 +1647,7 @@ static uint64_t syscall_listdir_handler(syscall_frame_t* frame) {
   }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(current->cwd, path, absolute, sizeof(absolute))) {
+  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
     frame->rax = (uint64_t)(-ENAMETOOLONG);
     return frame->rax;
   }
@@ -1635,7 +1701,7 @@ static uint64_t syscall_chdir_handler(syscall_frame_t* frame) {
   }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(current->cwd, path, absolute, sizeof(absolute))) {
+  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
     frame->rax = (uint64_t)(-ENAMETOOLONG);
     return frame->rax;
   }
@@ -1664,8 +1730,8 @@ static uint64_t syscall_chdir_handler(syscall_frame_t* frame) {
     return frame->rax;
   }
 
-  memcpy(current->cwd, absolute, len + 1);
-  current->cwd_len = len;
+  memcpy(proc_group(current)->cwd, absolute, len + 1);
+  proc_group(current)->cwd_len = len;
   frame->rax = 0;
   return frame->rax;
 }
@@ -1683,14 +1749,14 @@ static uint64_t syscall_getcwd_handler(syscall_frame_t* frame) {
     return frame->rax;
   }
 
-  size_t length = current->cwd_len ? current->cwd_len : 1;
+  size_t length = proc_group(current)->cwd_len ? proc_group(current)->cwd_len : 1;
   size_t needed = length + 1;
   if(needed > size) {
     frame->rax = (uint64_t)(-ERANGE);
     return frame->rax;
   }
 
-  if(!syscall_copy_to_user(user_buffer, current->cwd, needed)) {
+  if(!syscall_copy_to_user(user_buffer, proc_group(current)->cwd, needed)) {
     frame->rax = (uint64_t)(-EFAULT);
     return frame->rax;
   }
@@ -1717,7 +1783,7 @@ static uint64_t syscall_unlink_handler(syscall_frame_t* frame) {
   }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(current->cwd, path, absolute, sizeof(absolute))) {
+  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
     frame->rax = (uint64_t)(-ENAMETOOLONG);
     return frame->rax;
   }
@@ -1753,7 +1819,7 @@ static uint64_t syscall_mkdir_handler(syscall_frame_t* frame) {
   }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(current->cwd, path, absolute, sizeof(absolute))) {
+  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
     frame->rax = (uint64_t)(-ENAMETOOLONG);
     return frame->rax;
   }
@@ -1782,7 +1848,7 @@ static uint64_t syscall_rmdir_handler(syscall_frame_t* frame) {
   }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(current->cwd, path, absolute, sizeof(absolute))) {
+  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
     frame->rax = (uint64_t)(-ENAMETOOLONG);
     return frame->rax;
   }
@@ -1818,13 +1884,13 @@ static uint64_t syscall_rename_handler(syscall_frame_t* frame) {
   }
 
   char old_absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(current->cwd, old_path, old_absolute, sizeof(old_absolute))) {
+  if(!vfs_build_absolute_path(proc_group(current)->cwd, old_path, old_absolute, sizeof(old_absolute))) {
     frame->rax = (uint64_t)(-ENAMETOOLONG);
     return frame->rax;
   }
 
   char new_absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(current->cwd, new_path, new_absolute, sizeof(new_absolute))) {
+  if(!vfs_build_absolute_path(proc_group(current)->cwd, new_path, new_absolute, sizeof(new_absolute))) {
     frame->rax = (uint64_t)(-ENAMETOOLONG);
     return frame->rax;
   }
@@ -1866,7 +1932,7 @@ static uint64_t syscall_mknod_handler(syscall_frame_t* frame) {
   }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(current->cwd, path, absolute, sizeof(absolute))) {
+  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
     frame->rax = (uint64_t)(-ENAMETOOLONG);
     return frame->rax;
   }
@@ -1897,7 +1963,7 @@ static uint64_t syscall_chmod_handler(syscall_frame_t* frame) {
   }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(current->cwd, path, absolute, sizeof(absolute))) {
+  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
     frame->rax = (uint64_t)(-ENAMETOOLONG);
     return frame->rax;
   }
@@ -1949,7 +2015,7 @@ static uint64_t syscall_utime_handler(syscall_frame_t* frame) {
   }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(current->cwd, path, absolute, sizeof(absolute))) {
+  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
     frame->rax = (uint64_t)(-ENAMETOOLONG);
     return frame->rax;
   }
@@ -2029,7 +2095,7 @@ static uint64_t syscall_proc_list_handler(syscall_frame_t* frame) {
 
   for(size_t i = 0; i < PROC_MAX; i++) {
     proc_info_p proc = procs[i];
-    if(proc == NULL) {
+    if(proc == NULL || proc->group_leader) {
       continue;
     }
 
@@ -2158,6 +2224,15 @@ static uint64_t syscall_kill_handler(syscall_frame_t* frame) {
     return frame->rax;
   }
 
+  // Prefer an eligible thread for process-directed signals.
+  for(size_t i = 0; i < PROC_MAX; i++) {
+    proc_info_p t = procs[i];
+    if(t && proc_group(t) == proc_group(target) && !t->thread_finished &&
+       (target->thread_finished || !(t->signal_blocked & sigbit(signo)))) {
+      target = t;
+      if(!(t->signal_blocked & sigbit(signo))) { break; }
+    }
+  }
   int rc = proc_signal_send(target, signo);
   frame->rax = (uint64_t)rc;
   return frame->rax;
@@ -2321,6 +2396,7 @@ static uint64_t syscall_sigwaitinfo_handler(syscall_frame_t* frame) {
   siginfo_t info_local;
 
   for(;;) {
+    if(proc_signal_has_unblocked(caller)) { return -EINTR; }
     int signo = proc_signal_take_pending(caller, mask, capture_info ? &info_local : NULL);
     if(signo < 0) {
       frame->rax = (uint64_t)signo;
@@ -2786,7 +2862,7 @@ static proc_itimer_t* proc_get_itimer(proc_info_p proc, int which) {
 
   switch(which) {
     case ITIMER_REAL:
-      return &proc->timers[PROC_ITIMER_REAL];
+      return &proc_group(proc)->timers[PROC_ITIMER_REAL];
     default:
       return NULL;
   }
@@ -3169,21 +3245,21 @@ static uint64_t syscall_shmat_handler(syscall_frame_t* frame) {
   }
 
   virt_addr_t base;
-  int sel_rc = shm_select_address(current, length, shmaddr, shmflg, &base);
+  int sel_rc = shm_select_address(proc_group(current), length, shmaddr, shmflg, &base);
   if(sel_rc != 0) {
     shm_region_unref(region);
     frame->rax = (uint64_t)(-sel_rc);
     return frame->rax;
   }
 
-  if(!vm_map_shared(current, region, base, flags, writable)) {
+  if(!vm_map_shared(proc_group(current), region, base, flags, writable)) {
     shm_region_unref(region);
     frame->rax = (uint64_t)(-ENOMEM);
     return frame->rax;
   }
 
-  if(!proc_shm_track_attachment(current, region, base, length, shmid, shmflg)) {
-    vm_unmap(current, base, length);
+  if(!proc_shm_track_attachment(proc_group(current), region, base, length, shmid, shmflg)) {
+    vm_unmap(proc_group(current), base, length);
     shm_region_unref(region);
     frame->rax = (uint64_t)(-ENOSPC);
     return frame->rax;
@@ -3191,8 +3267,8 @@ static uint64_t syscall_shmat_handler(syscall_frame_t* frame) {
 
   virt_addr_t end = base + length;
   virt_addr_t next = shm_align_up_page(end);
-  if(next > current->mmap_next) {
-    current->mmap_next = next;
+  if(next > proc_group(current)->mmap_next) {
+    proc_group(current)->mmap_next = next;
   }
 
   frame->rax = (uint64_t)base;
@@ -3214,7 +3290,7 @@ static uint64_t syscall_shmdt_handler(syscall_frame_t* frame) {
   virt_addr_t base = (virt_addr_t)addr;
   base = shm_align_down_hint(base, 0);
 
-  if(!proc_shm_detach(current, base)) {
+  if(!proc_shm_detach(proc_group(current), base)) {
     frame->rax = (uint64_t)(-EINVAL);
     return frame->rax;
   }

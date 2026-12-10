@@ -181,7 +181,7 @@ void idt_pf_isr_handler(idt_exception_p cpu_state) {
 
   bool handled = false;
   if(info.user && !info.reserved && !info.protection_key && !info.shadow_stack && !info.sgx_violation) {
-    handled = vm_region_handle_fault(current, cr2, info.present, info.write, info.user,
+    handled = vm_region_handle_fault(proc_group(current), cr2, info.present, info.write, info.user,
                                      info.instruction_fetch);
   }
 #if defined(CONFIG_DEBUG_VM_FAULT) && CONFIG_DEBUG_VM_FAULT

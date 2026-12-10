@@ -365,3 +365,18 @@ reapply an obsolete stop.
 timeout in milliseconds in RDX. The result is a ready-entry count, zero for
 timeout or negative errno. See [poll readiness](poll.md) for the public ABI,
 supported descriptor types, bounds and lifetime rules.
+
+## Userspace thread ABI
+
+Syscalls 121 through 132 manage tasks in the calling process. Creation takes
+the userspace trampoline, start routine, argument, stack size and detached
+flag in RDI, RSI, RDX, R10 and R8. The kernel supplies the stack and enters
+the trampoline with the start routine and its argument. A positive return to
+the creator is the new TID. Join takes a TID and an optional result pointer.
+Exit passes the full pointer-sized result. Detach and directed signals resolve
+TIDs only in the caller's thread group.
+
+The runtime registers its context pointer and cancellation trampoline on
+startup. Cancellation requests are held in the kernel until enabled and
+eligible for delivery. A blocked syscall unwinds before the kernel redirects
+execution to the trampoline. Userspace never accesses the kernel task structure.

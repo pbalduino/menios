@@ -130,7 +130,7 @@ void proc_signal_reset_on_exec(proc_info_p proc) {
   }
 
   for(int signo = 0; signo < SIG_MAX; signo++) {
-    struct sigaction* action = &proc->signal_actions[signo];
+    struct sigaction* action = &proc_group(proc)->signal_actions[signo];
     sighandler_t handler = action->sa_handler == SIG_IGN ? SIG_IGN : SIG_DFL;
     memset(action, 0, sizeof(*action));
     action->sa_handler = handler;
@@ -183,6 +183,8 @@ int proc_signal_dequeue(proc_info_p proc) {
 }
 
 bool proc_signal_has_unblocked(proc_info_p proc) {
+  if(proc && proc->exit_for_exec) { return true; }
+  if(proc_cancel_requested(proc)) { return true; }
   if(proc == NULL) {
     return false;
   }
@@ -214,7 +216,7 @@ int proc_signal_configure_action(proc_info_p proc,
     return -EINVAL;
   }
 
-  struct sigaction* slot = &proc->signal_actions[signo];
+  struct sigaction* slot = &proc_group(proc)->signal_actions[signo];
 
   if(old_action != NULL) {
     *old_action = *slot;
@@ -290,6 +292,10 @@ int proc_signal_send(proc_info_p proc, int signo) {
     proc->signal_pending &= ~sigbit(SIGCONT);
   }
 
+  if(signo == SIGKILL && proc->state == PROC_STATE_STOPPED) {
+    proc->stopped = false;
+    proc_mark_ready(proc);
+  }
   if((bit & unblockable_mask()) != 0) {
     proc_signal_enqueue(proc, signo);
     if((proc->signal_blocked & bit) == 0) {
@@ -332,10 +338,18 @@ proc_signal_delivery_t proc_signal_handle_pending(proc_info_p proc,
     return PROC_SIGNAL_DELIVERY_NONE;
   }
 
-  if(!proc->user_mode || proc == &kernel_process_info) {
+  if(!proc->user_mode || proc == &kernel_process_info || proc->thread_finished) {
     return PROC_SIGNAL_DELIVERY_NONE;
   }
 
+  if(proc->exit_for_exec) {
+    proc_thread_exit(0);
+    return PROC_SIGNAL_DELIVERY_TERMINATED;
+  }
+  // A newly created worker installs its thread pointer before running user handlers.
+  if(proc->group_leader && !proc->thread_context && !(proc->signal_pending & sigbit(SIGKILL))) {
+    return PROC_SIGNAL_DELIVERY_NONE;
+  }
   if(!proc_signal_pending(proc)) {
     return PROC_SIGNAL_DELIVERY_NONE;
   }
@@ -346,7 +360,7 @@ proc_signal_delivery_t proc_signal_handle_pending(proc_info_p proc,
       return PROC_SIGNAL_DELIVERY_NONE;
     }
 
-    struct sigaction action = proc->signal_actions[signo];
+    struct sigaction action = proc_group(proc)->signal_actions[signo];
     if(action.sa_handler == SIG_IGN) {
       if(signo == SIGSTOP) {
         proc_mark_stopped(proc, signo);

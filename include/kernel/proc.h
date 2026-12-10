@@ -121,6 +121,22 @@ typedef struct proc_info_t proc_info_t;
 typedef proc_info_t* proc_info_p;
 
 typedef struct proc_info_t {
+  proc_info_p  exec_requester;
+  bool         exit_for_exec;
+  proc_info_p  group_leader; // NULL for the original task of a process.
+  uint32_t     tid;
+  uintptr_t    thread_context;
+  uintptr_t    thread_result;
+  bool         group_exiting;
+  int          group_status;
+  uintptr_t    cancel_handler;
+  bool         cancel_pending;
+  bool         cancel_disabled;
+  bool         cancel_async;
+  bool         cancel_point;
+  bool         thread_finished;
+  bool         thread_detached;
+  proc_info_p  joining;
   proc_info_p  parent;
   uint32_t     children_count;
   uint32_t     pid;
@@ -187,9 +203,35 @@ typedef struct proc_info_t {
   int          signal_wait_result;
   bool         signal_sigsuspend_active;
   uint32_t     signal_sigsuspend_oldmask;
+  bool         fp_saved;
+  unsigned char fp_storage[512 + 15];
 } proc_info_t;
 
 typedef proc_info_t* proc_info_p;
+
+static inline proc_info_p proc_group(proc_info_p task) {
+  return task && task->group_leader ? task->group_leader : task;
+}
+
+static inline bool proc_cancel_requested(proc_info_p task) {
+  return task && task->cancel_pending && !task->cancel_disabled &&
+         (task->cancel_async || task->cancel_point) && task->cancel_handler;
+}
+
+static inline void proc_deliver_cancel(proc_info_p task, cpu_state_p frame) {
+  if(frame && (frame->cs & 3u) == 3u && proc_cancel_requested(task)) {
+    task->cancel_disabled = true;
+    task->cancel_pending = false;
+    frame->rip = task->cancel_handler;
+    frame->rsp = (frame->rsp & ~(uintptr_t)15) - 8;
+  }
+}
+
+long proc_thread_create(uintptr_t entry, uintptr_t routine, uintptr_t arg, size_t stack_size, bool detached);
+long proc_thread_join(uint32_t tid, uintptr_t result, struct syscall_frame_t* frame);
+long proc_thread_detach(uint32_t tid);
+void proc_thread_exit(uintptr_t result);
+proc_info_p proc_thread_lookup(uint32_t tid);
 
 static inline uint64_t proc_kernel_stack_top(proc_info_p proc) {
   if(proc == NULL) {

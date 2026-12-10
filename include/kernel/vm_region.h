@@ -16,6 +16,7 @@ typedef enum vm_region_type_t {
     VM_REGION_SHARED,
     VM_REGION_BSS,
     VM_REGION_GUARD,
+    VM_REGION_THREAD_STACK,
     VM_REGION_TYPE_COUNT
 } vm_region_type_t;
 

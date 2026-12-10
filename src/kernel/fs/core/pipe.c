@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <kernel/poll.h>
+#include <kernel/proc.h>
 #include <sys/fcntl.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -100,6 +101,7 @@ static int64_t pipe_read_impl(file_t* file, void* buffer, size_t length) {
   kmutex_lock(&shared->lock);
   for(;;) {
     while(shared->count == 0) {
+      if(proc_signal_has_unblocked(current)) { kmutex_unlock(&shared->lock); return -EINTR; }
       if(shared->writers == 0) {
         kmutex_unlock(&shared->lock);
         return (int64_t)total;
@@ -161,6 +163,7 @@ static int64_t pipe_write_impl(file_t* file, const void* buffer, size_t length) 
     }
 
     while(shared->count == PIPE_BUFFER_SIZE) {
+      if(proc_signal_has_unblocked(current)) { kmutex_unlock(&shared->lock); return total ? (int64_t)total : -EINTR; }
       if(shared->readers == 0) {
         kmutex_unlock(&shared->lock);
         return total ? (int64_t)total : -EPIPE;
