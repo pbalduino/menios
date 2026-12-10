@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Validate TCP diagnostic commands against real local host sockets."""
 import contextlib
+import os
 from pathlib import Path
 import select
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -126,14 +128,29 @@ for signo in (signal.SIGINT, signal.SIGTERM):
         process.send_signal(signo)
         assert b'1 connections handled' in finish(process, 128+signo)[0]
 
-# Closed stdout must fail cleanly, without dying from SIGPIPE or hanging the peer.
-with server(1) as (process, number), tempfile.TemporaryFile() as source:
-    source.write(payload); source.seek(0)
-    transfer = subprocess.Popen(command('connect', '127.0.0.1', number), stdin=source,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    transfer.stdout.close()
-    assert transfer.wait(timeout=8) == 1
-    transfer.stderr.close()
-    finish(process, 1)
+# The relay's stdout error is local. The peer may finish echoing before the relay closes TCP.
+with server(1) as (process, number):
+    reader, writer = os.pipe()
+    os.close(reader)
+    with os.fdopen(writer, 'wb') as broken_stdout:
+        transfer = subprocess.run(command('connect', '127.0.0.1', number), input=payload,
+                                  stdout=broken_stdout, stderr=subprocess.PIPE, timeout=8,
+                                  env={**os.environ, 'LC_ALL': 'C'})
+    assert transfer.returncode == 1, (transfer.returncode, transfer.stderr)
+    assert b'tcp transfer: Broken pipe' in transfer.stderr, transfer.stderr
+    out, err = process.communicate(timeout=8)
+    assert process.returncode in (0, 1), (process.returncode, out, err)
+    assert f'1 connections handled, {process.returncode} failed'.encode() in out, (out, err)
+    if process.returncode == 1:
+        assert b'tcp echo:' in err, err
+
+# Reset an established session while the server is awaiting further input.
+with server(1) as (process, number):
+    with socket.create_connection(('127.0.0.1', number), timeout=4) as connection:
+        connection.sendall(b'x')
+        assert connection.recv(1) == b'x'
+        connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
+    out, err = finish(process, 1)
+    assert b'1 connections handled, 1 failed' in out and b'tcp echo:' in err, (out, err)
 
 print('netctl TCP: CLI/DNS, echo integrity/EOF, 256 KiB bidirectional pipes/files, timeouts, signals, conflicts and broken output passed')
