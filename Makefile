@@ -144,6 +144,7 @@ KERNEL_SRC = $(LWIP_SOURCES) \
 	src/kernel/proc/signal.c \
 	src/kernel/console/serial.c \
 	src/kernel/syscall/entry.c \
+	src/kernel/ipc/futex.c \
 	src/kernel/syscall/syscall.c \
 	src/kernel/net/socket.c \
 	src/kernel/net/socket_wait.c \
@@ -1019,6 +1020,7 @@ endif
 		src/kernel/fs/procfs/procfs.c \
 		src/kernel/drivers/net/netdev.c \
 		src/kernel/fs/devfs/devfs.c \
+		src/kernel/ipc/futex.c \
 		src/kernel/syscall/syscall.c \
 		src/kernel/net/socket.c \
 		src/kernel/syscall/entry.c \
@@ -1056,6 +1058,7 @@ endif
 		src/kernel/fs/core/pipe.c \
 		src/kernel/fs/tmpfs/tmpfs.c \
 		src/kernel/fs/devfs/devfs.c \
+		src/kernel/ipc/futex.c \
 		src/kernel/syscall/syscall.c \
 		src/kernel/net/socket.c \
 			src/kernel/syscall/entry.c \
@@ -1093,6 +1096,7 @@ endif
 		src/kernel/fs/core/pipe.c \
 		src/kernel/fs/tmpfs/tmpfs.c \
 	src/kernel/fs/devfs/devfs.c \
+		src/kernel/ipc/futex.c \
 		src/kernel/syscall/syscall.c \
 		src/kernel/net/socket.c \
 			src/kernel/syscall/entry.c \
@@ -1130,6 +1134,7 @@ src/libc/errno.c \
 		src/kernel/fs/core/pipe.c \
 		src/kernel/fs/tmpfs/tmpfs.c \
 	src/kernel/fs/devfs/devfs.c \
+		src/kernel/ipc/futex.c \
 		src/kernel/syscall/syscall.c \
 		src/kernel/net/socket.c \
 			src/kernel/syscall/entry.c \
@@ -1167,6 +1172,7 @@ src/libc/errno.c \
 		src/kernel/fs/core/pipe.c \
 		src/kernel/fs/tmpfs/tmpfs.c \
 	src/kernel/fs/devfs/devfs.c \
+		src/kernel/ipc/futex.c \
 		src/kernel/syscall/syscall.c \
 		src/kernel/net/socket.c \
 			src/kernel/syscall/entry.c \
@@ -1204,6 +1210,7 @@ src/libc/errno.c \
 		src/kernel/fs/core/pipe.c \
 		src/kernel/fs/tmpfs/tmpfs.c \
 		src/kernel/fs/devfs/devfs.c \
+		src/kernel/ipc/futex.c \
 		src/kernel/syscall/syscall.c \
 		src/kernel/net/socket.c \
 			src/kernel/syscall/entry.c \
@@ -1251,6 +1258,7 @@ src/libc/errno.c \
 		src/kernel/fs/core/pipe.c \
 		src/kernel/fs/tmpfs/tmpfs.c \
 	src/kernel/fs/devfs/devfs.c \
+		src/kernel/ipc/futex.c \
 		src/kernel/syscall/syscall.c \
 		src/kernel/net/socket.c \
 			src/kernel/syscall/entry.c \
@@ -1289,6 +1297,7 @@ src/libc/errno.c \
 		src/kernel/fs/core/pipe.c \
 		src/kernel/fs/tmpfs/tmpfs.c \
 	src/kernel/fs/devfs/devfs.c \
+		src/kernel/ipc/futex.c \
 		src/kernel/syscall/syscall.c \
 		src/kernel/net/socket.c \
 			src/kernel/syscall/entry.c \
@@ -1345,7 +1354,7 @@ check-vm: build vm-check-payload test-vm-region
 vm-check-payload: sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(OUTPUT_DIR)
-	$(SDK_BIN_DIR)/menios-gcc test/user_vm_check.c test/user_pthread_check.c test/user_libc_threads.c -o $(OUTPUT_DIR)/vm_check.elf
+	$(SDK_BIN_DIR)/menios-gcc test/user_vm_check.c test/user_futex_check.c test/user_pthread_check.c test/user_libc_threads.c -o $(OUTPUT_DIR)/vm_check.elf
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make vm-check-payload"
 endif

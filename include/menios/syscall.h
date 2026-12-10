@@ -92,6 +92,7 @@ extern "C" {
 #define SYS_THREAD_CANCELSTATE 130
 #define SYS_THREAD_CANCELTYPE 131
 #define SYS_THREAD_TESTCANCEL 132
+#define SYS_FUTEX 133
 
 #ifdef __cplusplus
 }

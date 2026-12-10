@@ -121,6 +121,11 @@ typedef struct proc_info_t proc_info_t;
 typedef proc_info_t* proc_info_p;
 
 typedef struct proc_info_t {
+  struct futex_owned* owned_futexes;
+  struct futex_wait* futex_wait;
+  proc_info_p  wait_owner;
+  bool         donate_priority;
+  uint8_t      base_priority;
   proc_info_p  exec_requester;
   bool         exit_for_exec;
   proc_info_p  group_leader; // NULL for the original task of a process.

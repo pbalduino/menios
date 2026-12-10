@@ -126,6 +126,9 @@ extern "C" {
 #define    ENAVAIL        119    /* No XENIX semaphores available */
 #define    EISNAM        120    /* Is a named type file */
 #define    EREMOTEIO    121    /* Remote I/O error */
+#define EOWNERDEAD 130
+#define ENOTRECOVERABLE 131
+
 /* Should never be seen by user programs */
 #define ERESTARTSYS    512
 #define ERESTARTNOINTR    513

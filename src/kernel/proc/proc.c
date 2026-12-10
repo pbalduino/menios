@@ -1,4 +1,5 @@
 #include <kernel/console.h>
+#include <kernel/futex.h>
 #include <kernel/framebuffer.h>
 #include <kernel/arch/x86_64/gdt.h>
 #include <kernel/heap.h>
@@ -762,6 +763,10 @@ void proc_create(proc_info_p proc, const char* name, void (*entrypoint)(void *),
   proc->pid = last_pid++;
   proc->tid = proc->pid;
   proc->group_leader = NULL;
+  proc->owned_futexes = NULL;
+  proc->futex_wait = NULL;
+  proc->wait_owner = NULL;
+  proc->donate_priority = false;
   if(!proc_table_insert(proc)) { halt(); }
   proc_file_table_initialize(proc);
   if(current != NULL) {
@@ -1142,12 +1147,43 @@ void proc_set_priority(proc_info_p proc, uint8_t priority) {
     priority = PROC_PRIO_NORMAL;
   }
 
+  proc->base_priority = priority;
   proc->priority = priority;
   proc->quantum_us = scheduler_get_quantum(priority);
   if(proc->quantum_us == 0) {
     proc->quantum_us = scheduler_default_quanta[PROC_PRIO_NORMAL];
   }
   proc->time_slice_remaining_us = proc->quantum_us;
+}
+
+// At most PROC_MAX edges can participate in a transitive donation.
+void proc_update_donations(void) {
+  uint8_t effective[PROC_MAX] = {0};
+  for(unsigned i = 0; i < PROC_MAX; ++i) {
+    if(procs[i]) { effective[i] = procs[i]->base_priority; }
+  }
+  for(unsigned pass = 0; pass < PROC_MAX; ++pass) {
+    bool changed = false;
+    for(unsigned i = 0; i < PROC_MAX; ++i) {
+      proc_info_p t = procs[i];
+      if(!t || !t->donate_priority || !t->wait_owner) { continue; }
+      for(unsigned j = 0; j < PROC_MAX; ++j) {
+        if(procs[j] == t->wait_owner && effective[j] < effective[i]) {
+          effective[j] = effective[i];
+          changed = true;
+        }
+      }
+    }
+    if(!changed) { break; }
+  }
+  for(unsigned i = 0; i < PROC_MAX; ++i) {
+    proc_info_p t = procs[i];
+    if(!t || t->priority == effective[i]) { continue; }
+    if(t->state == PROC_STATE_READY) { ready_queue_remove(t); }
+    t->priority = effective[i];
+    t->quantum_us = scheduler_get_quantum(t->priority);
+    if(t->state == PROC_STATE_READY) { ready_queue_push(t); }
+  }
 }
 
 void proc_request_yield(void) {
@@ -1572,6 +1608,7 @@ int proc_exec_image(proc_info_p proc,
   if(owner->exec_requester || owner->group_exiting) { result = -EBUSY; goto fail; }
   proc_exec_stop_siblings(owner, proc, frame);
   if(owner->group_exiting) { result = -EINTR; goto fail; }
+  futex_release_owned(proc);
   proc_file_table_prepare_exec(owner);
   proc_shm_detach_all(owner);
   proc_release_user_memory(owner);
@@ -2116,6 +2153,7 @@ static inline int encode_signal_status(int signo) {
 
 void proc_thread_exit(uintptr_t result) {
   proc_info_p owner = proc_group(current);
+  futex_release_owned(current);
   current->thread_result = result;
   current->thread_finished = true;
   current->joining = NULL;

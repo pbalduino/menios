@@ -192,6 +192,31 @@ void interrupts_restore(uint64_t flags) {
   }
 }
 
+void futex_release_owned(proc_info_p task) { TEST_ASSERT_NULL(task->owned_futexes); }
+
+static void test_transitive_priority_donation_restores_ready_queue(void) {
+  proc_info_t waiter = {0};
+  procs[1] = &first;
+  procs[2] = &second;
+  procs[3] = &waiter;
+  proc_set_priority(&first, PROC_PRIO_LOW);
+  proc_set_priority(&second, PROC_PRIO_NORMAL);
+  proc_set_priority(&waiter, PROC_PRIO_HIGH);
+  proc_execute(&first);
+  second.wait_owner = &first;
+  waiter.wait_owner = &second;
+  second.donate_priority = waiter.donate_priority = true;
+  proc_update_donations();
+  TEST_ASSERT_EQUAL_PTR(&first, ready_queues[PROC_PRIO_HIGH].head);
+  TEST_ASSERT_EQUAL_UINT(PROC_PRIO_HIGH, second.priority);
+  waiter.wait_owner = NULL;
+  proc_update_donations();
+  TEST_ASSERT_EQUAL_PTR(&first, ready_queues[PROC_PRIO_NORMAL].head);
+  second.wait_owner = NULL;
+  proc_update_donations();
+  TEST_ASSERT_EQUAL_PTR(&first, ready_queues[PROC_PRIO_LOW].head);
+}
+
 void setUp(void) {
   second_signal_deliveries=0; signaled_process=NULL; signaled_number=0;
   memset(ready_queues, 0, sizeof(ready_queues));
@@ -691,6 +716,7 @@ void test_thread_lookup_is_scoped_to_the_callers_process(void) {
 
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_transitive_priority_donation_restores_ready_queue);
   RUN_TEST(test_task_table_full_preserves_registered_tasks);
   RUN_TEST(test_thread_lookup_is_scoped_to_the_callers_process);
   RUN_TEST(test_cache_wait_progresses_without_heap_or_stale_waiters);

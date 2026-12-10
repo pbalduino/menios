@@ -1,3 +1,4 @@
+#include <kernel/futex.h>
 #include <kernel/socket.h>
 #include <errno.h>
 #include <kernel/poll.h>
@@ -793,6 +794,7 @@ void syscall_initialize(void) {
   for(unsigned i = SYS_THREAD_CREATE; i <= SYS_THREAD_TESTCANCEL; i++) {
     syscall_register(i, syscall_thread_handler);
   }
+  syscall_register(SYS_FUTEX, futex_syscall);
   syscall_register(SYS_POLL, poll_syscall);
   syscall_register(SYS_READ, syscall_read_handler);
   syscall_register(SYS_WRITE, syscall_write_handler);

@@ -65,3 +65,20 @@ or a worker start routine. On x86-64 the scheduler restores its address in FS.
 The guest validation runs two workers concurrently, checks distinct errno
 addresses, verifies heap contents after realloc, and reads back every record
 written to a shared stream. Run it with `make check-vm`.
+
+## Kernel synchronization ABI
+
+The Menios `SYS_FUTEX` syscall operates on an aligned 32-bit word. Its six
+arguments are the word address, operation, value, timeout or requeue count,
+destination address and comparison value. The operations are declared in
+`<menios/futex.h>`. WAIT compares the value before sleeping and returns
+`-EAGAIN` on mismatch. Timeouts are relative microseconds. WAKE returns
+the number woken. REQUEUE and CMP_REQUEUE can move remaining waiters onto
+a different word after waking the requested number. Repeat the application
+predicate after every wake or interruption.
+
+Private waits are keyed by address space and address. System V shared memory
+waits use the segment ID and byte offset across different attachment addresses.
+The scheduler tracks mutex ownership for robust recovery and priority donation.
+Thread lifecycle and signal operations retain the Menios syscall numbers in
+`<menios/syscall.h>`.

@@ -218,6 +218,7 @@ static void lifecycle_case(void) {
   printf("VM_PAGES rapid-before=%ld after=%ld\n", baseline, after);
   check(baseline > 0 && after == baseline, "rapid-heap-growth-and-exit");
 }
+int futex_check(void);
 int pthread_check(void);
 int libc_threads_check(void);
 
@@ -272,6 +273,7 @@ int main(void) {
   file_case("/home/vm-check");
   lifecycle_case();
 done:
+  check(futex_check(), "futex-wait-requeue");
   check(pthread_check(), "pthread-lifecycle");
   check(libc_threads_check(), "libc-threads");
   printf("VM_CHECK %s failures=%d\n", failures ? "FAIL" : "PASS", failures);

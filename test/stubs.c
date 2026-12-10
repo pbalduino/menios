@@ -801,6 +801,7 @@ int proc_exec_image(proc_info_p proc,
 }
 
 long proc_thread_create(uintptr_t entry, uintptr_t routine, uintptr_t arg, size_t size, bool detached) { return -ENOSYS; }
+void proc_update_donations(void) {}
 long proc_thread_join(uint32_t tid, uintptr_t result, struct syscall_frame_t* frame) { return -ENOSYS; }
 long proc_thread_detach(uint32_t tid) { return -ENOSYS; }
 void proc_thread_exit(uintptr_t result) { (void)result; }
