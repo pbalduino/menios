@@ -207,3 +207,10 @@ keys independently of this kernel facility.
 workers already joined or detached. Fork starts fresh accounting; exec preserves
 process CPU time. `CLOCK_MONOTONIC_RAW` and `CLOCK_BOOTTIME` currently share
 the selected monotonic clock source. The kernel supports neither suspend nor NTP adjustment.
+
+Boot-time CPU-local allocations use `percpu_alloc(size, alignment)` after MADT
+discovery. Slots start zeroed on separate cache lines and support larger
+power-of-two alignment. Use `per_cpu_ptr` for an explicit logical CPU and
+`this_cpu_ptr` while pinned to the current CPU. The owner synchronizes access
+and teardown. The scheduler reserves one priority-queue array per discovered
+CPU and dispatches through the bootstrap CPU until AP scheduling is enabled.

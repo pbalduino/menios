@@ -1,3 +1,4 @@
+#include <kernel/percpu.h>
 #include <kernel/console.h>
 #include <kernel/futex.h>
 #include <kernel/framebuffer.h>
@@ -85,7 +86,11 @@ typedef struct scheduler_queue_t {
   proc_info_p tail;
 } scheduler_queue_t;
 
-static scheduler_queue_t ready_queues[PROC_PRIORITY_COUNT];
+static scheduler_queue_t bootstrap_queues[PROC_PRIORITY_COUNT];
+static scheduler_queue_t* ready_queues = bootstrap_queues;
+#ifdef MENIOS_KERNEL
+static struct percpu* cpu_queues;
+#endif
 static proc_info_p sleep_queue_head = NULL;
 static proc_info_p retired_processes = NULL;
 static uint32_t scheduler_actions = 0;
@@ -2069,7 +2074,11 @@ void scheduler_initialize(void) {
   logk("Initing scheduler");
   current = &kernel_process_info;
   proc_signal_state_initialize(current);
-  memset(ready_queues, 0, sizeof(ready_queues));
+#ifdef MENIOS_KERNEL
+  cpu_queues = percpu_alloc(sizeof(bootstrap_queues), 64);
+  if(cpu_queues) { ready_queues = percpu_at(cpu_queues, 0); }
+#endif
+  memset(ready_queues, 0, sizeof(bootstrap_queues));
   sleep_queue_head = NULL;
   scheduler_actions = 0;
 

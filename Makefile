@@ -84,6 +84,7 @@ KERNEL_SRC = $(LWIP_SOURCES) \
 	src/kernel/acpi/acpica.c \
 	src/kernel/acpi/uacpi_menios.c \
 	src/kernel/arch/x86_64/apic.c \
+	src/kernel/arch/x86_64/percpu.c \
 	src/kernel/arch/x86_64/cpu.c \
 	src/kernel/arch/x86_64/gdt.c \
 	src/kernel/arch/x86_64/idt.c \
@@ -1018,7 +1019,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl
+	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-percpu test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -1637,6 +1638,17 @@ ifeq ($(OS_NAME),linux)
 	$(BUILD_DIR)/test/test_hpet
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-timer-hardware"
+endif
+
+.PHONY: test-percpu
+test-percpu:
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	gcc -std=gnu11 -DMENIOS_HOST_TEST -I./include -c src/kernel/arch/x86_64/percpu.c -o $(BUILD_DIR)/test/percpu.o
+	gcc -std=gnu11 -idirafter ./include test/test_percpu.c $(BUILD_DIR)/test/percpu.o -o $(BUILD_DIR)/test/test_percpu
+	$(BUILD_DIR)/test/test_percpu
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-percpu"
 endif
 
 .PHONY: test-kernel-tls

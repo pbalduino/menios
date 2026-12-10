@@ -232,7 +232,7 @@ static void test_transitive_priority_donation_restores_ready_queue(void) {
 void setUp(void) {
   test_us = 0;
   second_signal_deliveries=0; signaled_process=NULL; signaled_number=0;
-  memset(ready_queues, 0, sizeof(ready_queues));
+  memset(ready_queues, 0, sizeof(bootstrap_queues));
   sleep_queue_head = NULL;
   scheduler_actions = 0;
   memset(&first, 0, sizeof(first));
