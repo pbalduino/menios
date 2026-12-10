@@ -8,6 +8,7 @@ extern "C" {
 #include <stdbool.h>
 #include <types.h>
 #include <kernel/file.h>
+#include <kernel/tls.h>
 #include <menios/thread_debug.h>
 #include <kernel/vm_region.h>
 #include <kernel/signal.h>
@@ -122,6 +123,7 @@ typedef struct proc_info_t proc_info_t;
 typedef proc_info_t* proc_info_p;
 
 typedef struct proc_info_t {
+  struct ktls_storage ktls;
   char thread_name[MENIOS_THREAD_NAME_SIZE];
   bool thread_name_set;
   uint64_t user_page_faults, syscall_count, wait_count, wait_ns, wait_started_ns, deadlock_count;

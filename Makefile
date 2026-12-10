@@ -140,6 +140,7 @@ KERNEL_SRC = $(LWIP_SOURCES) \
 	src/kernel/proc/krwlock.c \
 	src/kernel/proc/ksemaphore.c \
 	src/kernel/proc/kthread.c \
+	src/kernel/proc/tls.c \
 	src/kernel/proc/proc.c \
 	src/kernel/proc/signal.c \
 	src/kernel/console/serial.c \
@@ -1007,7 +1008,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl
+	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -1611,12 +1612,24 @@ else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-workqueue"
 endif
 
+.PHONY: test-kernel-tls
+test-kernel-tls:
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	gcc $(GCOV_FLAGS) -std=gnu11 -pthread -c test/host_sync.c -o $(BUILD_DIR)/test/tls_host_sync.o
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		test/test_kernel_tls.c test/unity.c $(BUILD_DIR)/test/tls_host_sync.o -pthread -o $(BUILD_DIR)/test/test_kernel_tls
+	$(BUILD_DIR)/test/test_kernel_tls
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-kernel-tls"
+endif
+
 .PHONY: test-scheduler
 test-scheduler:
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(BUILD_DIR)/test
 	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
-		-ffunction-sections -fdata-sections test/test_scheduler.c test/unity.c \
+		-ffunction-sections -fdata-sections test/test_scheduler.c test/unity.c src/kernel/proc/tls.c \
 		src/kernel/user/vm.c src/kernel/user/vm_region.c src/kernel/fs/core/file.c -Wl,--gc-sections \
 		-o $(BUILD_DIR)/test/test_scheduler
 	$(BUILD_DIR)/test/test_scheduler

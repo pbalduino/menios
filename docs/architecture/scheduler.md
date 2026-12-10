@@ -174,3 +174,19 @@ tries an immediate acquisition. Timed waiters use the scheduler sleep queue.
 with a later interrupt. `kmutex_init_recursive` enables nested acquisition
 by the owner; ordinary self-lock and wait cycles return `-EDEADLK`.
 `kmutex_get_stats` snapshots queue depth, contention and wait/hold times.
+
+## Kernel thread-local data
+
+`<kernel/tls.h>` provides 32 dynamic pointer keys per task. Allocate a key
+with `ktls_alloc`, optionally passing a destructor. Each task starts with
+NULL bindings, including a child after fork. `ktls_get` takes no lock and
+allocates no memory. `ktls_set` binds or clears a pointer for the current task.
+The caller owns replaced values. A key can be freed once all bindings have
+been cleared or destroyed. Stale keys cannot access a reused slot.
+
+Use the API from task context. Exit clears each remaining binding and calls
+its destructor once. Destructors can run from scheduler cleanup and must be
+nonblocking and independent of the current task. The registry uses a spinlock
+and each task owns its value array across context switches. Native cross-CPU
+validation depends on the SMP scheduler. SDK programs use ELF TLS and pthread
+keys independently of this kernel facility.

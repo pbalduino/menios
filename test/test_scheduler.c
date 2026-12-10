@@ -752,8 +752,34 @@ static void test_mutex_deadline_recursion_and_signal_cleanup(void) {
   TEST_ASSERT_EQUAL_UINT(2000, stats.max_hold_us);
 }
 
+static unsigned destroyed_tls;
+static void destroy_tls(void* value) { destroyed_tls += *(unsigned*)value; }
+
+static void test_kernel_tls_isolation_generation_and_cleanup(void) {
+  unsigned one = 1, two = 2;
+  ktls_key_t key, replacement;
+  TEST_ASSERT_EQUAL_INT(0, ktls_alloc(&key, destroy_tls));
+  current = &first;
+  TEST_ASSERT_EQUAL_INT(0, ktls_set(key,&one));
+  current = &second;
+  TEST_ASSERT_NULL(ktls_get(key));
+  TEST_ASSERT_EQUAL_INT(0, ktls_set(key,&two));
+  TEST_ASSERT_EQUAL_INT(-EBUSY, ktls_free(key));
+  ktls_cleanup(&first);
+  TEST_ASSERT_EQUAL_PTR(&two, ktls_get(key));
+  ktls_cleanup(&second);
+  ktls_cleanup(&first);
+  TEST_ASSERT_EQUAL_UINT(3,destroyed_tls);
+  TEST_ASSERT_EQUAL_INT(0, ktls_free(key));
+  TEST_ASSERT_EQUAL_INT(0, ktls_alloc(&replacement,NULL));
+  TEST_ASSERT_NOT_EQUAL(key,replacement);
+  TEST_ASSERT_EQUAL_INT(-EINVAL, ktls_free(key));
+  TEST_ASSERT_EQUAL_INT(0, ktls_free(replacement));
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_kernel_tls_isolation_generation_and_cleanup);
   RUN_TEST(test_mutex_deadline_recursion_and_signal_cleanup);
   RUN_TEST(test_transitive_priority_donation_restores_ready_queue);
   RUN_TEST(test_task_table_full_preserves_registered_tasks);

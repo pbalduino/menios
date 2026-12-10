@@ -281,6 +281,7 @@ static void proc_free_resources(proc_info_p proc) {
     return;
   }
 
+  ktls_cleanup(proc);
   proc_table_remove(proc);
 
   if(!proc->group_leader) {
@@ -482,6 +483,7 @@ static void scheduler_retire_process(proc_info_p proc) {
   }
   ready_queue_remove(proc);
   sleep_queue_remove(proc);
+  ktls_cleanup(proc);
   proc_table_remove(proc);
   proc->next = retired_processes;
   retired_processes = proc;
@@ -768,6 +770,7 @@ void proc_create(proc_info_p proc, const char* name, void (*entrypoint)(void *),
   proc->syscall_count = proc->wait_count = proc->wait_ns = proc->deadlock_count = 0;
   proc->waiting_address = proc->wait_started_ns = proc->last_deadlock_owner = 0;
   memset(proc->lock_samples, 0, sizeof(proc->lock_samples));
+  proc->ktls = (struct ktls_storage){0};
   proc->owned_futexes = NULL;
   proc->futex_wait = NULL;
   proc->wait_owner = NULL;
@@ -2170,6 +2173,7 @@ static inline int encode_signal_status(int signo) {
 
 void proc_thread_exit(uintptr_t result) {
   proc_info_p owner = proc_group(current);
+  ktls_cleanup(current);
   futex_release_owned(current);
   current->thread_result = result;
   current->thread_finished = true;
