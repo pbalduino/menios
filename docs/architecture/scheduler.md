@@ -146,3 +146,23 @@ argument stack before asking sibling tasks to unwind. A worker that calls exec
 becomes the new leader and preserves the process PID and parent/child links.
 
 See the [userspace pthread guide](../userspace/pthreads.md) for the SDK API and libc guarantees.
+
+## Kernel mutex turnstiles
+
+A contended kernel mutex can use its existing per-lock queue as a turnstile.
+The waiter owns a node on its suspended kernel stack, so acquiring the lock
+needs no heap allocation. With the queue lock held and local interrupts masked,
+publish the waiter's dependency on the owner, check for cycles and recompute
+priority donations through the scheduler's existing wait graph.
+
+On unlock, choose the highest **current effective** priority. Preserve arrival
+order for ties. Transfer ownership before making the selected waiter runnable,
+then redirect the remaining dependencies to the new owner. A timeout, signal
+or withdrawal must unlink the node and withdraw its donation before its stack
+can unwind. A spurious scheduler wake alone does not confer ownership.
+
+This design applies to locks with one identifiable owner. Condition variables
+and semaphores retain their predicate and counting semantics. SMP bring-up
+requires a cross-CPU lock for the dependency graph and ready queues plus a
+remote reschedule mechanism. Disabling local interrupts serializes the graph
+on the current single-CPU scheduler.
