@@ -14,6 +14,7 @@ uint64_t interrupts_save_disable(void) { return 0; }
 void interrupts_restore(uint64_t flags) { (void)flags; }
 useconds_t ns_from_boot(void) { return now; }
 int char_device_register(char_device_t* d) { (void)d; return 0; }
+void poll_file_notify(file_t* file, short events) { (void)file; (void)events; }
 file_t* file_create(const file_ops_t* ops, void* data, uint32_t mode) {
   (void)ops; (void)data; (void)mode; return NULL;
 }

@@ -145,6 +145,8 @@ def main():
                         if packets % 19 == 0:
                             # A foreign unicast destination must not reach the receive queue.
                             peer.sendto(bytes.fromhex('020000000099') + response[6:], guest_path)
+                        if args.userspace and packets == 1:
+                            time.sleep(.05)  # Guest parks on the initially empty raw RX queue.
                         peer.sendto(response, guest_path)
                         if packets == 64:
                             qmp('set_link', {'name': 'nic0', 'up': False})

@@ -97,6 +97,9 @@ def boot(image, out, mode, guest_mode, respawn=False, marker='STACK PASS: networ
                 time.sleep(2)
                 line = '/bin/net_stack_check '+guest_mode+' > /dev/ttyS0'
                 type_line(line)
+                if guest_mode == 'devices':
+                    wait_for(lambda s: 'DEVICE POLL waiting for key' in s)
+                    qmp('human-monitor-command', {'command-line': 'sendkey k 40'})
                 result = wait_for(lambda s: marker in s)
                 if respawn:
                     applied = len(re.findall(r'network: request \d+ applied', result))

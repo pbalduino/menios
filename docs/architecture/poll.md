@@ -74,6 +74,11 @@ selected descriptor returns EBADF. Invalid user buffers return EFAULT.
 | TCP connecting | No readiness until completion/error; successful connect reports POLLOUT; inspect SO_ERROR for failure |
 | TCP stream | POLLIN for bytes or receive EOF, POLLOUT for send capacity or a locally closed write side, POLLRDHUP for receive shutdown/FIN |
 | TCP terminal state | POLLHUP on both directions closed or terminal error; errors also report POLLERR |
+| Standard input and /dev/tty0 | POLLIN for a buffered byte available to the current input owner. The tty output side reports POLLOUT. |
+| /dev/console and /dev/ttyS0 | Write-only sinks report POLLOUT. |
+| /dev/null and /dev/zero | Readable EOF or zero-filled reads, and writable sinks, subject to the descriptor access mode. |
+| /dev/ethN (e1000) | Raw RX data reports POLLIN without dequeueing. TX ring capacity reports POLLOUT. Link down, stopped hardware and a timed-out TX report POLLERR. |
+| Framebuffer /dev/fb0, audio and ioctl-only control devices | POLLERR until a backend defines readiness. |
 | Other devices without a poll callback | POLLERR; no speculative readiness for a potentially blocking read |
 
 POLLERR, POLLHUP and POLLNVAL are returned without being requested. POLLRDNORM and
@@ -161,3 +166,8 @@ The ABI supports IN, OUT, PRI, RDHUP and ET. Unsupported bits and nested epoll
 instances return EINVAL. DEL ignores its event pointer. Closing the descriptor
 used by a blocked waiter wakes it with EBADF. Signals interrupt the wait with
 EINTR. The maximum returned batch is 64 events, regardless of buffer capacity.
+
+
+Use `python3 scripts/qemu_poll_validation.py --devices` for a delayed QEMU
+keyboard event, and `python3 scripts/qemu_net_validation.py --userspace`
+for 192 raw e1000 round trips including delayed delivery and short-buffer checks.

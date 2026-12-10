@@ -1,3 +1,4 @@
+#include <poll.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
@@ -50,11 +51,11 @@ int main(int argc, char** argv) {
     if(read(fd,(void*)readonly_buffer,1514)!=-1 || errno!=EFAULT) {
       puts("NETUSER FAIL: readonly buffer"); return 1;
     }
-    for(unsigned tries=0; tries<500; tries++) {
-      result=read(fd,received,1);
-      if(result<0 && errno==EMSGSIZE) { break; }
-      if(result>=0 || errno!=EAGAIN) { puts("NETUSER FAIL: short buffer"); return 1; }
-      nanosleep(&(struct timespec){.tv_nsec=10000000}, NULL);
+    struct pollfd raw = {.fd=fd, .events=POLLIN};
+    if(poll(&raw,1,5000) != 1 || !(raw.revents & POLLIN) ||
+       read(fd,received,1) != -1 || errno != EMSGSIZE ||
+       poll(&raw,1,0) != 1 || !(raw.revents & POLLIN)) {
+      puts("NETUSER FAIL: raw frame readiness"); return 1;
     }
     result=read(fd,received,sizeof(received));
     if(result!=(ssize_t)length || memcmp(received,mac,6) || memcmp(received+6,peer,6) ||

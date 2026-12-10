@@ -20,6 +20,19 @@ typedef struct poll_subscription {
 void poll_subscribe(poll_subscription_t* sub);
 void poll_unsubscribe(poll_subscription_t* sub);
 void poll_file_notify(file_t* file, short events);
+// A backend owns the list and protects membership and notifications with its
+// IRQ-safe device lock. A final close removes the file before storage is freed.
+static inline void poll_device_add(file_t** head, file_t* file) {
+  file->device_next = *head;
+  *head = file;
+}
+static inline void poll_device_remove(file_t** head, file_t* file) {
+  while(*head && *head != file) { head = &(*head)->device_next; }
+  if(*head) { *head = file->device_next; }
+}
+static inline void poll_device_notify(file_t* head, short events) {
+  for(file_t* f = head; f; f = f->device_next) { poll_file_notify(f, events); }
+}
 void poll_fd_closed(struct proc_info_t* group, int fd, file_t* file);
 void poll_file_final(file_t* file);
 void poll_tick(void);

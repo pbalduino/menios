@@ -1,3 +1,4 @@
+#include <poll.h>
 #include <kernel/fs/devfs/devfs.h>
 
 #include <errno.h>
@@ -541,7 +542,15 @@ static int64_t devfs_zero_read(file_t* file, void* buffer, size_t length) {
   return (int64_t)length;
 }
 
+static short devfs_simple_poll(file_t* file) {
+  short result = 0;
+  if(file->mode & FILE_MODE_READ) { result |= POLLIN; }
+  if(file->mode & FILE_MODE_WRITE) { result |= POLLOUT; }
+  return result;
+}
+
 static const file_ops_t devfs_null_ops = {
+  .poll = devfs_simple_poll,
   .read = devfs_null_read,
   .write = devfs_null_write,
   .close = NULL,
@@ -554,6 +563,7 @@ static const file_ops_t devfs_null_ops = {
 };
 
 static const file_ops_t devfs_zero_ops = {
+  .poll = devfs_simple_poll,
   .read = devfs_zero_read,
   .write = devfs_null_write,
   .close = NULL,

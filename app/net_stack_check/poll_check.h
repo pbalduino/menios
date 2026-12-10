@@ -139,6 +139,35 @@ static int epoll_native(void) {
   return 0;
 }
 
+static int device_poll_native(void) {
+  int nullfd = open("/dev/null", O_RDONLY), zero = open("/dev/zero", O_RDWR);
+  int tty = open("/dev/tty0", O_RDWR);
+  CHECK(nullfd >= 0 && zero >= 0 && tty >= 0, "device poll opens");
+  char byte = 1;
+  struct pollfd fds[] = {{nullfd,POLLIN|POLLOUT,0}, {zero,POLLIN|POLLOUT,0}, {tty,POLLIN|POLLOUT,0}};
+  CHECK(poll(fds,3,0) == 3 && fds[0].revents == POLLIN &&
+        fds[1].revents == (POLLIN|POLLOUT) && fds[2].revents == POLLOUT, "initial device readiness");
+  CHECK(!read(nullfd,&byte,1) && read(zero,&byte,1)==1 && byte==0, "EOF and zero semantics");
+  int alias = dup(tty);
+  CHECK(alias >= 0 && !close(tty), "tty alias");
+  struct pollfd input = {alias,POLLIN,0};
+  CHECK(!ioctl(alias, MENIOS_TTY_CLAIM, NULL), "tty input owner");
+  puts("DEVICE POLL waiting for key");
+  fflush(stdout);
+  CHECK(poll(&input,1,5000)==1 && input.revents==POLLIN, "delayed tty wake");
+  pid_t child = fork();
+  CHECK(child >= 0, "tty owner fork");
+  if(!child) { _exit(poll(&input,1,0) == 0 ? 0 : 1); }
+  int status;
+  CHECK(waitpid(child,&status,0)==child && WIFEXITED(status) && !WEXITSTATUS(status), "tty input ownership");
+  CHECK(poll(&input,1,0)==1 && read(alias,&byte,1)==1 && byte=='k' &&
+        !poll(&input,1,0), "nonconsuming TTY input");
+  CHECK(!ioctl(alias,MENIOS_TTY_RELEASE,NULL), "tty release");
+  close(alias); close(zero); close(nullfd);
+  puts("STACK PASS: device readiness");
+  return 0;
+}
+
 static int poll_native(unsigned host_port) {
   CHECK(!epoll_native(), "native epoll");
   CHECK(!masked_wait_native(),"native masked waits");

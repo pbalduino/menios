@@ -7,6 +7,10 @@
 #include "../src/kernel/drivers/net/e1000.c"
 
 static int device_error;
+static unsigned writable_wakes;
+void poll_file_notify(file_t* file, short events) {
+  if(events & POLLOUT) { ++writable_wakes; }
+}
 int char_device_register(char_device_t* device) {
   device->dev = 0x100;
   return device_error;
@@ -272,12 +276,16 @@ static void test_tx_copies_pads_and_preserves_irq_state(void) {
 }
 static void test_tx_backpressure_completion_and_wraparound(void) {
   e1000_t* nic = probe();
+  file_t* raw;
+  TEST_ASSERT_EQUAL_INT(0, netdev_device_open(&nic->net.device, O_RDWR, &raw));
+  writable_wakes = 0;
   uint8_t frame[60] = {0};
   for(unsigned round = 0; round < 4; round++) {
     for(unsigned i = 0; i < 31; i++) {
       TEST_ASSERT_EQUAL_INT(0, netdev_transmit(&nic->net, frame, sizeof(frame)));
     }
     unsigned tail = registers[E1000_TDT / 4];
+    TEST_ASSERT_EQUAL_INT(0, raw->ops->poll(raw));
     TEST_ASSERT_EQUAL_INT(-EAGAIN, netdev_transmit(&nic->net, frame, sizeof(frame)));
     TEST_ASSERT_EQUAL_UINT(tail, registers[E1000_TDT / 4]);
     for(unsigned i = 0; i < 32; i++) {
@@ -285,7 +293,11 @@ static void test_tx_backpressure_completion_and_wraparound(void) {
     }
     TEST_ASSERT_TRUE(interrupt(E1000_ICR_TXDW));
     TEST_ASSERT_EQUAL_UINT(0, nic->tx_pending);
+    TEST_ASSERT_EQUAL_INT(POLLOUT, raw->ops->poll(raw));
+    TEST_ASSERT_EQUAL_UINT(round + 1, writable_wakes);
   }
+  raw->ops->close(raw);
+  free(raw);
   TEST_ASSERT_EQUAL_UINT(124, nic->net.stats.tx_packets);
   TEST_ASSERT_EQUAL_UINT(124 * 60, nic->net.stats.tx_bytes);
   TEST_ASSERT_EQUAL_UINT(4, nic->net.stats.tx_busy);

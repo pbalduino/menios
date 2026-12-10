@@ -1,3 +1,4 @@
+#include <kernel/poll.h>
 #include <kernel/netdev.h>
 #include <kernel/kernel.h>
 #include <errno.h>
@@ -53,7 +54,26 @@ static int netdev_file_stat(file_t* file, struct stat* out) {
   return 0;
 }
 
+static short netdev_file_poll(file_t* file) {
+  netdev_t* dev = file->private_data;
+  uint64_t flags = netdev_lock(dev);
+  short result = dev->running && dev->link_up ? 0 : POLLERR;
+  if((file->mode & FILE_MODE_READ) && dev->rx_count) { result |= POLLIN; }
+  if((file->mode & FILE_MODE_WRITE) && dev->running && dev->link_up && dev->ops->tx_poll) { result |= dev->ops->tx_poll(dev); }
+  netdev_unlock(dev, flags);
+  return result;
+}
+
+static int netdev_file_close(file_t* file) {
+  netdev_t* dev = file->private_data;
+  uint64_t flags = netdev_lock(dev);
+  poll_device_remove(&dev->raw_files, file);
+  netdev_unlock(dev, flags);
+  return 0;
+}
+
 static const file_ops_t netdev_file_ops = {
+  .poll = netdev_file_poll, .close = netdev_file_close,
   .packet_max = NETDEV_FRAME_MAX,
   .read = netdev_file_read, .write = netdev_file_write, .stat = netdev_file_stat,
 };
@@ -67,7 +87,12 @@ static int netdev_device_open(char_device_t* device, int flags, file_t** out) {
     default: return -EINVAL;
   }
   *out = file_create(&netdev_file_ops, device->driver_data, mode);
-  return *out ? 0 : -ENOMEM;
+  if(!*out) { return -ENOMEM; }
+  netdev_t* dev = device->driver_data;
+  uint64_t saved = netdev_lock(dev);
+  poll_device_add(&dev->raw_files, *out);
+  netdev_unlock(dev, saved);
+  return 0;
 }
 
 int netdev_register(netdev_t* dev) {
@@ -141,7 +166,7 @@ void netdev_rx_enqueue_locked(netdev_t* dev, const void* frame, size_t length) {
   unsigned tail = (dev->rx_head + dev->rx_count) % NETDEV_RX_QUEUE_SIZE;
   memcpy(dev->rx_queue[tail].data, frame, length);
   dev->rx_queue[tail].length = length;
-  dev->rx_count++;
+  if(++dev->rx_count == 1) { poll_device_notify(dev->raw_files, POLLIN); }
 }
 
 int netdev_receive(netdev_t* dev, void* frame, size_t capacity, size_t* length) {
@@ -199,6 +224,7 @@ int netdev_reset(netdev_t* dev) {
   }
   uint64_t flags = netdev_lock(dev);
   int result = dev->ops->reset ? dev->ops->reset(dev) : -EOPNOTSUPP;
+  poll_device_notify(dev->raw_files, dev->running && dev->link_up ? POLLOUT : POLLERR);
   netdev_unlock(dev, flags);
   return result;
 }

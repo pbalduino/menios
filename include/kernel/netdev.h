@@ -20,6 +20,7 @@ typedef struct {
 
 typedef struct {
   // Called with the device lock held and local interrupts disabled. Never sleep.
+  short (*tx_poll)(netdev_t* dev);
   int (*transmit)(netdev_t* dev, const void* frame, size_t length);
   int (*set_mac)(netdev_t* dev, const uint8_t mac[6]);
   int (*reset)(netdev_t* dev);
@@ -35,6 +36,7 @@ struct netdev {
   const netdev_ops_t* ops;
   void* driver;
   netdev_stats_t stats;
+  file_t* raw_files;
   unsigned rx_head, rx_count;
   bool protocol_enabled;
   unsigned protocol_head, protocol_count;

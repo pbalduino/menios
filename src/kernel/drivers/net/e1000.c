@@ -1,3 +1,4 @@
+#include <kernel/poll.h>
 #include <kernel/drivers/net/e1000.h>
 #include <kernel/dma.h>
 #include <kernel/irq.h>
@@ -127,6 +128,7 @@ static void e1000_configure_rings(e1000_t* nic) {
 }
 
 static void e1000_reap_tx(e1000_t* nic) {
+  bool full = nic->tx_pending == E1000_RING_SIZE - 1;
   while(nic->tx_pending != 0) {
     volatile e1000_tx_desc_t* desc = &nic->tx[nic->tx_clean];
     uint8_t status = desc->status;
@@ -142,6 +144,9 @@ static void e1000_reap_tx(e1000_t* nic) {
     }
     nic->tx_clean = (nic->tx_clean + 1) % E1000_RING_SIZE;
     nic->tx_pending--;
+  }
+  if(full && nic->tx_pending < E1000_RING_SIZE - 1) {
+    poll_device_notify(nic->net.raw_files, POLLOUT);
   }
 }
 
@@ -195,6 +200,7 @@ static bool e1000_interrupt(void* ctx) {
   if(cause & E1000_ICR_LSC) {
     nic->net.link_up = (e1000_read(nic, E1000_STATUS) & E1000_STATUS_LU) != 0;
     nic->net.stats.link_changes++;
+    poll_device_notify(nic->net.raw_files, nic->net.link_up ? POLLOUT : POLLERR);
   }
   if(cause & E1000_ICR_RXO) {
     nic->net.stats.rx_overruns++;
@@ -261,7 +267,17 @@ static int e1000_reset(netdev_t* dev) {
   return 0;
 }
 
+static short e1000_tx_poll(netdev_t* dev) {
+  e1000_t* nic = dev->driver;
+  e1000_reap_tx(nic);
+  if(nic->tx_pending && ns_from_boot() - nic->tx_started[nic->tx_clean] > E1000_TX_TIMEOUT_NS) {
+    return POLLERR;
+  }
+  return nic->tx_pending < E1000_RING_SIZE - 1 ? POLLOUT : 0;
+}
+
 static const netdev_ops_t e1000_ops = {
+  .tx_poll = e1000_tx_poll,
   .transmit = e1000_transmit,
   .set_mac = e1000_set_mac,
   .reset = e1000_reset,

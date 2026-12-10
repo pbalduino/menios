@@ -50,6 +50,7 @@ struct file {
   const file_ops_t* ops;
   void*             private_data;
   struct poll_subscription* subscriptions;
+  file_t*           device_next;
   int64_t           refcount;
   uint32_t          mode;
 };

@@ -1,3 +1,4 @@
+#include <kernel/kernel.h>
 #include <errno.h>
 #include <kernel/poll.h>
 #include <stddef.h>
@@ -65,6 +66,7 @@ typedef struct stdin_ring_buffer_t {
 } stdin_ring_buffer_t;
 
 static stdin_ring_buffer_t stdin_buffer;
+static file_t* stdin_files;
 static bool stdin_initialized = false;
 
 static const uintptr_t kernel_pointer_floor = 0xffff800000000000ull;
@@ -234,22 +236,64 @@ static inline void stdin_buffer_initialize(void) {
   stdin_initialized = true;
 }
 
+static uint64_t stdin_lock(void) {
+  uint64_t flags = interrupts_save_disable();
+  spinlock_lock(&stdin_buffer.lock);
+  return flags;
+}
+static void stdin_unlock(uint64_t flags) {
+  spinlock_unlock(&stdin_buffer.lock);
+  interrupts_restore(flags);
+}
+
+static bool stdin_readable(void) {
+  return (!stdin_owner || (current && current->pid == stdin_owner)) &&
+         stdin_buffer.head != stdin_buffer.tail;
+}
+
+static short console_output_poll(file_t* file) {
+  return file->mode & FILE_MODE_WRITE ? POLLOUT : 0;
+}
+static short stdin_poll(file_t* file) {
+  uint64_t flags = stdin_lock();
+  short result = console_output_poll(file);
+  if((file->mode & FILE_MODE_READ) && stdin_readable()) { result |= POLLIN; }
+  stdin_unlock(flags);
+  return result;
+}
+
+static file_t* open_input(const file_ops_t* ops, uint32_t mode) {
+  file_t* file = file_create(ops, NULL, mode);
+  if(file) {
+    uint64_t flags = stdin_lock();
+    poll_device_add(&stdin_files, file);
+    stdin_unlock(flags);
+  }
+  return file;
+}
+
+static int close_input(file_t* file) {
+  uint64_t flags = stdin_lock();
+  poll_device_remove(&stdin_files, file);
+  stdin_unlock(flags);
+  return 0;
+}
+
 static bool stdin_buffer_pop(uint8_t* ch) {
   bool result = false;
-  spinlock_lock(&stdin_buffer.lock);
-  if((stdin_owner == 0 || (current && current->pid == stdin_owner)) &&
-     stdin_buffer.head != stdin_buffer.tail) {
+  uint64_t flags = stdin_lock();
+  if(stdin_readable()) {
     *ch = stdin_buffer.data[stdin_buffer.tail];
     stdin_buffer.tail = (stdin_buffer.tail + 1) % STDIN_BUFFER_SIZE;
     result = true;
   }
-  spinlock_unlock(&stdin_buffer.lock);
+  stdin_unlock(flags);
   return result;
 }
 
 static bool stdin_buffer_push(uint8_t ch) {
   bool was_empty;
-  spinlock_lock(&stdin_buffer.lock);
+  uint64_t flags = stdin_lock();
   was_empty = (stdin_buffer.head == stdin_buffer.tail);
   size_t next = (stdin_buffer.head + 1) % STDIN_BUFFER_SIZE;
   if(next == stdin_buffer.tail) {
@@ -257,23 +301,29 @@ static bool stdin_buffer_push(uint8_t ch) {
   }
   stdin_buffer.data[stdin_buffer.head] = ch;
   stdin_buffer.head = next;
-  spinlock_unlock(&stdin_buffer.lock);
+  if(was_empty) { poll_device_notify(stdin_files, POLLIN); }
+  stdin_unlock(flags);
   return was_empty;
 }
 
 void stdin_release_owner(uint32_t pid) {
-  spinlock_lock(&stdin_buffer.lock);
-  if(stdin_owner == pid) { stdin_owner = 0; }
-  spinlock_unlock(&stdin_buffer.lock);
+  uint64_t flags = stdin_lock();
+  bool released = stdin_owner && stdin_owner == pid;
+  if(released) {
+    stdin_owner = 0;
+    if(stdin_buffer.head != stdin_buffer.tail) { poll_device_notify(stdin_files, POLLIN); }
+  }
+  stdin_unlock(flags);
+  if(released) { kcondvar_broadcast(&stdin_buffer.waiters); }
 }
 
 static int stdin_claim_owner(void) {
   if(!current || current->pid == 0) { return -EPERM; }
-  spinlock_lock(&stdin_buffer.lock);
+  uint64_t flags = stdin_lock();
   int rc = 0;
   if(stdin_owner != 0 && stdin_owner != current->pid) { rc = -EBUSY; }
   else { stdin_owner = current->pid; }
-  spinlock_unlock(&stdin_buffer.lock);
+  stdin_unlock(flags);
   return rc;
 }
 
@@ -342,6 +392,7 @@ file_t* file_create(const file_ops_t* ops, void* private_data, uint32_t mode) {
   handle->ops = ops;
   handle->private_data = private_data;
   handle->subscriptions = NULL;
+  handle->device_next = NULL;
   handle->refcount = 1;
   handle->mode = mode;
   return handle;
@@ -1073,6 +1124,7 @@ static int framebuffer_mmap_impl(file_t* file,
 }
 
 static const file_ops_t serial_file_ops = {
+  .poll = console_output_poll,
   .read = NULL,
   .write = serial_write_impl,
   .close = serial_close_noop,
@@ -1085,6 +1137,7 @@ static const file_ops_t serial_file_ops = {
 };
 
 static const file_ops_t framebuffer_console_file_ops = {
+  .poll = console_output_poll,
   .read = NULL,
   .write = framebuffer_console_write_impl,
   .close = serial_close_noop,
@@ -1109,9 +1162,10 @@ static const file_ops_t framebuffer_device_file_ops = {
 };
 
 static const file_ops_t stdin_file_ops = {
+  .poll = stdin_poll,
   .read = stdin_read_impl,
   .write = NULL,
-  .close = serial_close_noop,
+  .close = close_input,
   .seek = NULL,
   .ioctl = NULL,
   .mmap = NULL,
@@ -1161,9 +1215,10 @@ static int tty_ioctl_impl(file_t* file, unsigned long request, void* argp) {
 }
 
 static const file_ops_t tty_console_file_ops = {
+  .poll = stdin_poll,
   .read = stdin_read_impl,
   .write = tty_write_impl,
-  .close = serial_close_noop,
+  .close = close_input,
   .seek = NULL,
   .ioctl = tty_ioctl_impl,
   .mmap = NULL,
@@ -1178,7 +1233,7 @@ static void install_standard_streams(void) {
 
   stdin_buffer_initialize();
 
-  stdin_stream_file = file_create(&stdin_file_ops, NULL, FILE_MODE_READ);
+  stdin_stream_file = open_input(&stdin_file_ops, FILE_MODE_READ);
   if(stdin_stream_file != NULL) {
     proc_file_install_at(&kernel_process_info, FD_STDIN, stdin_stream_file, 0);
     file_unref(stdin_stream_file);
@@ -1348,5 +1403,5 @@ file_t* file_create_framebuffer_device_file(void) {
 
 file_t* file_create_tty_console_file(void) {
   stdin_buffer_initialize();
-  return file_create(&tty_console_file_ops, NULL, FILE_MODE_READ | FILE_MODE_WRITE);
+  return open_input(&tty_console_file_ops, FILE_MODE_READ | FILE_MODE_WRITE);
 }

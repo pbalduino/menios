@@ -14,10 +14,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', type=Path, default=Path('menios.hdd'))
     parser.add_argument('--loopback', action='store_true')
+    parser.add_argument('--devices', action='store_true', help='exercise device readiness and delayed keyboard input')
     args = parser.parse_args()
     out = Path(tempfile.mkdtemp(prefix='menios-poll-')).resolve()
     print(f'Artifacts: {out}', flush=True)
     image = network_image(args.image, out)
+    if args.devices:
+        boot(image, out, 'none', 'devices', marker='STACK PASS: device readiness')
+        print('PASS native device poll: null, zero, console alias and delayed input', flush=True)
+        return
     if args.loopback:
         boot(image, out, 'none', 'poll', marker='STACK PASS: poll readiness')
     else:

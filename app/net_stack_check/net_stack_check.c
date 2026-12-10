@@ -153,6 +153,7 @@ static int udp_native(void) {
 #include "dns_check.h"
 
 int main(int argc, char** argv) {
+  if(argc>1 && !strcmp(argv[1],"devices")) { return device_poll_native(); }
   if(argc>1 && !strcmp(argv[1],"poll")) { return poll_native(argc>2 ? (unsigned)atoi(argv[2]) : 0); }
   if(argc>1 && !strcmp(argv[1],"tcp-diagnostics")) { return tcp_diagnostics(); }
   if(argc>1 && !strcmp(argv[1],"dns")) { return dns_native(); }
