@@ -76,6 +76,13 @@ bool pmm_unmap_page_in_root(phys_addr_t root, virt_addr_t addr) {
   struct mapping* m = find(root, addr); if(!m) { return false; }
   pmm_free_pages(m->phys, 1); memset(m, 0, sizeof(*m)); return true;
 }
+bool pmm_remove_mapping_in_root(phys_addr_t root, virt_addr_t addr) {
+  struct mapping* m = find(root, addr);
+  if(!m) { return false; }
+  memset(m, 0, sizeof(*m));
+  return true;
+}
+
 bool proc_register_user_segment(proc_info_p proc, phys_addr_t phys, size_t count) {
   (void)proc; (void)phys; (void)count;
   TEST_FAIL_MESSAGE("Lazy mappings must not depend on the legacy segment registry"); return false;
@@ -240,9 +247,26 @@ void test_invalid_elf_rolls_back_reserved_regions_and_backing(void) {
   TEST_ASSERT_FALSE(elf64_load_image(&parent, parent.address_space_root, image, sizeof(image), NULL));
 }
 
+static void test_detaching_shared_mapping_preserves_other_attachment(void) {
+  uintptr_t addr = 0x41100000;
+  phys_addr_t frame = pmm_alloc_pages(1);
+  proc_info_p tasks[] = {&parent, &child};
+  for(unsigned i = 0; i < 2; ++i) {
+    TEST_ASSERT_TRUE(vm_region_add(tasks[i], addr, PAGE_SIZE, VM_REGION_SHARED, VM_REGION_FLAG_USER));
+    TEST_ASSERT_TRUE(pmm_map_page_in_root(tasks[i]->address_space_root, addr, frame, true, true));
+  }
+  TEST_ASSERT_TRUE(vm_unmap(&child, addr, PAGE_SIZE));
+  TEST_ASSERT_NOT_NULL(find(parent.address_space_root, addr));
+  TEST_ASSERT_EQUAL_UINT(0, frame_frees);
+  TEST_ASSERT_TRUE(vm_unmap(&parent, addr, PAGE_SIZE));
+  TEST_ASSERT_EQUAL_UINT(0, frame_frees);
+  pmm_free_pages(frame, 1);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_reserve_sparse_clone_and_free_committed_pages_only);
+  RUN_TEST(test_detaching_shared_mapping_preserves_other_attachment);
   RUN_TEST(test_snapshot_survives_parent_unmap_and_clones_untouched_pages);
   RUN_TEST(test_mmap_guards_hints_overflow_and_reuse);
   RUN_TEST(test_elf_reserves_and_retains_image_without_allocating_frames);

@@ -218,6 +218,9 @@ static void lifecycle_case(void) {
   printf("VM_PAGES rapid-before=%ld after=%ld\n", baseline, after);
   check(baseline > 0 && after == baseline, "rapid-heap-growth-and-exit");
 }
+int sync_phases_check(void);
+int sync_condition_check(void);
+int sync_robust_check(void);
 int futex_check(void);
 int pthread_check(void);
 int libc_threads_check(void);
@@ -273,6 +276,9 @@ int main(void) {
   file_case("/home/vm-check");
   lifecycle_case();
 done:
+  check(sync_phases_check(), "pthread-sync-phases");
+  check(sync_condition_check(), "pthread-sync-condition");
+  check(sync_robust_check(), "pthread-robust-shared");
   check(futex_check(), "futex-wait-requeue");
   check(pthread_check(), "pthread-lifecycle");
   check(libc_threads_check(), "libc-threads");

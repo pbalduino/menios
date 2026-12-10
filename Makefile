@@ -277,7 +277,8 @@ SDK_LIB_DIR     = $(SDK_DIR)/lib
 SDK_BIN_DIR     = $(SDK_DIR)/bin
 SDK_OBJ_DIR     = $(SDK_DIR)/obj
 
-PTHREAD_SOURCES = user/libc/pthread.c user/libc/pthread_keys.c user/libc/pthread_attr.c
+PTHREAD_SOURCES = user/libc/pthread.c user/libc/pthread_keys.c user/libc/pthread_attr.c \
+	user/libc/pthread_syncattr.c user/libc/pthread_sync.c
 
 USERLIBC_SOURCES = \
 	user/libc/threads.c \
@@ -1354,7 +1355,7 @@ check-vm: build vm-check-payload test-vm-region
 vm-check-payload: sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(OUTPUT_DIR)
-	$(SDK_BIN_DIR)/menios-gcc test/user_vm_check.c test/user_futex_check.c test/user_pthread_check.c test/user_libc_threads.c -o $(OUTPUT_DIR)/vm_check.elf
+	$(SDK_BIN_DIR)/menios-gcc test/user_vm_check.c test/user_futex_check.c test/user_sync_check.c test/user_pthread_check.c test/user_libc_threads.c -o $(OUTPUT_DIR)/vm_check.elf
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make vm-check-payload"
 endif

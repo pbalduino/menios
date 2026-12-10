@@ -88,13 +88,19 @@ bool pmm_get_mapping(phys_addr_t root, virt_addr_t addr, phys_addr_t* phys,
   return true;
 }
 
-bool pmm_unmap_page_in_root(phys_addr_t root, virt_addr_t addr) {
+bool pmm_remove_mapping_in_root(phys_addr_t root, virt_addr_t addr) {
   TEST_ASSERT_EQUAL_HEX64(TEST_ROOT, root);
   size_t page = (addr - TEST_BASE) / PAGE_SIZE;
   TEST_ASSERT_LESS_THAN_UINT(2, page);
   TEST_ASSERT_TRUE(mapped[page]);
   mapped[page] = false;
   unmapped_pages++;
+  return true;
+}
+
+bool pmm_unmap_page_in_root(phys_addr_t root, virt_addr_t addr) {
+  pmm_remove_mapping_in_root(root, addr);
+  size_t page = (addr - TEST_BASE) / PAGE_SIZE;
   // Model PMM ownership: unmapping releases the frame, not the scheduler.
   pmm_free_pages(TEST_FRAME + page * PAGE_SIZE, 1);
   return true;

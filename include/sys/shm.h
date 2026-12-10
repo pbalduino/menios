@@ -18,6 +18,10 @@ extern "C" {
 #define IPC_PRIVATE ((key_t)0)
 #endif
 
+#ifndef IPC_RMID
+#define IPC_RMID 0
+#endif
+
 #ifndef SHM_RDONLY
 #define SHM_RDONLY 010000
 #endif

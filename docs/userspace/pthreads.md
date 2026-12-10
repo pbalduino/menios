@@ -82,3 +82,24 @@ waits use the segment ID and byte offset across different attachment addresses.
 The scheduler tracks mutex ownership for robust recovery and priority donation.
 Thread lifecycle and signal operations retain the Menios syscall numbers in
 `<menios/syscall.h>`.
+
+## POSIX synchronization
+
+Mutexes, condition variables, barriers, reader/writer locks, spinlocks and
+`pthread_once` are available through `<pthread.h>`. Timed waits take an
+absolute `CLOCK_REALTIME` deadline. A timed barrier waiter withdraws from its
+generation on timeout. One participant in each completed generation receives
+`PTHREAD_BARRIER_SERIAL_THREAD`. A cancelled condition waiter reacquires its
+mutex before application cleanup handlers run.
+
+Use the process-shared attribute and place the entire object in a System V
+shared segment when synchronizing across processes. A robust mutex returns
+`EOWNERDEAD` with ownership transferred. Repair the protected state and call
+`pthread_mutex_consistent` before unlocking. Unlocking without repair causes
+subsequent lockers to receive `ENOTRECOVERABLE`. `PTHREAD_PRIO_INHERIT`
+donates the waiter's scheduling priority along the chain of mutex owners.
+
+Reader/writer locks permit recursive reads by default. Programs that never
+take recursive read locks can select `PTHREAD_RWLOCK_PREFER_WRITER_NONRECURSIVE_NP`
+to queue new readers behind a waiting writer. Use spinlocks only for short
+critical sections.

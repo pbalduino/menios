@@ -153,7 +153,12 @@ bool vm_unmap(proc_info_p proc, virt_addr_t base, size_t length) {
   size_t pages = aligned_len / PAGE_SIZE;
   for(size_t page = 0; page < pages; page++) {
     virt_addr_t vaddr = aligned_base + (page * PAGE_SIZE);
-    unmap_page(proc, vaddr);
+    if(region->type == VM_REGION_SHARED) {
+      // Segment lifetime owns these frames; attachments own only the mapping.
+      pmm_remove_mapping_in_root(proc->address_space_root, vaddr);
+    } else {
+      unmap_page(proc, vaddr);
+    }
   }
 
   // Remove region by shifting array entry
@@ -218,7 +223,7 @@ bool vm_map_shared(proc_info_p proc,
   if(mapped != page_count) {
     for(size_t i = 0; i < mapped; ++i) {
       virt_addr_t vaddr = base + (i * PAGE_SIZE);
-      pmm_unmap_page_in_root(proc->address_space_root, vaddr);
+      pmm_remove_mapping_in_root(proc->address_space_root, vaddr);
     }
     for(size_t idx = 0; idx < proc->vm_region_count; ++idx) {
       if(&proc->vm_regions[idx] == vm_reg) {

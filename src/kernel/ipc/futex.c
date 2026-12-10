@@ -154,7 +154,9 @@ static long dispatch(syscall_frame_t* f) {
   struct futex_key key = key_for(current, addr, private);
   switch(op) {
     case MENIOS_FUTEX_WAIT:
+    case MENIOS_FUTEX_WAIT_CANCEL:
     case MENIOS_FUTEX_WAIT_OWNER: {
+      if(op == MENIOS_FUTEX_WAIT_CANCEL) { current->cancel_point = true; }
       if(word != value) { return -EAGAIN; }
       proc_info_p owner = NULL;
       bool inherit = false;
@@ -164,6 +166,7 @@ static long dispatch(syscall_frame_t* f) {
           if(!t || t->tid != word || t->thread_finished) { continue; }
           struct futex_owned* r = *owned_link(t, key);
           if(r) { owner = t; inherit = r->flags & MENIOS_FUTEX_INHERIT; }
+          else if(key.process == proc_group(t)) { owner = t; }
           break;
         }
       }
