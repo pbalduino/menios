@@ -2144,6 +2144,7 @@ void proc_thread_exit(uintptr_t result) {
     if(current != owner) { current->state = PROC_STATE_TERMINATED; }
     owner->state = PROC_STATE_ZOMBIE;
     owner->exit_code = owner->group_status;
+    SCHED_TRACE("proc_exit: Process %s exited with status %d\n", owner->name, owner->exit_code);
     owner->stopped = owner->stop_status_pending = owner->continued_pending = false;
     proc_wake_waiting_parent(owner);
   }

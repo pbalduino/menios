@@ -58,6 +58,7 @@ int menios_malloc_stats(menios_malloc_stats_t* stats);
 int menios_malloc_profile(menios_alloc_profile_t* summary, menios_alloc_record_t* records, size_t capacity);
 
 int rand(void);
+int rand_r(unsigned* seed);
 void srand(unsigned int seed);
 
 long strtol(const char* nptr, char** endptr, int base);

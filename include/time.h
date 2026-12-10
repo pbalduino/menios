@@ -4,6 +4,7 @@
 #include <sys/types.h>
 #include <sys/time.h>
 #include <stddef.h>
+#include <locale.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -55,6 +56,9 @@ size_t strftime(char* restrict dest,
                 size_t max,
                 const char* restrict format,
                 const struct tm* restrict tm);
+size_t strftime_l(char* dest, size_t max, const char* format, const struct tm* tm, locale_t locale);
+#define TIME_UTC 1
+int timespec_get(struct timespec* ts, int base);
 int nanosleep(const struct timespec* req, struct timespec* rem);
 unsigned int sleep(unsigned int seconds);
 unsigned int alarm(unsigned int seconds);

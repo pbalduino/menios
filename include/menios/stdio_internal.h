@@ -14,6 +14,8 @@ struct _IO_FILE {
   off_t         offset;
   int           error_number;
   int           last_op;
+  void*         lock_owner;
+  unsigned      lock_depth;
 };
 
 #endif /* MENIOS_STDIO_INTERNAL_H */

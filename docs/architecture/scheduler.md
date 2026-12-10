@@ -138,3 +138,5 @@ return frame to the libc cleanup routine.
 The scheduler currently runs on one CPU. Exec prepares the new image and
 argument stack before asking sibling tasks to unwind. A worker that calls exec
 becomes the new leader and preserves the process PID and parent/child links.
+
+See the [userspace pthread guide](../userspace/pthreads.md) for the SDK API and libc guarantees.

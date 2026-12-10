@@ -12,11 +12,13 @@
 #include <stdio.h>
 #include <string.h>
 #include "dns_wire.h"
+#include <menios/libc_lock.h>
 
 #define DNS_SERVERS 12
 #define DNS_CACHE 16
 #define DNS_DEADLINE_MS 6000
-// This libc has no userspace threading API. State and overrides are process-local.
+static atomic_flag resolver_lock = ATOMIC_FLAG_INIT;
+static uint64_t cache_generation = 1;
 typedef struct {
   struct sockaddr_in address;
   uint32_t source, interface, origin;
@@ -36,7 +38,16 @@ static uint64_t dns_now(void) {
   if(clock_gettime(CLOCK_MONOTONIC, &time)) { return UINT64_MAX; }
   return (uint64_t)time.tv_sec * 1000 + time.tv_nsec / 1000000;
 }
-void menios_resolver_flush(void) { memset(dns_cache, 0, sizeof(dns_cache)); cache_next = 0; }
+static void flush_locked(void) {
+  memset(dns_cache, 0, sizeof(dns_cache));
+  cache_next = 0;
+  cache_generation++;
+}
+void menios_resolver_flush(void) {
+  libc_lock(&resolver_lock);
+  flush_locked();
+  libc_unlock(&resolver_lock);
+}
 int menios_resolver_configure(const struct sockaddr_in* servers, size_t count) {
   if(count > 3 || (count && !servers)) { errno = EINVAL; return -1; }
   struct sockaddr_in checked[3] = {{0}};
@@ -49,14 +60,20 @@ int menios_resolver_configure(const struct sockaddr_in* servers, size_t count) {
     checked[i].sin_family = AF_INET; checked[i].sin_addr = servers[i].sin_addr;
     checked[i].sin_port = servers[i].sin_port ? servers[i].sin_port : htons(53);
   }
+  libc_lock(&resolver_lock);
   memcpy(manual_servers, checked, sizeof(checked)); manual_count = count;
-  menios_resolver_flush(); return 0;
+  flush_locked();
+  libc_unlock(&resolver_lock);
+  return 0;
 }
-static unsigned dns_servers(dns_server_t servers[DNS_SERVERS]) {
+static unsigned dns_servers(dns_server_t servers[DNS_SERVERS], uint64_t* generation) {
   memset(servers, 0, sizeof(dns_server_t) * DNS_SERVERS); unsigned count = 0;
+  libc_lock(&resolver_lock);
+  *generation = cache_generation;
   if(manual_count) {
     for(unsigned i = 0; i < manual_count; i++) { servers[count++].address = manual_servers[i]; }
   } else {
+    libc_unlock(&resolver_lock);
     int fd = open("/dev/netctl", O_RDONLY);
     if(fd >= 0) {
       for(unsigned i = 0; i < NET_POLICY_INTERFACES; i++) {
@@ -71,12 +88,20 @@ static unsigned dns_servers(dns_server_t servers[DNS_SERVERS]) {
       }
       close(fd);
     }
+    libc_lock(&resolver_lock);
+    if(*generation != cache_generation) {
+      *generation = 0;
+      libc_unlock(&resolver_lock);
+      return count;
+    }
   }
   // Includes source/interface and policy origin: lease loss, static override or
   // interface changes cannot reuse records from the previous server context.
   if(count != previous_count || memcmp(servers, previous_servers, sizeof(previous_servers))) {
-    menios_resolver_flush(); memcpy(previous_servers, servers, sizeof(previous_servers)); previous_count = count;
+    flush_locked(); memcpy(previous_servers, servers, sizeof(previous_servers)); previous_count = count;
   }
+  *generation = cache_generation;
+  libc_unlock(&resolver_lock);
   return count;
 }
 static int dns_pause(uint64_t deadline) {
@@ -153,9 +178,12 @@ static int dns_exchange(const dns_server_t* server, const char* name, unsigned t
   static uint32_t random = 0xa5366b4d;
   struct timespec time;
   if(clock_gettime(CLOCK_MONOTONIC, &time)) { return EAI_SYSTEM; }
-  random ^= (uint32_t)time.tv_nsec ^ (uint32_t)getpid();
+  uint32_t salt = (uint32_t)time.tv_nsec ^ (uint32_t)getpid();
+  libc_lock(&resolver_lock);
+  random ^= salt;
   random ^= random << 13; random ^= random >> 17; random ^= random << 5;
   uint16_t id = random ^ (random >> 16);
+  libc_unlock(&resolver_lock);
   int size = dns_query(query, sizeof(query), id, name, type);
   if(size < 0) { return size; }
   int fd = dns_socket(server, false);
@@ -196,14 +224,19 @@ static int dns_resolve(const char* input, unsigned type, dns_answer_t* answer) {
   char original[DNS_NAME_MAX], name[DNS_NAME_MAX];
   int rc = dns_normalize(input, original); if(rc) { return rc; }
   strcpy(name, original);
-  dns_server_t servers[DNS_SERVERS]; unsigned count = dns_servers(servers);
+  dns_server_t servers[DNS_SERVERS]; uint64_t generation;
+  unsigned count = dns_servers(servers, &generation);
   if(!count) { return EAI_AGAIN; }
   uint64_t start = dns_now(); if(start == UINT64_MAX) { return EAI_SYSTEM; }
-  for(unsigned i = 0; i < DNS_CACHE; i++) {
+  libc_lock(&resolver_lock);
+  for(unsigned i = 0; generation == cache_generation && i < DNS_CACHE; i++) {
     if(dns_cache[i].expires > start && dns_cache[i].type == type && !strcmp(dns_cache[i].name, original)) {
-      *answer = dns_cache[i].answer; return 0;
+      *answer = dns_cache[i].answer;
+      libc_unlock(&resolver_lock);
+      return 0;
     }
   }
+  libc_unlock(&resolver_lock);
   uint32_t ttl = UINT32_MAX; uint64_t deadline = start + DNS_DEADLINE_MS;
   char visited[4][DNS_NAME_MAX];
   for(unsigned depth = 0; depth < 4; depth++) {
@@ -227,9 +260,12 @@ answered:
     // lookups and response processing. Never extend the authoritative TTL.
     uint64_t expires = start + (uint64_t)(ttl > 86400 ? 86400 : ttl) * 1000;
     if(ttl && expires > dns_now()) {
+      libc_lock(&resolver_lock);
+      if(generation != cache_generation) { libc_unlock(&resolver_lock); return 0; }
       unsigned slot = cache_next++ % DNS_CACHE;
       strcpy(dns_cache[slot].name, original); dns_cache[slot].type = type;
       dns_cache[slot].answer = *answer; dns_cache[slot].expires = expires;
+      libc_unlock(&resolver_lock);
     }
     return 0;
   }

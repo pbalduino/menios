@@ -14,6 +14,7 @@
 #include <menios/syscall.h>
 #include <menios/syscall_user.h>
 #include <menios/stdio_internal.h>
+#include <menios/pthread_internal.h>
 
 enum {
   FILE_FLAG_CAN_READ   = 1u << 0,
@@ -75,6 +76,72 @@ static FILE stderr_stream = {
 FILE* stdin = &stdin_stream;
 FILE* stdout = &stdout_stream;
 FILE* stderr = &stderr_stream;
+
+static void* stream_lock_owner(void) {
+#ifdef MENIOS_HOST_TEST
+  static _Thread_local char owner;
+  return &owner;
+#else
+  return __menios_pthread_context();
+#endif
+}
+
+int ftrylockfile(FILE* stream) {
+  void* self = stream_lock_owner();
+  void* expected = NULL;
+  if(__atomic_compare_exchange_n(&stream->lock_owner, &expected, self, false,
+                                 __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+    stream->lock_depth = 1;
+    return 0;
+  }
+  if(expected != self) { return 1; }
+  stream->lock_depth++;
+  return 0;
+}
+
+void flockfile(FILE* stream) {
+  while(ftrylockfile(stream)) {
+#ifdef MENIOS_HOST_TEST
+    __asm__ volatile("pause");
+#else
+    __menios_syscall0(SYS_YIELD);
+#endif
+  }
+}
+
+void funlockfile(FILE* stream) {
+  if(--stream->lock_depth == 0) {
+    __atomic_store_n(&stream->lock_owner, NULL, __ATOMIC_RELEASE);
+  }
+}
+
+static void stream_unlock(void* arg) { funlockfile(arg); }
+
+// GCC runs this guard on normal C returns. pthread_exit unwinds the same
+// registered handler if a blocking read or write is cancelled.
+static void stream_leave(struct __menios_cleanup* guard) {
+  if(!guard->arg) { return; }
+#ifdef MENIOS_HOST_TEST
+  stream_unlock(guard->arg);
+#else
+  __menios_cleanup_pop(1);
+#endif
+  guard->arg = NULL;
+}
+
+static void stream_enter(struct __menios_cleanup* guard, FILE* stream) {
+  guard->arg = stream;
+  if(!stream) { return; }
+  flockfile(stream);
+#ifndef MENIOS_HOST_TEST
+  guard->routine = stream_unlock;
+  __menios_cleanup_push(guard);
+#endif
+}
+
+#define STREAM_GUARD(file) \
+  struct __menios_cleanup guard __attribute__((cleanup(stream_leave))) = {0}; \
+  stream_enter(&guard, file)
 
 static void stream_mark_error(FILE* stream, int err) {
   if(stream == NULL) {
@@ -368,6 +435,8 @@ FILE* fopen(const char* filename, const char* mode) {
     return NULL;
   }
 
+  stream->lock_owner = NULL;
+  stream->lock_depth = 0;
   stream->fd = fd;
   stream->flags = file_flags | FILE_FLAG_OWN_BUFFER;
   stream->buffer = buffer;
@@ -414,6 +483,8 @@ FILE* fdopen(int fd, const char* mode) {
     return NULL;
   }
 
+  stream->lock_owner = NULL;
+  stream->lock_depth = 0;
   stream->fd = fd;
   stream->flags = file_flags | FILE_FLAG_OWN_BUFFER;
   stream->buffer = buffer;
@@ -443,6 +514,7 @@ static int close_underlying_fd(FILE* stream) {
 }
 
 int fclose(FILE* stream) {
+  STREAM_GUARD(stream);
   if(stream == NULL) {
     errno = EINVAL;
     return EOF;
@@ -468,11 +540,13 @@ int fclose(FILE* stream) {
     free(stream->buffer);
   }
 
+  stream_leave(&guard);
   free(stream);
   return result;
 }
 
 int fflush(FILE* stream) {
+  STREAM_GUARD(stream);
   if(stream == NULL) {
     int rc_stdout = fflush(stdout);
     int rc_stderr = fflush(stderr);
@@ -493,6 +567,7 @@ int fflush(FILE* stream) {
 }
 
 long ftell(FILE* stream) {
+  STREAM_GUARD(stream);
   if(stream == NULL) {
     errno = EINVAL;
     return -1;
@@ -512,6 +587,7 @@ long ftell(FILE* stream) {
 }
 
 int fseek(FILE* stream, long offset, int whence) {
+  STREAM_GUARD(stream);
   if(stream == NULL) {
     errno = EINVAL;
     return -1;
@@ -543,6 +619,7 @@ int fseek(FILE* stream, long offset, int whence) {
 }
 
 void rewind(FILE* stream) {
+  STREAM_GUARD(stream);
   if(stream == NULL) {
     return;
   }
@@ -551,6 +628,7 @@ void rewind(FILE* stream) {
 }
 
 size_t fread(void* ptr, size_t size, size_t nmemb, FILE* stream) {
+  STREAM_GUARD(stream);
   if(ptr == NULL || stream == NULL) {
     errno = EINVAL;
     return 0;
@@ -604,6 +682,7 @@ size_t fread(void* ptr, size_t size, size_t nmemb, FILE* stream) {
 }
 
 size_t fwrite(const void* ptr, size_t size, size_t nmemb, FILE* stream) {
+  STREAM_GUARD(stream);
   if(ptr == NULL || stream == NULL) {
     errno = EINVAL;
     return 0;
@@ -665,6 +744,7 @@ size_t fwrite(const void* ptr, size_t size, size_t nmemb, FILE* stream) {
 }
 
 int feof(FILE* stream) {
+  STREAM_GUARD(stream);
   if(stream == NULL) {
     return 0;
   }
@@ -672,6 +752,7 @@ int feof(FILE* stream) {
 }
 
 int fileno(FILE* stream) {
+  STREAM_GUARD(stream);
   if(stream == NULL) {
     errno = EBADF;
     return -1;
@@ -680,6 +761,7 @@ int fileno(FILE* stream) {
 }
 
 int ferror(FILE* stream) {
+  STREAM_GUARD(stream);
   if(stream == NULL) {
     return 0;
   }
@@ -687,6 +769,7 @@ int ferror(FILE* stream) {
 }
 
 void clearerr(FILE* stream) {
+  STREAM_GUARD(stream);
   if(stream == NULL) {
     return;
   }
@@ -695,6 +778,7 @@ void clearerr(FILE* stream) {
 }
 
 FILE* freopen(const char* filename, const char* mode, FILE* stream) {
+  STREAM_GUARD(stream);
   if(filename == NULL || mode == NULL || stream == NULL) {
     errno = EINVAL;
     return NULL;
@@ -1271,6 +1355,7 @@ int putchar(int ch) {
 }
 
 int puts(const char* str) {
+  STREAM_GUARD(stdout);
   if(fputs(str, stdout) == EOF) {
     return EOF;
   }
@@ -1292,6 +1377,7 @@ char* gets(char* str) {
 }
 
 char* fgets(char* str, int size, FILE* stream) {
+  STREAM_GUARD(stream);
   if(str == NULL || stream == NULL || size <= 0) {
     errno = EINVAL;
     return NULL;
@@ -1318,6 +1404,7 @@ char* fgets(char* str, int size, FILE* stream) {
 }
 
 int ungetc(int ch, FILE* stream) {
+  STREAM_GUARD(stream);
   if(stream == NULL || ch == EOF) {
     errno = EINVAL;
     return EOF;
@@ -1876,6 +1963,7 @@ int scanf(const char* format, ...) {
 }
 
 int vfscanf(FILE* stream, const char* format, va_list arg) {
+  STREAM_GUARD(stream);
   if(stream == NULL || format == NULL) {
     errno = EINVAL;
     return -1;

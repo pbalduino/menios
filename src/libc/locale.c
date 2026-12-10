@@ -1,10 +1,12 @@
 #ifndef MENIOS_KERNEL
 
 #include <limits.h>
+#include <errno.h>
+#include <menios/pthread_internal.h>
 #include <locale.h>
 #include <string.h>
 
-static char current_locale[8] = "C";
+static char current_locale[] = "C";
 
 static struct lconv current_localeconv = {
   .decimal_point = ".",
@@ -43,7 +45,6 @@ char* setlocale(int category, const char* locale) {
   }
 
   if(locale[0] == '\0' || strcmp(locale, "C") == 0 || strcmp(locale, "POSIX") == 0) {
-    strcpy(current_locale, "C");
     return current_locale;
   }
 
@@ -52,6 +53,47 @@ char* setlocale(int category, const char* locale) {
 
 struct lconv* localeconv(void) {
   return &current_localeconv;
+}
+
+// All supported categories share the immutable C locale.
+static char c_locale_token;
+#define C_LOCALE ((locale_t)&c_locale_token)
+
+locale_t newlocale(int mask, const char* name, locale_t base) {
+  if(!name || (mask & ~LC_ALL_MASK) || (base && base != C_LOCALE)) { errno = EINVAL; return NULL; }
+  if(*name && strcmp(name, "C") && strcmp(name, "POSIX")) { errno = ENOENT; return NULL; }
+  return C_LOCALE;
+}
+
+locale_t duplocale(locale_t locale) {
+  if(locale == LC_GLOBAL_LOCALE || locale == C_LOCALE) { return C_LOCALE; }
+  errno = EINVAL;
+  return NULL;
+}
+
+void freelocale(locale_t locale) { (void)locale; }
+
+locale_t uselocale(locale_t locale) {
+#ifdef MENIOS_HOST_TEST
+  static _Thread_local locale_t selection;
+  locale_t* slot = &selection;
+#else
+  locale_t* slot = &__menios_pthread_context()->locale;
+#endif
+  locale_t old = *slot ? *slot : LC_GLOBAL_LOCALE;
+  if(locale && locale != LC_GLOBAL_LOCALE && locale != C_LOCALE) { errno = EINVAL; return NULL; }
+  if(locale) { *slot = locale; }
+  return old;
+}
+
+int strcoll_l(const char* a, const char* b, locale_t locale) {
+  (void)locale;
+  return strcoll(a, b);
+}
+
+size_t strftime_l(char* dest, size_t max, const char* format, const struct tm* tm, locale_t locale) {
+  (void)locale;
+  return strftime(dest, max, format, tm);
 }
 
 #endif

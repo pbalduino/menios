@@ -89,7 +89,7 @@ def main():
                 if any(result != 'PASS' for result, _ in cases) or 'VM_CHECK PASS failures=0' not in text:
                     raise AssertionError('VM regression failed; inspect serial.log')
                 names = [name for _, name in cases]
-                for required in ('pthread-lifecycle', 'stack-overflow-sigsegv', 'kernel-text-isolated', 'rapid-heap-growth-and-exit'):
+                for required in ('libc-threads', 'pthread-lifecycle', 'stack-overflow-sigsegv', 'kernel-text-isolated', 'rapid-heap-growth-and-exit'):
                     if required not in names:
                         raise AssertionError(f'Missing VM regression: {required}')
                 if names.count('free-pages-after-waitpid') != 3 or names.count('concurrent-resident-heaps') != 3:

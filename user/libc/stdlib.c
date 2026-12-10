@@ -9,6 +9,7 @@
 #include <string.h>
 #include <math.h>
 #include <stdatomic.h>
+#include <menios/libc_lock.h>
 #include <menios/alloc_profile_internal.h>
 #include <sys/errno.h>
 #include <sys/mman.h>
@@ -32,6 +33,12 @@ static atomic_uint rand_state = ATOMIC_VAR_INIT(1u);
 #define ATEXIT_MAX_HANDLERS 32
 static void (*atexit_handlers[ATEXIT_MAX_HANDLERS])(void) = {0};
 static size_t atexit_handler_count = 0;
+static atomic_flag atexit_lock = ATOMIC_FLAG_INIT;
+
+int rand_r(unsigned* seed) {
+  *seed = *seed * LCG_MULTIPLIER + LCG_INCREMENT;
+  return (int)((*seed >> 1u) & RAND_MAX);
+}
 
 int rand(void) {
   unsigned int expected = atomic_load_explicit(&rand_state, memory_order_relaxed);
@@ -1902,7 +1909,7 @@ char* mktemp(char* templ) {
   static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
   const size_t alpha_len = sizeof(alphabet) - 1;
 
-  unsigned long value = counter++;
+  unsigned long value = __atomic_fetch_add(&counter, 1, __ATOMIC_RELAXED);
   for(int i = 0; i < 6; ++i) {
     pattern[i] = alphabet[value % alpha_len];
     value /= alpha_len;
@@ -2096,17 +2103,23 @@ int atexit(void (*func)(void)) {
     errno = EINVAL;
     return -1;
   }
+  libc_lock(&atexit_lock);
   if(atexit_handler_count >= ATEXIT_MAX_HANDLERS) {
+    libc_unlock(&atexit_lock);
     errno = ENOMEM;
     return -1;
   }
   atexit_handlers[atexit_handler_count++] = func;
+  libc_unlock(&atexit_lock);
   return 0;
 }
 
 void __menios_atexit_run(void) {
-  while(atexit_handler_count > 0) {
+  for(;;) {
+    libc_lock(&atexit_lock);
+    if(!atexit_handler_count) { libc_unlock(&atexit_lock); return; }
     void (*handler)(void) = atexit_handlers[--atexit_handler_count];
+    libc_unlock(&atexit_lock);
     if(handler != NULL) {
       handler();
     }

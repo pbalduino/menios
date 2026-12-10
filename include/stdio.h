@@ -49,6 +49,9 @@ int fseek(FILE* stream, long offset, int whence);
 int remove(const char* path);
 int rename(const char* oldpath, const char* newpath);
 int fflush(FILE* stream);
+void flockfile(FILE* stream);
+int ftrylockfile(FILE* stream);
+void funlockfile(FILE* stream);
 
 FILE* fopen(const char *filename, const char *mode);
 FILE* fdopen(int fd, const char* mode);

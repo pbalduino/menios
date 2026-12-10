@@ -7,6 +7,10 @@
 
 #ifndef MENIOS_KERNEL
 
+#include <menios/libc_lock.h>
+#include <menios/pthread_internal.h>
+
+static atomic_flag env_lock = ATOMIC_FLAG_INIT;
 char** environ = NULL;
 
 static char**           env_entries      = NULL;
@@ -47,6 +51,7 @@ void __menios_env_init(int argc, char** argv, char** envp) {
 }
 
 void __menios_env_fini(void) {
+  libc_lock(&env_lock);
   if(env_storage_owned && env_entries != NULL) {
     for(size_t i = 0; i < env_count; i++) {
       if(env_entries[i] != NULL && env_owned != NULL && env_owned[i]) {
@@ -63,9 +68,10 @@ void __menios_env_fini(void) {
   env_count = 0;
   env_capacity = 0;
   env_storage_owned = false;
+  libc_unlock(&env_lock);
 }
 
-char* getenv(const char* name) {
+static char* env_lookup(const char* name) {
   if(name == NULL || !env_is_valid_name(name)) {
     errno = EINVAL;
     return NULL;
@@ -89,6 +95,30 @@ char* getenv(const char* name) {
   }
 
   return NULL;
+}
+
+char* getenv(const char* name) {
+#ifdef MENIOS_HOST_TEST
+  static _Thread_local struct pthread_context storage;
+  struct pthread_context* ctx = &storage;
+#else
+  struct pthread_context* ctx = __menios_pthread_context();
+#endif
+  libc_lock(&env_lock);
+  const char* value = env_lookup(name);
+  if(value) {
+    size_t size = strlen(value) + 1;
+    if(ctx->environment_capacity < size) {
+      char* buf = realloc(ctx->environment_value, size);
+      if(!buf) { libc_unlock(&env_lock); return NULL; }
+      ctx->environment_value = buf;
+      ctx->environment_capacity = size;
+    }
+    memcpy(ctx->environment_value, value, size);
+  }
+  char* result = value ? ctx->environment_value : NULL;
+  libc_unlock(&env_lock);
+  return result;
 }
 
 static int env_find_index(const char* name, size_t name_len) {
@@ -197,13 +227,18 @@ static int env_ensure_capacity(size_t extra_slots) {
     new_capacity = required + 4u;
   }
 
-  char** new_entries = (char**)reallocarray(env_entries, new_capacity + 1u, sizeof(char*));
-  unsigned char* new_owned = (unsigned char*)reallocarray(env_owned, new_capacity + 1u, sizeof(unsigned char));
-  if(new_entries == NULL || new_owned == NULL) {
+  char** new_entries = (char**)calloc(new_capacity + 1u, sizeof(char*));
+  unsigned char* new_owned = (unsigned char*)calloc(new_capacity + 1u, sizeof(unsigned char));
+  if(!new_entries || !new_owned) {
+    free(new_entries);
+    free(new_owned);
     errno = ENOMEM;
     return -1;
   }
-
+  memcpy(new_entries, env_entries, (env_count + 1) * sizeof(*new_entries));
+  memcpy(new_owned, env_owned, env_count + 1);
+  free(env_entries);
+  free(env_owned);
   env_entries = new_entries;
   env_owned = new_owned;
   environ = new_entries;
@@ -217,7 +252,7 @@ static void env_release_entry(size_t index) {
   }
 }
 
-int setenv(const char* name, const char* value, int overwrite) {
+static int setenv_locked(const char* name, const char* value, int overwrite) {
   if(!env_is_valid_name(name)) {
     errno = EINVAL;
     return -1;
@@ -255,7 +290,7 @@ int setenv(const char* name, const char* value, int overwrite) {
   return 0;
 }
 
-int putenv(char* string) {
+static int putenv_locked(char* string) {
   if(string == NULL) {
     errno = EINVAL;
     return -1;
@@ -289,7 +324,7 @@ int putenv(char* string) {
   return 0;
 }
 
-int unsetenv(const char* name) {
+static int unsetenv_locked(const char* name) {
   if(!env_is_valid_name(name)) {
     errno = EINVAL;
     return -1;
@@ -322,7 +357,7 @@ int unsetenv(const char* name) {
   return 0;
 }
 
-int clearenv(void) {
+static int clearenv_locked(void) {
   if(env_ensure_capacity(0u) < 0) {
     return -1;
   }
@@ -336,6 +371,34 @@ int clearenv(void) {
   env_entries[0] = NULL;
   env_owned[0] = 0u;
   return 0;
+}
+
+int setenv(const char* name, const char* value, int overwrite) {
+  libc_lock(&env_lock);
+  int result = setenv_locked(name, value, overwrite);
+  libc_unlock(&env_lock);
+  return result;
+}
+
+int putenv(char* string) {
+  libc_lock(&env_lock);
+  int result = putenv_locked(string);
+  libc_unlock(&env_lock);
+  return result;
+}
+
+int unsetenv(const char* name) {
+  libc_lock(&env_lock);
+  int result = unsetenv_locked(name);
+  libc_unlock(&env_lock);
+  return result;
+}
+
+int clearenv(void) {
+  libc_lock(&env_lock);
+  int result = clearenv_locked();
+  libc_unlock(&env_lock);
+  return result;
 }
 
 #endif

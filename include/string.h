@@ -6,6 +6,7 @@ extern "C" {
 #endif
 
 #include <stddef.h>
+#include <locale.h>
 #include <types.h>
 #include <strings.h>
 
@@ -39,8 +40,12 @@ char* strrchr(const char* s, int c);
 char* strpbrk(const char* s, const char* accept);
 size_t strspn(const char* s, const char* accept);
 size_t strcspn(const char* s, const char* reject);
+int strcoll_l(const char* s1, const char* s2, locale_t locale);
 int strcoll(const char* s1, const char* s2);
 char* strerror(int errnum);
+int strerror_r(int error, char* buf, size_t size);
+char* strtok(char* str, const char* delimiters);
+char* strtok_r(char* str, const char* delimiters, char** next);
 #ifndef MENIOS_KERNEL
 char* strdup(const char* s);
 char* strndup(const char* s, size_t n);

@@ -58,7 +58,7 @@ typedef struct {
   char name[16];
 } tzinfo_t;
 
-static tzinfo_t tz_cache = {0, "UTC"};
+
 
 static void tz_parse_env(tzinfo_t* info) {
   info->offset_seconds = 0;
@@ -174,13 +174,14 @@ static void tz_parse_env(tzinfo_t* info) {
 #endif
 }
 
-static const tzinfo_t* tz_get_info(void) {
-  tz_parse_env(&tz_cache);
-  return &tz_cache;
+static tzinfo_t tz_get_info(void) {
+  tzinfo_t info;
+  tz_parse_env(&info);
+  return info;
 }
 
 void tzset(void) {
-  tz_parse_env(&tz_cache);
+  // Each conversion reads the current TZ setting.
 }
 
 #define SECONDS_PER_MINUTE 60
@@ -360,8 +361,17 @@ static void seconds_to_tm(time_t value, struct tm* tm) {
   tm->tm_isdst = -1;
 }
 
+#if defined(MENIOS_KERNEL)
 static struct tm static_tm;
 static char asctime_buffer[ASCTIME_BUFFER_SIZE];
+#elif defined(MENIOS_HOST_TEST)
+static _Thread_local struct tm static_tm;
+static _Thread_local char asctime_buffer[ASCTIME_BUFFER_SIZE];
+#else
+#include <menios/pthread_internal.h>
+#define static_tm (__menios_pthread_context()->time_result)
+#define asctime_buffer (__menios_pthread_context()->time_string)
+#endif
 
 static void write_two_digits(char* dest, int value) {
   dest[0] = (char)('0' + (value / 10));
@@ -569,8 +579,8 @@ struct tm* localtime_r(const time_t* timer, struct tm* result) {
     return NULL;
   }
 
-  const tzinfo_t* info = tz_get_info();
-  int offset = info->offset_seconds;
+  tzinfo_t info = tz_get_info();
+  int offset = info.offset_seconds;
 
   int64_t base = (int64_t)(*timer);
   int64_t adjusted = base + (int64_t)offset;
@@ -866,8 +876,8 @@ size_t strftime(char* restrict dest,
         break;
       case 'z':
       {
-        const tzinfo_t* info = tz_get_info();
-        int offset = info->offset_seconds;
+        tzinfo_t info = tz_get_info();
+        int offset = info.offset_seconds;
         int sign = (offset >= 0) ? '+' : '-';
         int abs_offset = (offset >= 0) ? offset : -offset;
         int hours = abs_offset / 3600;
@@ -886,8 +896,8 @@ size_t strftime(char* restrict dest,
       }
       case 'Z':
       {
-        const tzinfo_t* info = tz_get_info();
-        if(!append_buffer(dest, max, &pos, info->name, (size_t)-1)) {
+        tzinfo_t info = tz_get_info();
+        if(!append_buffer(dest, max, &pos, info.name, (size_t)-1)) {
           dest[0] = '\0';
           return 0;
         }
@@ -1169,3 +1179,9 @@ int getitimer(int which, struct itimerval* value) {
   return real_getitimer(which, value);
 #endif
 }
+
+#ifndef MENIOS_KERNEL
+int timespec_get(struct timespec* ts, int base) {
+  return base == TIME_UTC && ts && clock_gettime(CLOCK_REALTIME, ts) == 0 ? TIME_UTC : 0;
+}
+#endif

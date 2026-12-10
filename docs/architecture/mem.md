@@ -61,3 +61,24 @@ address-space lock or page pinning.
 
 Blocking file operations hold a kernel buffer across the wait. Reads validate
 the destination again when copying the result back to userspace.
+
+## User Address Spaces (Planned Enhancements)
+
+Work remaining after issue #28 (also expanded in `docs/architecture/per_process_vm.md`):
+
+* **Canonical Layout**: Define fixed bases for text, rodata, data/BSS, heap, stack, and mmappable regions so PIDs no longer influence addresses, preserving the existing guard margins.
+* **Native Kernel Heap Region**: Introduce a true kernel-managed grow-up heap region for `brk`/`sbrk` syscalls, and wire it into the existing region-based lazy allocation and cleanup paths. (Currently, userland uses a libc shim backed by `mmap`.)
+* **Address-Space Isolation**: Replace the "clone kernel CR3" strategy with a curated template that maps only the required shared kernel ranges plus user regions, and extend protection and teardown for threads scheduled on multiple CPUs. Region-based unmap already releases lazy frames and backing references.
+* **File Paging**: Extend the existing lazy snapshot mechanism with disk I/O on fault and a shared file-page cache if required. Shared writable file mappings and copy-on-write remain future work.
+
+## Open Questions / Future Work
+
+* Backing snapshots retain initialized file bytes in memory. Paging directly from storage would require explicit I/O, lifetime and synchronization rules.
+* The kernel heap uses a bounded virtual arena; larger or per-CPU arenas should follow demonstrated demand.
+* `/proc/meminfo` (procfs) now reports physical allocator statistics (usable/free bytes) so userland tools can observe system memory without digging through serial logs. For user-mode heap details, libc exposes `menios_malloc_stats()` with arena/direct-mmap counters.
+
+* We have not finalised the layout for kernel modules, PCI MMIO windows, or per-CPU structures. When SMP work begins, the memory map will need to document per-CPU stacks and data segments.
+
+---
+
+_Last updated: 2026-12-10_

@@ -219,6 +219,7 @@ static void lifecycle_case(void) {
   check(baseline > 0 && after == baseline, "rapid-heap-growth-and-exit");
 }
 int pthread_check(void);
+int libc_threads_check(void);
 
 int main(void) {
   check(stack_probe(), "sparse-stack-growth");
@@ -272,6 +273,7 @@ int main(void) {
   lifecycle_case();
 done:
   check(pthread_check(), "pthread-lifecycle");
+  check(libc_threads_check(), "libc-threads");
   printf("VM_CHECK %s failures=%d\n", failures ? "FAIL" : "PASS", failures);
   return failures ? 1 : 0;
 }

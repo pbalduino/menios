@@ -1,4 +1,4 @@
-#include "pthread_internal.h"
+#include <menios/pthread_internal.h>
 #include <errno.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -59,7 +59,9 @@ int pthread_setspecific(pthread_key_t key, const void* value) {
   if(!valid) { return EINVAL; }
   if(!ctx->values) {
     if(!value) { return 0; }
+    int saved_errno = errno;
     ctx->values = calloc(PTHREAD_KEYS_MAX, sizeof(*ctx->values));
+    errno = saved_errno;
     if(!ctx->values) { return ENOMEM; }
   }
   ctx->values[key % PTHREAD_KEYS_MAX] = (struct pthread_value){key, (void*)value};

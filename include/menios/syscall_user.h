@@ -53,7 +53,6 @@ static inline long __menios_syscall6(long number,
 
 #else
 
-static volatile long __attribute__((unused)) __menios_syscall_last_result;
 
 #define MENIOS_ALWAYS_INLINE __attribute__((always_inline)) inline
 
@@ -63,7 +62,6 @@ static MENIOS_ALWAYS_INLINE long __menios_syscall0(long number) {
                : "=a"(result)
                : "a"(number)
                : "rcx", "r11", "memory");
-  __menios_syscall_last_result = result;
   return result;
 }
 
@@ -73,7 +71,6 @@ static MENIOS_ALWAYS_INLINE long __menios_syscall1(long number, long arg1) {
                : "=a"(result)
                : "a"(number), "D"(arg1)
                : "rcx", "r11", "memory");
-  __menios_syscall_last_result = result;
   return result;
 }
 
@@ -83,7 +80,6 @@ static MENIOS_ALWAYS_INLINE long __menios_syscall2(long number, long arg1, long 
                : "=a"(result)
                : "a"(number), "D"(arg1), "S"(arg2)
                : "rcx", "r11", "memory");
-  __menios_syscall_last_result = result;
   return result;
 }
 
@@ -96,7 +92,6 @@ static MENIOS_ALWAYS_INLINE long __menios_syscall3(long number,
                : "=a"(result)
                : "a"(number), "D"(arg1), "S"(arg2), "d"(arg3)
                : "rcx", "r11", "memory");
-  __menios_syscall_last_result = result;
   return result;
 }
 
@@ -111,7 +106,6 @@ static MENIOS_ALWAYS_INLINE long __menios_syscall4(long number,
                : "=a"(result)
                : "a"(number), "D"(arg1), "S"(arg2), "d"(arg3), "r"(arg4)
                : "rcx", "r11", "r10", "memory");
-  __menios_syscall_last_result = result;
   return result;
 }
 
@@ -133,7 +127,6 @@ static MENIOS_ALWAYS_INLINE long __menios_syscall5(long number,
                  "r"(arg4),
                  "r"(arg5)
                : "rcx", "r11", "r10", "r8", "memory");
-  __menios_syscall_last_result = result;
   return result;
 }
 
@@ -158,7 +151,6 @@ static MENIOS_ALWAYS_INLINE long __menios_syscall6(long number,
                  "r"(arg5),
                  "r"(arg6)
                : "rcx", "r11", "r10", "r8", "r9", "memory");
-  __menios_syscall_last_result = result;
   return result;
 }
 

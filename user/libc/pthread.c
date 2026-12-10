@@ -1,9 +1,14 @@
-#include "pthread_internal.h"
+#include <menios/pthread_internal.h>
 #include <errno.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
 #include <menios/syscall.h>
 #include <menios/syscall_user.h>
 
-static struct pthread_context initial_context = { .self = &initial_context };
+extern const unsigned char __menios_tls_image[], __menios_tls_initialized[];
+extern const unsigned char __menios_tls_size[], __menios_tls_align[];
+static struct pthread_context initial_context __attribute__((section(".menios.tcb")));
 static int runtime_initialized;
 
 struct pthread_context* __menios_pthread_context(void) {
@@ -19,8 +24,17 @@ struct pthread_context* __menios_pthread_context(void) {
 
 static void cancel_thread(void) { pthread_exit(PTHREAD_CANCELED); }
 
+static int install_context(struct pthread_context* ctx) {
+  size_t size = (uintptr_t)__menios_tls_size;
+  unsigned char* block = (unsigned char*)ctx - size;
+  memset(block, 0, size + sizeof(*ctx));
+  memcpy(block, __menios_tls_image, (uintptr_t)__menios_tls_initialized);
+  ctx->self = ctx;
+  return !__menios_syscall2(SYS_THREAD_SET_CONTEXT, (long)ctx, (long)cancel_thread);
+}
+
 void __menios_pthread_init(void) {
-  runtime_initialized = !__menios_syscall2(SYS_THREAD_SET_CONTEXT, (long)&initial_context, (long)cancel_thread);
+  runtime_initialized = install_context(&initial_context);
 }
 
 int pthread_cancel(pthread_t thread) { return -__menios_syscall1(SYS_THREAD_CANCEL, thread); }
@@ -33,8 +47,11 @@ int pthread_setcanceltype(int type, int* old) {
 void pthread_testcancel(void) { __menios_syscall0(SYS_THREAD_TESTCANCEL); }
 
 static void start_thread(void* (*routine)(void*), void* arg) {
-  struct pthread_context ctx = { .self = &ctx };
-  __menios_syscall2(SYS_THREAD_SET_CONTEXT, (long)&ctx, (long)cancel_thread);
+  size_t size = (uintptr_t)__menios_tls_size;
+  size_t alignment = (uintptr_t)__menios_tls_align;
+  uintptr_t storage = (uintptr_t)__builtin_alloca(size + alignment + sizeof(struct pthread_context));
+  uintptr_t tp = (storage + size + alignment - 1) & ~(uintptr_t)(alignment - 1);
+  install_context((struct pthread_context*)tp);
   pthread_exit(routine(arg));
 }
 
@@ -45,8 +62,11 @@ int pthread_create(pthread_t* thread, const pthread_attr_t* attr, void* (*routin
     pthread_attr_init(&defaults);
     attr = &defaults;
   }
+  if(attr->stack_size < PTHREAD_STACK_MIN) { return EINVAL; }
+  size_t overhead = (uintptr_t)__menios_tls_size + (uintptr_t)__menios_tls_align + sizeof(struct pthread_context);
+  if(attr->stack_size > SIZE_MAX - overhead) { return EAGAIN; }
   long tid = __menios_syscall5(SYS_THREAD_CREATE, (long)start_thread, (long)routine,
-                               (long)arg, attr->stack_size, attr->detach_state);
+                               (long)arg, attr->stack_size + overhead, attr->detach_state);
   if(tid < 0) { return -tid; }
   *thread = (pthread_t)tid;
   return 0;
@@ -89,6 +109,7 @@ void pthread_exit(void* result) {
   struct pthread_context* ctx = __menios_pthread_context();
   while(ctx->cleanup) { __menios_cleanup_pop(1); }
   __menios_pthread_destroy_values(ctx);
+  free(ctx->environment_value);
   __menios_syscall1(SYS_THREAD_EXIT, (long)result);
   __builtin_trap();
 }

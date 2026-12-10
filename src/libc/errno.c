@@ -21,10 +21,10 @@ int* __menios_errno_location(void) {
 
 #else /* !MENIOS_HOST_TEST */
 
-static int errno_value = 0;
+#include <menios/pthread_internal.h>
 
 int* __menios_errno_location(void) {
-  return &errno_value;
+  return &__menios_pthread_context()->error;
 }
 
 #endif /* MENIOS_HOST_TEST */

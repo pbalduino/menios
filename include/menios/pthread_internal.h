@@ -1,6 +1,7 @@
 #ifndef MENIOS_PTHREAD_INTERNAL_H
 #define MENIOS_PTHREAD_INTERNAL_H
 #include <pthread.h>
+#include <locale.h>
 
 struct pthread_value {
   pthread_key_t key;
@@ -11,6 +12,13 @@ struct pthread_context {
   struct pthread_context* self; // x86-64 FS:0
   struct __menios_cleanup* cleanup;
   struct pthread_value* values;
+  int error;
+  locale_t locale;
+  struct tm time_result;
+  char time_string[26];
+  char* tokenizer;
+  char* environment_value;
+  size_t environment_capacity;
 };
 
 struct pthread_context* __menios_pthread_context(void);
