@@ -25,7 +25,13 @@ static inline bool spinlock_is_locked(const spinlock_t* lock) {
     return atomic_load32(&lock->state, memory_order_relaxed) != 0;
 }
 
+#if defined(MENIOS_KERNEL) && !defined(MENIOS_HOST_TEST)
+void smp_service_tlb(void);
+#endif
 static inline void spinlock_cpu_relax(void) {
+#if defined(MENIOS_KERNEL) && !defined(MENIOS_HOST_TEST)
+    smp_service_tlb();
+#endif
 #if defined(__x86_64__)
     __asm__ volatile("pause");
 #else

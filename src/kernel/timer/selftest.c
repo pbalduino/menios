@@ -3,6 +3,7 @@
 #include <kernel/timer.h>
 
 #ifdef MENIOS_TIMER_SELFTEST
+#include <assert.h>
 #include <errno.h>
 #include <kernel/mutex.h>
 #include <kernel/serial.h>
@@ -72,6 +73,51 @@ static void probe_cpu(void* argument) {
   }
 }
 
+// This address is reserved only for the boot probe. Check availability first.
+#define PROBE_VA ((virt_addr_t)0xffffd00000000000ull)
+static void read_probe_mapping(void* arg) {
+  *(uint64_t*)arg = *(volatile uint64_t*)PROBE_VA;
+}
+
+static bool probe_mapping_on_all(size_t count, uint64_t expected) {
+  static struct smp_call call;
+  static uint64_t observed;
+  for(size_t i = 0; i < count; ++i) {
+    if(i == 0) { read_probe_mapping(&observed); }
+    else {
+      if(smp_call_submit(i, &call, read_probe_mapping, &observed)) { return false; }
+      uint64_t start = read_tsc();
+      while(!smp_call_done(&call)) {
+        if(read_tsc() - start > 2 * tsc_frequency_hz()) { panic("TLB probe stalled on CPU %zu", i); }
+        asm volatile("pause");
+      }
+    }
+    if(observed != expected) { return false; }
+  }
+  return true;
+}
+
+static void smp_test_tlb(void) {
+  size_t count = smp_cpu_count();
+  phys_addr_t root = pmm_get_kernel_cr3();
+  if(pmm_get_mapping(root, PROBE_VA, NULL, NULL, NULL)) { return; }
+  phys_addr_t first = pmm_alloc_pages(1), second = pmm_alloc_pages(1);
+  bool passed = false;
+  if(first && second) {
+    *(uint64_t*)physical_to_virtual(first) = 1;
+    *(uint64_t*)physical_to_virtual(second) = 2;
+    if(pmm_map_page_in_root(root, PROBE_VA, first, true, false)) {
+      passed = probe_mapping_on_all(count, 1) &&
+               pmm_map_page_in_root(root, PROBE_VA, second, true, false) &&
+               probe_mapping_on_all(count, 2);
+      if(!pmm_remove_mapping_in_root(root, PROBE_VA)) { panic("TLB probe unmap failed"); }
+    }
+  }
+  if(first) { pmm_free_pages(first, 1); }
+  if(second) { pmm_free_pages(second, 1); }
+  serial_printf("SMP tlb cpus=%zu status=%s\n", count, passed ? "PASS" : "FAIL");
+}
+
 static void smp_test_calls(void) {
   struct percpu* probes = percpu_alloc(sizeof(struct smp_probe), 64);
   if(!probes) { serial_log("SMP selftest allocation failed"); return; }
@@ -114,6 +160,7 @@ static void smp_test_calls(void) {
 void timer_selftest_start(void) {
 #ifdef MENIOS_TIMER_SELFTEST
   smp_test_calls();
+  smp_test_tlb();
   smp_thread_selftest_start();
   if(kthread_create(&owner,"timer-owner",hold_mutex,NULL)) {
     serial_printf("TIMER_MUTEX failed to start owner\n");

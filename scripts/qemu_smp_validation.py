@@ -37,6 +37,7 @@ def check(image, count, out, calls):
         ipis = re.findall(r'SMP ipi cpu=(\d+) received=(\d+)', log)
         assert {cpu for cpu, n in ipis if int(n) == 1} == {r[0] for r in rows[1:]}, ipis
         if calls:
+            assert f'SMP tlb cpus={count} status=PASS' in log, serial
             if count > 1:
                 assert 'SMP threads spinner=0 high=0 mobile=0 destructors=3 status=PASS' in log, serial
             assert f'SMP calls cpus={count} increments={count * 512} status=PASS' in log, serial

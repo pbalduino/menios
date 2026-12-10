@@ -23,6 +23,7 @@ struct smp_cpu {
 };
 
 void smp_start_aps(void);
+void smp_flush_kernel_tlb(void);
 bool smp_kick_cpu(size_t index);
 size_t smp_cpu_count(void);
 struct smp_cpu* smp_cpu_at(size_t index);

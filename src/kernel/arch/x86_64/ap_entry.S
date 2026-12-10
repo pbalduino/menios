@@ -44,6 +44,7 @@ smp_enter_stack:
     .endm
     smp_handler smp_ipi_entry, smp_ipi_received
     smp_handler smp_timer_entry, smp_timer_tick
+    smp_handler smp_tlb_entry, smp_tlb_interrupt
 
     .globl smp_spurious_entry
 smp_spurious_entry:

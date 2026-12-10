@@ -1,5 +1,5 @@
 #include <kernel/spinlock.h>
-#include <kernel/kernel.h>
+#include <kernel/smp.h>
 #include <boot/limine.h>
 
 #include <kernel/console.h>
@@ -29,6 +29,15 @@ static inline void invlpg(void* addr) {
   asm volatile("invlpg (%0)" : : "r"(addr) : "memory");
 #else
   (void)addr;
+#endif
+}
+
+static void invalidate_mapping(virt_addr_t address) {
+  invlpg((void*)address);
+#if defined(MENIOS_KERNEL) && !defined(MENIOS_HOST_TEST)
+  // User address spaces currently execute only on the BSP. Upper-half
+  // mappings are shared by the kernel threads on all online CPUs.
+  if(address >> 63) { smp_flush_kernel_tlb(); }
 #endif
 }
 
@@ -291,7 +300,7 @@ bool pmm_mark_page_user(virt_addr_t vaddr) {
     pt_entry->user = 1;
   }
 
-  invlpg((void*)vaddr);
+  invalidate_mapping(vaddr);
   return true;
 }
 
@@ -328,10 +337,9 @@ bool pmm_map_page_in_root(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t 
       return false;
     }
     memset((void*)physical_to_virtual(new_pdpt_phys), 0, PAGE_SIZE);
-    pml4_entry->present = 1;
-    pml4_entry->writable = 1;
-    pml4_entry->user = user ? 1 : pml4_entry->user;
-    pml4_entry->page_directory_base = new_pdpt_phys >> 12;
+    page_map_l4_entry_t next = {.present = 1, .writable = 1, .user = user,
+                             .page_directory_base = new_pdpt_phys >> 12};
+    __atomic_store(pml4_entry, &next, __ATOMIC_RELEASE);
   }
 
   if(user) {
@@ -348,10 +356,9 @@ bool pmm_map_page_in_root(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t 
       return false;
     }
     memset((void*)physical_to_virtual(new_pd_phys), 0, PAGE_SIZE);
-    pdpt_entry->present = 1;
-    pdpt_entry->writable = 1;
-    pdpt_entry->user = user ? 1 : 0;
-    pdpt_entry->page_directory_base = new_pd_phys >> 12;
+    page_directory_pointer_entry_t next = {.present = 1, .writable = 1, .user = user,
+                             .page_directory_base = new_pd_phys >> 12};
+    __atomic_store(pdpt_entry, &next, __ATOMIC_RELEASE);
   }
 
   if(user) {
@@ -372,10 +379,9 @@ bool pmm_map_page_in_root(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t 
       return false;
     }
     memset((void*)physical_to_virtual(new_pt_phys), 0, PAGE_SIZE);
-    pd_entry->present = 1;
-    pd_entry->writable = 1;
-    pd_entry->user = user ? 1 : 0;
-    pd_entry->page_table_base = new_pt_phys >> 12;
+    page_directory_entry_t next = {.present = 1, .writable = 1, .user = user,
+                             .page_table_base = new_pt_phys >> 12};
+    __atomic_store(pd_entry, &next, __ATOMIC_RELEASE);
   }
 
   if(user) {
@@ -390,17 +396,13 @@ bool pmm_map_page_in_root(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t 
   uint16_t pt_index = (vaddr >> 12) & 0x1ff;
   page_table_entry_t* pt_entry = &pt->entries[pt_index];
 
-  pt_entry->present = 1;
-  pt_entry->writable = writable ? 1 : 0;
-  pt_entry->user = user ? 1 : 0;
-  pt_entry->write_through = 0;
-  pt_entry->cache_disable = 0;
-  pt_entry->global = 0;
-  pt_entry->available = 0;
-  pt_entry->frame = paddr >> 12;
-  pt_entry->no_execute = 0;
+  bool replacing = pt_entry->present;
+  page_table_entry_t leaf = {.present = 1, .writable = writable, .user = user,
+                             .frame = paddr >> 12};
+  __atomic_store(pt_entry, &leaf, __ATOMIC_RELEASE);
 
-  invlpg((void*)vaddr);
+  if(replacing) { invalidate_mapping(vaddr); }
+  else { invlpg((void*)vaddr); }
   return true;
 }
 
@@ -429,7 +431,7 @@ bool pmm_set_page_executable(phys_addr_t root_phys, virt_addr_t vaddr, bool exec
   }
 #endif
   walk.pt_entry->no_execute = !executable;
-  invlpg((void*)vaddr);
+  invalidate_mapping(vaddr);
   return true;
 }
 
@@ -528,7 +530,8 @@ static bool pmm_unmap_page_internal(phys_addr_t root_phys,
   walk.pt_entry->present = 0;
   phys_addr_t frame = walk.pt_entry->frame << 12;
   walk.pt_entry->frame = 0;
-  invlpg((void*)vaddr);
+  phys_addr_t detached[3];
+  unsigned detached_count = 0;
 
   if(walk.pd_entry) {
     page_table_t* pt = (page_table_t*)physical_to_virtual(walk.pd_entry->page_table_base << 12);
@@ -536,7 +539,7 @@ static bool pmm_unmap_page_internal(phys_addr_t root_phys,
       phys_addr_t pt_phys = walk.pd_entry->page_table_base << 12;
       walk.pd_entry->present = 0;
       walk.pd_entry->page_table_base = 0;
-      pmm_free_pages(pt_phys, 1);
+      detached[detached_count++] = pt_phys;
     }
   }
 
@@ -546,20 +549,23 @@ static bool pmm_unmap_page_internal(phys_addr_t root_phys,
       phys_addr_t pd_phys = walk.pdpt_entry->page_directory_base << 12;
       walk.pdpt_entry->present = 0;
       walk.pdpt_entry->page_directory_base = 0;
-      pmm_free_pages(pd_phys, 1);
+      detached[detached_count++] = pd_phys;
     }
   }
 
-  if(walk.pml4_entry) {
+  // Process roots copy upper-half PML4 entries and share their PDPTs.
+  if(!(vaddr >> 63) && walk.pml4_entry) {
     page_directory_pointer_t* pdpt = (page_directory_pointer_t*)physical_to_virtual(walk.pml4_entry->page_directory_base << 12);
     if(!pdpt_has_present_entries(pdpt)) {
       phys_addr_t pdpt_phys = walk.pml4_entry->page_directory_base << 12;
       walk.pml4_entry->present = 0;
       walk.pml4_entry->page_directory_base = 0;
-      pmm_free_pages(pdpt_phys, 1);
+      detached[detached_count++] = pdpt_phys;
     }
   }
 
+  invalidate_mapping(vaddr);
+  for(unsigned i = 0; i < detached_count; ++i) { pmm_free_pages(detached[i], 1); }
   if(free_frame) {
     pmm_free_pages(frame, 1);
   }
