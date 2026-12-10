@@ -269,6 +269,21 @@ bool apic_configure_irq(uint32_t gsi,
   return true;
 }
 
+bool apic_route_isa_timer(uint8_t vector) {
+  uint32_t gsi = 0;
+  uint16_t flags = 0;
+  for(size_t i = 0; i < overridecount; ++i) {
+    struct acpi_madt_interrupt_source_override* iso =
+        getentry(ACPI_MADT_ENTRY_TYPE_INTERRUPT_SOURCE_OVERRIDE, i);
+    if(iso && iso->bus == 0 && iso->source == 0) {
+      gsi = iso->gsi;
+      flags = iso->flags;
+      break;
+    }
+  }
+  return apic_configure_irq(gsi,vector,(flags & 12) == 12,(flags & 3) == 3);
+}
+
 bool apic_update_irq_mask(uint32_t gsi, bool masked) {
   ioapicdesc_t* desc = apic_find_ioapic(gsi);
   if(desc == NULL) {

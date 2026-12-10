@@ -11,7 +11,11 @@ void timer_eoi(void) {
   eoi_count++;
 }
 
-void lapic_timer_initialize(void) {}
+uint64_t lapic_timer_initialize(bool* hpet) { (void)hpet; return 1000000000; }
+void lapic_timer_rearm(void) {}
+void timer_check_clocksource(void) {}
+void timer_log_event_source(void) {}
+void tsc_select_reference(uint64_t measured, bool hpet) { (void)measured; (void)hpet; }
 
 int hpet_timer_initialize(void) {
   return HPET_OK;

@@ -1,19 +1,79 @@
-# TSC Calibration & Boot Time
+# Clocks and timer interrupts
 
-Issue #12 tracks accurate timekeeping across the kernel. The current implementation (2025‑09‑26) performs CPUID-based calibration, exposes conversion helpers, and updates the busy-wait sleeper to use calibrated values.
+The boot processor calibrates the counter that measures elapsed time and the
+timer that interrupts the CPU to deliver deadlines.
+The boot log reports the LAPIC frequency and calibration reference, the selected
+clock source, the measured TSC frequency and the active interrupt source. For monotonic, raw and boot
+clocks, `clock_getres` reports the active counter's period rounded up to
+nanoseconds. Realtime and CPU accounting expose microsecond units.
 
-## Implementation Snapshot
+## Calibration and clock selection
 
-* `tsc_calibrate()` reads CPUID leaves 0x15/0x16 to determine the TSC frequency (falling back to 1 GHz with a log message when unavailable).
-* Helper APIs `tsc_ticks_to_ns()`, `tsc_ns_to_ticks()`, and `tsc_frequency_hz()` expose the calibration result; `tsc_override_calibration()` is available for unit tests.
-* `ksleep()` now converts milliseconds to ticks via the helpers rather than assuming a 1 MHz TSC, so sleeps remain accurate after calibration.
+The kernel reads the TSC frequency from CPUID leaves 0x15 and 0x16 when
+available. It takes three nominal 10 ms measurements of the divided LAPIC
+and TSC against an independent counter and selects the median sample. It uses
+the 64-bit HPET main counter when its ACPI table, MMIO mapping, counter period
+and progression are valid. On machines without a usable HPET it times a
+one-shot on PIT channel 2. A CPUID-calibrated invariant TSC can also calibrate
+the LAPIC if the reference measurement fails.
 
-## Next Steps
+An invariant TSC supplies monotonic time if its reported and measured
+frequencies agree within 2%. An independent HPET supplies elapsed time when
+the TSC is unreliable. Without an HPET the kernel can use a continuously
+counting LAPIC and deliver clock interrupts separately through PIT channel 0
+and the firmware's ISA interrupt override. If the LAPIC cannot deliver
+calibrated events, the kernel tries HPET comparator 0 on the legacy timer
+route, then PIT channel 0. It checks comparator ownership before taking
+the route and retries a missed comparator write with a longer lead. PIT
+channel 2 provides a last-resort counter when the other sources have no usable calibration. The interrupt
+handler samples narrow counters to extend them across wraparound.
 
-1. Add a fallback path using LAPIC/HPET/PIT if CPUID data is missing or inaccurate.
-2. Integrate calibrated timing with future timer interrupts (instead of pure busy-waiting).
-3. Surface calibration details through a diagnostic command or kernel log entry during boot.
+While both TSC and HPET are available, the timer handler compares their
+elapsed intervals every 256 interrupts. Three consecutive out-of-tolerance
+samples trigger a switch away from a drifting TSC. A stopped HPET is retired
+when the TSC continues to advance. A source switch starts from the time
+already reported by the kernel. Suspend/resume and application-processor
+timers require the corresponding power-management and SMP support.
 
-This foundation ensures that subsequent scheduling and profiling work has a reliable notion of time.
+The HPET registers and period units follow the [Intel HPET specification](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/software-developers-hpet-spec-1-0a.pdf).
 
-_Last updated: 2025-09-26_
+## Deadline delivery
+
+The normal heartbeat is 4 ms. The head of the scheduler sleep queue can arm
+an earlier one-shot interrupt. A later request preserves an already earlier
+interrupt, and the interrupt handler restores the periodic heartbeat. The
+scheduler rechecks absolute deadlines after every wakeup. Expiring a mutex
+wait withdraws its priority donation and requests rescheduling.
+
+Kernel thread sleeps enter the scheduler's sleep queue before halting. Early
+firmware delays can run before scheduling has started. Per-switch serial
+tracing is available with `EXTRA_CFLAGS=-DCONFIG_DEBUG_SCHEDULER=1`. Timer
+expiry, dispatch latency and the time at which a caller observes its return
+value are distinct measurements.
+
+## Validation
+
+```sh
+make test-timer-hardware test-scheduler
+make build vm-check-payload
+python3 scripts/qemu_vm_validation.py --cpus 1
+python3 scripts/qemu_vm_validation.py --cpus 1 --no-hpet
+```
+
+To measure the #100 error budget, build with `TIMER_SELFTEST=1` and pass
+`--mutex-timing` to the VM validation script. A kernel thread holds a mutex
+while a second thread requests five 2 ms waits. The runner checks ETIMEDOUT
+and reports all five observed times. The serial log includes the requested
+duration, tolerance and a final `TIMER_MUTEX within_budget=N/5 status=…` line. The stated budget allows a return
+between 2 ms and 3 ms. The same self-test prints results on a physical
+machine's serial console. The `--icount` option measures virtual instruction
+time and separates guest scheduling from host descheduling. Run the default
+host-paced configuration separately to measure the latency observed there.
+
+On QEMU q35 with one vCPU, the five HPET samples returned in 2.027–2.029 ms
+under instruction-counted time. With HPET disabled, the five LAPIC samples
+returned in 2.032–2.033 ms. With QEMU using the host clock, the observed ranges
+were 2.766–5.774 ms and 2.160–3.339 ms respectively. The strict regression
+passed in both instruction-counted configurations and failed in both
+host-paced configurations. The 1 ms mutex error budget and the tighter #101
+latency targets remain open for host-paced execution.

@@ -2,6 +2,7 @@
 #include <kernel/kernel.h>
 #include <kernel/proc.h>
 #include <kernel/thread.h>
+#include <kernel/tsc.h>
 
 #include <errno.h>
 #include <string.h>
@@ -59,12 +60,22 @@ int kthread_create(kthread_t* thread, const char* name, int (*entrypoint)(void *
 }
 
 void ksleep(uint64_t milliseconds) {
-  uint64_t usec = milliseconds * 1000ull;
-  proc_request_sleep(usec);
-  enable_interrupts();
-  while(current->state == PROC_STATE_SLEEPING) {
-    asm volatile("hlt");
+  if(!milliseconds) { return; }
+  uint64_t now = unix_time_us();
+  uint64_t deadline = milliseconds > (UINT64_MAX - now) / 1000 ?
+                      UINT64_MAX : now + milliseconds * 1000;
+  // ACPI may request a delay before the scheduler or its interrupts are live.
+  if(!current || current == &kernel_process_info) {
+    while((uint64_t)unix_time_us() < deadline) { __asm__ volatile("pause"); }
+    return;
   }
+  uint64_t flags = interrupts_save_disable();
+  while((uint64_t)unix_time_us() < deadline) {
+    proc_park_until(deadline);
+    do { __asm__ volatile("sti; hlt; cli" ::: "memory"); }
+    while(current->state == PROC_STATE_SLEEPING);
+  }
+  interrupts_restore(flags);
 }
 
 void kexit(int code) {

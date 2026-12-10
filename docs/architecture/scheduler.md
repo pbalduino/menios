@@ -178,10 +178,10 @@ Enable hold-time sampling with `kmutex_profile_hold_time` after initialization,
 before sharing the lock. An uncontended acquire/release otherwise reads no clock.
 
 Timeout expiry is checked by the scheduler on timer interrupts. A single-vCPU
-QEMU probe during boot with the periodic LAPIC timer requested a 2 ms mutex
+QEMU probe during boot before LAPIC calibration requested a 2 ms mutex
 wait five times. All returned ETIMEDOUT, after 171–226 ms measured from the
-guest TSC. This misses the 1 ms accuracy target in #100. Calibrated timer
-interrupts and sleep accuracy are tracked in #101. In a Linux x86-64 host
+guest TSC. The [timing guide](timing.md) describes the calibrated timer and
+the native regression for the 1 ms accuracy target. In a Linux x86-64 host
 microbenchmark (300,000 uncontended acquire/release pairs, median of seven
 runs), opt-in hold timing reduced the default path from approximately 81 ms
 to 2.7 ms, compared with 2.4 ms before the advanced mutex implementation.
@@ -206,4 +206,4 @@ keys independently of this kernel facility.
 `CLOCK_PROCESS_CPUTIME_ID` accumulates every thread's executed slices, including
 workers already joined or detached. Fork starts fresh accounting; exec preserves
 process CPU time. `CLOCK_MONOTONIC_RAW` and `CLOCK_BOOTTIME` currently share
-the TSC monotonic source. The kernel supports neither suspend nor NTP adjustment.
+the selected monotonic clock source. The kernel supports neither suspend nor NTP adjustment.

@@ -38,8 +38,17 @@
 #define DIV_BY_1    0x0b
 
 void apic_initialize(void);
-void lapic_timer_initialize(void);
-void timer_frequency(uint32_t freq);
+uint64_t lapic_timer_initialize(bool* hpet_ready);
+bool lapic_use_as_clock(void);
+uint64_t lapic_elapsed_ns(void);
+uint64_t lapic_clock_hz(void);
+#define PIT_INPUT_HZ 1193182u
+bool pit_use_as_clock(void);
+uint64_t pit_elapsed_ns(void);
+bool apic_route_isa_timer(uint8_t vector);
+void lapic_timer_deadline_us(uint64_t delay_us);
+void lapic_timer_rearm(void);
+void timer_log_event_source(void);
 void write_lapic(uint32_t reg, uint32_t value);
 
 uint32_t read_lapic(uint32_t reg);

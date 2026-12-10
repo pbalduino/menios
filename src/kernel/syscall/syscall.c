@@ -2936,14 +2936,15 @@ static uint64_t syscall_clock_getres_handler(syscall_frame_t* frame) {
   struct timespec ts;
 
   switch(clk_id) {
-    case CLOCK_REALTIME:
     case CLOCK_MONOTONIC:
     case CLOCK_MONOTONIC_RAW:
     case CLOCK_BOOTTIME:
+      fill_timespec_from_ns(&ts,clocksource_resolution_ns());
+      break;
+    case CLOCK_REALTIME:
     case CLOCK_PROCESS_CPUTIME_ID:
     case CLOCK_THREAD_CPUTIME_ID:
-      ts.tv_sec = 0;
-      ts.tv_nsec = 1000; // 1 microsecond resolution
+      ts = (struct timespec){0,1000};
       break;
     default:
       frame->rax = (uint64_t)(-EINVAL);

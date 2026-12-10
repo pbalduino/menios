@@ -193,6 +193,7 @@ void _start() {
   hardware_initialize();
   net_stack_start();
   netdev_selftest_start();
+  timer_selftest_start();
 
   user_init_launch();
 

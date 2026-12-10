@@ -133,6 +133,7 @@ typedef struct proc_info_t {
   struct futex_owned* owned_futexes;
   struct futex_wait* futex_wait;
   proc_info_p  wait_owner;
+  bool         waiting_on_kmutex;
   bool         donate_priority;
   uint8_t      base_priority;
   proc_info_p  exec_requester;
@@ -298,7 +299,7 @@ void proc_request_yield(void);
 void proc_request_sleep(uint64_t duration_us);
 uint64_t proc_cpu_time_us(bool whole_process);
 void proc_request_block(void);
-void proc_park_mutex(uint64_t deadline_us);
+void proc_park_until(uint64_t deadline_us);
 void proc_mark_ready(proc_info_p proc);
 void proc_mark_stopped(proc_info_p proc, int signo);
 void proc_mark_continued(proc_info_p proc);

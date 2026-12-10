@@ -100,7 +100,7 @@ void proc_request_sleep(uint64_t duration_us) {
   (void)duration_us;
 }
 
-void proc_park_mutex(uint64_t deadline) { current->state = PROC_STATE_WAITING; proc_request_yield(); }
+void proc_park_until(uint64_t deadline) { current->state = PROC_STATE_WAITING; proc_request_yield(); }
 void proc_request_block(void) {}
 
 void proc_mark_ready(proc_info_p proc) {
@@ -930,3 +930,5 @@ void poll_fd_closed(proc_info_p group, int fd, file_t* file) { (void)group; (voi
 #endif
 void poll_tick(void) {}
 uint64_t poll_syscall(syscall_frame_t* frame) { return (frame->rax = -ENOSYS); }
+
+__attribute__((weak)) void lapic_timer_deadline_us(uint64_t delay_us) { (void)delay_us; }

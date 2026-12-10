@@ -32,7 +32,9 @@ void timer_handler(void* arg) {
   tick++;
   // Scheduling callbacks can switch stacks before returning. Acknowledge now
   // so the next process can receive timer interrupts and be preempted.
+  lapic_timer_rearm();
   timer_eoi();
+  timer_check_clocksource();
   poll_tick();
   for(int i = 0; i < last_callback; i++) {
     if(callback[i] != NULL) {
@@ -51,23 +53,11 @@ void timer_initialize(void) {
     callback[i] = NULL;
   };
 
-  logk("  Initing LAPIC timer\n");
-  lapic_timer_initialize();
-
-  logk("  Initing TSC\n");
   tsc_initialize();
-
-  if(!has_invariant_tsc()) {
-    errk("  Invariant TSC not supported.\n");
-  } else {
-    logk("  Invariant TSC supported, but ignored.\n");
-  }
-
-  if(hpet_timer_initialize() == HPET_OK) {
-    errk("  HPET timer supported, but ignored.\n");
-  } else {
-    errk("  HPET timer not supported.\n");
-  }
+  bool hpet_ready = hpet_timer_initialize() == HPET_OK;
+  uint64_t measured_hz = lapic_timer_initialize(&hpet_ready);
+  tsc_select_reference(measured_hz, hpet_ready);
+  timer_log_event_source();
 }
 
 uint64_t boot_time() {

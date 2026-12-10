@@ -245,7 +245,8 @@ static int extended_clocks(void) {
   pthread_t t;
   void* result;
   return process >= 0 && cpu_ns(CLOCK_MONOTONIC_RAW) >= 0 && cpu_ns(CLOCK_BOOTTIME) >= 0 &&
-         clock_getres(CLOCK_THREAD_CPUTIME_ID,&res) == 0 && res.tv_nsec > 0 &&
+         clock_getres(CLOCK_THREAD_CPUTIME_ID,&res) == 0 && res.tv_nsec == 1000 &&
+         clock_getres(CLOCK_MONOTONIC_RAW,&res) == 0 && res.tv_nsec > 0 && res.tv_nsec <= 1000 &&
          clock_getres(CLOCK_BOOTTIME,NULL) == 0 &&
          !pthread_create(&t,NULL,clock_worker,NULL) && !pthread_join(t,&result) && result &&
          cpu_ns(CLOCK_PROCESS_CPUTIME_ID) >= process + 3000000;

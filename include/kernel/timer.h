@@ -8,6 +8,7 @@ extern "C" {
 #include <types.h>
 
 void timer_initialize(void);
+void timer_selftest_start(void);
 void timer_eoi();
 
 uint64_t boot_time();

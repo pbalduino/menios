@@ -17,6 +17,8 @@ UDP_SELFTEST ?= 0
 DOCKER_ENV += --env UDP_SELFTEST=$(UDP_SELFTEST)
 NETWORK_CONFIG ?= config/network.conf
 DOCKER_ENV += --env NETWORK_CONFIG="$(NETWORK_CONFIG)"
+TIMER_SELFTEST ?= 0
+DOCKER_ENV += --env TIMER_SELFTEST=$(TIMER_SELFTEST)
 NET_SELFTEST ?= 0
 DOCKER_ENV += --env NET_SELFTEST=$(NET_SELFTEST)
 
@@ -152,6 +154,7 @@ KERNEL_SRC = $(LWIP_SOURCES) \
 	src/kernel/timer/hpet.c \
 	src/kernel/timer/lapic.c \
 	src/kernel/timer/rtc.c \
+	src/kernel/timer/selftest.c \
 	src/kernel/timer/timer.c \
 	src/kernel/timer/tsc.c \
 	src/kernel/user/elf_loader.c \
@@ -566,6 +569,13 @@ endif
 
 .PHONY: sdk
 sdk: docker $(SDK_LIB) $(SDK_LIB_DIR)/libpthread.a $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp
+
+.PHONY: timer-selftest-config
+$(BUILD_DIR)/.timer-selftest-config: timer-selftest-config
+	@mkdir -p $(BUILD_DIR)
+	@printf '%s\n' '$(TIMER_SELFTEST)' | cmp -s - $@ || printf '%s\n' '$(TIMER_SELFTEST)' > $@
+src/kernel/timer/selftest.o: $(BUILD_DIR)/.timer-selftest-config
+src/kernel/timer/selftest.o: override CFLAGS += $(if $(filter 1,$(TIMER_SELFTEST)),-DMENIOS_TIMER_SELFTEST,)
 
 .PHONY: net-selftest-config
 $(BUILD_DIR)/.net-selftest-config: net-selftest-config
@@ -1008,7 +1018,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl
+	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -1610,6 +1620,23 @@ ifeq ($(OS_NAME),linux)
 	$(BUILD_DIR)/test/test_workqueue
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-workqueue"
+endif
+
+.PHONY: test-timer-hardware
+test-timer-hardware:
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		test/test_timer_hardware.c test/unity.c -o $(BUILD_DIR)/test/test_timer_hardware
+	$(BUILD_DIR)/test/test_timer_hardware
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_KERNEL -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		test/test_clocksource.c test/unity.c -o $(BUILD_DIR)/test/test_clocksource
+	$(BUILD_DIR)/test/test_clocksource
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		-ffunction-sections -fdata-sections test/test_hpet.c test/unity.c -Wl,--gc-sections -o $(BUILD_DIR)/test/test_hpet
+	$(BUILD_DIR)/test/test_hpet
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-timer-hardware"
 endif
 
 .PHONY: test-kernel-tls

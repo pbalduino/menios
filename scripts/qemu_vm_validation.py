@@ -16,6 +16,9 @@ def main():
     parser.add_argument('--image', type=Path, default=Path('menios.hdd'))
     parser.add_argument('--payload', type=Path, default=Path('build/bin/vm_check.elf'))
     parser.add_argument('--cpus', type=int, choices=(1, 2), default=2)
+    parser.add_argument('--mutex-timing', action='store_true', help='check the 1 ms error budget with TIMER_SELFTEST=1')
+    parser.add_argument('--icount', action='store_true', help='advance virtual time by the guest instruction count')
+    parser.add_argument('--no-hpet', action='store_true', help='exercise PIT calibration without an HPET')
     parser.add_argument('--timeout', type=float, default=180)
     parser.add_argument('--gdb-check', action='store_true', help='inspect a blocked pthread through QEMU and GDB')
     parser.add_argument('--kernel', type=Path, default=Path('build/bin/kernel.elf'))
@@ -27,11 +30,13 @@ def main():
         disk = network_image(args.image, temporary)
         subprocess.run(['mcopy', '-o', '-i', f'{disk}@@2M', str(args.payload), '::/bin/vm_check'], check=True)
         qmp_path = Path(temporary) / 'qmp'
-        command = ['qemu-system-x86_64', '-smp', str(args.cpus), '-M', 'q35,hpet=on', '-m', '2G',
+        command = ['qemu-system-x86_64', '-smp', str(args.cpus), '-M', 'q35,hpet=off' if args.no_hpet else 'q35,hpet=on', '-m', '2G',
                    '-vga', 'std', '-nic', 'none', '-no-reboot', '-snapshot', '-display', 'none', '-monitor', 'none',
                    '-device', 'ahci,id=ahci', '-device', 'ide-hd,drive=hd0,bus=ahci.0',
                    '-drive', f'file={disk},format=raw,if=none,id=hd0', '-serial', f'file:{serial}',
                    '-qmp', f'unix:{qmp_path},server=on,wait=off', '-rtc', 'base=utc,clock=host']
+        if args.icount:
+            command.extend(['-icount', 'shift=3,align=off,sleep=off'])
         if args.gdb_check:
             gdb_socket = Path(temporary) / 'gdb'
             command.extend(['-gdb', f'unix:{gdb_socket},server=on,wait=off'])
@@ -78,7 +83,14 @@ def main():
                     raise TimeoutError(pattern)
 
                 qmp('qmp_capabilities')
-                wait_for(r'\[mosh\] entering main loop|\[mosh\] main entry')
+                boot = wait_for(r'\[mosh\] entering main loop|\[mosh\] main entry')
+                reference = 'PIT' if args.no_hpet else 'HPET'
+                if not re.search(rf'timer: LAPIC [1-9]\d* Hz reference={reference} reload=[1-9]', boot):
+                    raise AssertionError(f'Missing calibrated LAPIC using {reference}')
+                if not re.search(r'timer: clock=(TSC|HPET|LAPIC) TSC=[1-9]\d* Hz', boot):
+                    raise AssertionError('Missing calibrated clock source')
+                if not re.search(r'timer: interrupts=(LAPIC|PIT|HPET) heartbeat_us=4000 one_shot=yes', boot):
+                    raise AssertionError('Missing calibrated interrupt source')
                 time.sleep(2)
                 if args.gdb_check:
                     # Break at function entry where the ABI still holds the target TID in RDI.
@@ -127,6 +139,20 @@ def main():
                     raise AssertionError('Expected one diagnostic for each of seven fatal user faults')
                 if not re.search(r'User page fault at 0xffffffff80000000 \(present=yes write=no\)', text):
                     raise AssertionError('Expected a supervisor-page protection fault')
+                if args.mutex_timing:
+                    text = wait_for(r'TIMER_MUTEX within_budget=\d/5 status=(?:PASS|FAIL)')
+                    samples = re.findall(r'TIMER_MUTEX elapsed_us=(\d+) result=(-?\d+)', text)
+                    if len(samples) != 5:
+                        raise AssertionError('Expected five kernel mutex samples from TIMER_SELFTEST=1')
+                    elapsed = [int(us) for us, rc in samples if rc == '-110']
+                    print(f'Mutex timeout requested 2000 us, observed {elapsed} us', flush=True)
+                    passed = sum(2000 <= us <= 3000 for us in elapsed)
+                    status = 'PASS' if passed == 5 else 'FAIL'
+                    if (f'TIMER_MUTEX within_budget={passed}/5 status={status}' not in text or
+                            'TIMER_MUTEX requested_us=2000 tolerance_us=1000 samples=5' not in text):
+                        raise AssertionError('Guest timing summary disagrees with samples')
+                    if len(elapsed) != 5 or passed != 5:
+                        raise AssertionError('Kernel mutex timeout outside the 1 ms error budget')
                 if debugger:
                     if debugger.wait(timeout=10):
                         raise AssertionError(f'GDB failed; see {out / "gdb.log"}')

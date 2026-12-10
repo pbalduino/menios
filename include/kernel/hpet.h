@@ -50,6 +50,10 @@ typedef struct hpet_table_t {
 } __attribute__((packed)) hpet_table_t;
 
 hpet_status_t hpet_timer_initialize(void);
+uint64_t hpet_elapsed_ns(void);
+uint64_t hpet_resolution_ns(void);
+bool hpet_start_events(uint8_t vector, uint64_t interval_us);
+bool hpet_arm_event(uint64_t delay_us, bool earlier_only);
 
 #ifdef __cplusplus
 }

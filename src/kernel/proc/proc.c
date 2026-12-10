@@ -22,12 +22,13 @@
 #include <kernel/vm.h>
 #include <sys/wait.h>
 #include <errno.h>
+#include <kernel/arch/x86_64/apic.h>
 #include <stdio.h>
 #include <string.h>
 #include <types.h>
 
 #ifndef CONFIG_DEBUG_SCHEDULER
-#define CONFIG_DEBUG_SCHEDULER 1
+#define CONFIG_DEBUG_SCHEDULER 0
 #endif
 
 #if CONFIG_DEBUG_SCHEDULER
@@ -395,6 +396,8 @@ static void scheduler_sleep_enqueue(proc_info_p proc) {
   if(sleep_queue_head == NULL || proc->sleep_until < sleep_queue_head->sleep_until) {
     proc->next = sleep_queue_head;
     sleep_queue_head = proc;
+    uint64_t now = scheduler_now_us();
+    lapic_timer_deadline_us(proc->sleep_until > now ? proc->sleep_until - now : 0);
     return;
   }
 
@@ -409,14 +412,26 @@ static void scheduler_sleep_enqueue(proc_info_p proc) {
 bool proc_user_touch_range(proc_info_p proc, virt_addr_t addr, size_t length, bool write);
 
 static void scheduler_wake_sleepers(uint64_t now) {
+  bool expired_donation = false;
   while(sleep_queue_head && sleep_queue_head->sleep_until <= now) {
     proc_info_p proc = sleep_queue_head;
     sleep_queue_head = proc->next;
     proc->next = NULL;
     proc->state = PROC_STATE_READY;
     proc->time_slice_remaining_us = proc->quantum_us;
+    if(proc->waiting_on_kmutex) {
+      // Expiry withdraws the donation even if the owner is still executing.
+      proc->wait_owner = NULL;
+      proc->donate_priority = false;
+      expired_donation = true;
+    }
     ready_queue_push(proc);
   }
+  if(expired_donation) {
+    proc_update_donations();
+    scheduler_actions |= SCHED_ACTION_FORCE;
+  }
+  if(sleep_queue_head) { lapic_timer_deadline_us(sleep_queue_head->sleep_until - now); }
 }
 
 static void scheduler_check_itimers(uint64_t now) {
@@ -1233,14 +1248,15 @@ void proc_request_sleep(uint64_t duration_us) {
               (unsigned long)__builtin_return_address(0));
 }
 
-void proc_park_mutex(uint64_t deadline_us) {
-  // Caller serializes enqueue and park with the mutex handoff.
+void proc_park_until(uint64_t deadline_us) {
+  // The caller disables interrupts across registration and publication of its wait.
   if(deadline_us) {
     current->sleep_until = deadline_us;
     current->state = PROC_STATE_SLEEPING;
     scheduler_sleep_enqueue(current);
   } else { current->state = PROC_STATE_WAITING; }
   proc_request_yield();
+  lapic_timer_deadline_us(1);
 }
 
 void proc_request_block(void) {
@@ -2216,7 +2232,7 @@ void proc_thread_exit(uintptr_t result) {
     if(current != owner) { current->state = PROC_STATE_TERMINATED; }
     owner->state = PROC_STATE_ZOMBIE;
     owner->exit_code = owner->group_status;
-    SCHED_TRACE("proc_exit: Process %s exited with status %d\n", owner->name, owner->exit_code);
+    serial_printf("proc_exit: Process %s exited with status %d\n", owner->name, owner->exit_code);
     owner->stopped = owner->stop_status_pending = owner->continued_pending = false;
     proc_wake_waiting_parent(owner);
   }

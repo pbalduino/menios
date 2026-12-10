@@ -44,6 +44,7 @@ static void enqueue(kmutex_t* m, kmutex_wait_node_t* w) {
   m->waiters_tail = w;
   ++m->stats.contentions;
   if(++m->stats.waiters > m->stats.peak_waiters) { m->stats.peak_waiters = m->stats.waiters; }
+  w->proc->waiting_on_kmutex = true;
   w->proc->wait_owner = m->owner;
   w->proc->donate_priority = true;
   proc_update_donations();
@@ -56,6 +57,7 @@ static void unlink_waiter(kmutex_t* m, kmutex_wait_node_t* w) {
       if(prev) { prev->next = p->next; } else { m->waiters_head = p->next; }
       if(m->waiters_tail == p) { m->waiters_tail = prev; }
       --m->stats.waiters;
+      w->proc->waiting_on_kmutex = false;
       w->proc->wait_owner = NULL;
       w->proc->donate_priority = false;
       return;
@@ -71,7 +73,7 @@ static int wait_locked(kmutex_t* m, uint64_t flags, bool timed, uint64_t ms, boo
   kmutex_wait_node_t w = {.proc = current, .deadline = deadline, .interruptible = interruptible};
   enqueue(m, &w);
   while(!w.result && !(err = stop_waiting(&w, unix_time_us()))) {
-    proc_park_mutex(deadline);
+    proc_park_until(deadline);
     spinlock_unlock(&m->lock);
     interrupts_restore(flags);
     enable_interrupts();

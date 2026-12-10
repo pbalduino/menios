@@ -9,6 +9,9 @@
 #include "../src/kernel/proc/ksemaphore.c"
 #include "../src/kernel/block/block_cache.c"
 
+static uint64_t programmed_delay;
+void lapic_timer_deadline_us(uint64_t us) { programmed_delay = us; }
+
 static unsigned second_signal_deliveries;
 static proc_info_p signaled_process;
 static int signaled_number;
@@ -772,8 +775,12 @@ static void test_mutex_handoff_prefers_effective_priority_then_fifo(void) {
 }
 
 static void expire_mutex(void) {
+  TEST_ASSERT_EQUAL_UINT64(1, programmed_delay);
   test_us += 2000;
   scheduler_wake_sleepers(unix_time_us());
+  TEST_ASSERT_NULL(first.wait_owner);
+  TEST_ASSERT_FALSE(first.donate_priority);
+  TEST_ASSERT_TRUE(scheduler_actions & SCHED_ACTION_FORCE);
   TEST_ASSERT_EQUAL_PTR(&first, ready_queue_pop_highest());
   first.state = PROC_STATE_RUNNING;
 }
