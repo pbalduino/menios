@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Verify MADT topology and the boot rendezvous from the guest serial log."""
+import argparse
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+
+
+def check(image, count, out):
+    serial = out / f'cpu-{count}.log'
+    command = ['qemu-system-x86_64', '-machine', 'q35', '-smp', str(count), '-m', '512M',
+               '-drive', f'file={image},format=raw,if=ide', '-snapshot', '-display', 'none',
+               '-serial', f'file:{serial}', '-monitor', 'none', '-nic', 'none', '-no-reboot']
+    proc = subprocess.Popen(command)
+    try:
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            log = serial.read_text(errors='replace') if serial.exists() else ''
+            if 'Kernel entering idle loop' in log:
+                break
+            if proc.poll() is not None:
+                raise RuntimeError(f'Guest exited during boot: {serial}')
+            time.sleep(.1)
+        else:
+            raise TimeoutError(serial)
+        rows = re.findall(r'SMP cpu=(\d+) apic=(\d+) uid=(\d+) flags=\w+ role=(\w+) state=(\w+)', log)
+        assert len(rows) == count and len({r[1] for r in rows}) == count, rows
+        assert rows[0][3:] == ('BSP', 'online'), rows
+        assert all(r[3:] == ('AP', 'offline') for r in rows[1:]), rows
+        print(f'PASS {count} vCPU(s): {serial}', flush=True)
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+        proc.wait()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--image', type=Path, default=Path('menios.hdd'))
+    parser.add_argument('--cpus', nargs='+', type=int, default=[1, 2, 4, 8])
+    args = parser.parse_args()
+    out = Path(tempfile.mkdtemp(prefix='menios-smp-'))
+    print(f'Artifacts: {out}', flush=True)
+    for count in args.cpus:
+        check(args.image, count, out)

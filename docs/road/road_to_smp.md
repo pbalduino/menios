@@ -305,3 +305,12 @@ Phase 4: Validation
 **Status:** Foundation in place (SMP-ready), awaiting UACPI completion to start Phase 1
 **Timeline:** 4-6 months for full SMP support (after UACPI blockers resolved)
 **Current Focus:** Complete #276 (UACPI) and #279 (dynamic IRQ) first
+
+### MADT discovery on x86-64
+
+The BSP validates MADT record lengths before configuring interrupt controllers.
+It records enabled and online-capable Local APIC and x2APIC entries by hardware
+ID. Logical CPU zero identifies the running BSP, including when firmware lists
+it later. The serial log records the ACPI UID, APIC ID, firmware flags and
+initial state of each processor. Run `python3 scripts/qemu_smp_validation.py`
+after `make build` to check the topology in guests with 1, 2, 4 and 8 vCPUs.

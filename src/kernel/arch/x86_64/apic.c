@@ -7,6 +7,7 @@
 #include <kernel/msr.h>
 #include <kernel/pmm.h>
 #include <kernel/serial.h>
+#include <kernel/smp.h>
 
 #include <uacpi/acpi.h>
 #include <uacpi/namespace.h>
@@ -34,8 +35,45 @@ static bool lapic_x2apic_enabled = false;
 
 static size_t overridecount;
 static size_t iocount;
-static size_t lapiccount;
-static size_t lapicnmicount;
+static struct smp_cpu bootstrap_cpu = { .state = CPU_ONLINE };
+static struct smp_cpu* cpus = &bootstrap_cpu;
+static size_t cpu_count = 1;
+
+size_t smp_cpu_count(void) { return cpu_count; }
+
+struct smp_cpu* smp_cpu_at(size_t index) {
+  return index < cpu_count ? &cpus[index] : NULL;
+}
+
+struct smp_cpu* smp_find_cpu(uint32_t apic_id) {
+  for(size_t i = 0; i < cpu_count; ++i) {
+    if(cpus[i].apic_id == apic_id) { return &cpus[i]; }
+  }
+  return NULL;
+}
+
+// Validate the complete record chain before any IOAPIC or CPU consumer walks it.
+static bool madt_valid(const struct acpi_madt* table) {
+  static const uint8_t minimum[] = {
+    [ACPI_MADT_ENTRY_TYPE_LAPIC] = sizeof(struct acpi_madt_lapic),
+    [ACPI_MADT_ENTRY_TYPE_LOCAL_X2APIC] = sizeof(struct acpi_madt_x2apic),
+    [ACPI_MADT_ENTRY_TYPE_IOAPIC] = sizeof(struct acpi_madt_ioapic),
+    [ACPI_MADT_ENTRY_TYPE_INTERRUPT_SOURCE_OVERRIDE] = sizeof(struct acpi_madt_interrupt_source_override),
+    [ACPI_MADT_ENTRY_TYPE_LAPIC_ADDRESS_OVERRIDE] = sizeof(struct acpi_madt_lapic_address_override),
+  };
+  if(table->hdr.length < sizeof(*table)) { return false; }
+  size_t left = table->hdr.length - sizeof(*table);
+  const uint8_t* bytes = (const uint8_t*)table->entries;
+  while(left) {
+    if(left < sizeof(struct acpi_entry_hdr)) { return false; }
+    const struct acpi_entry_hdr* entry = (const void*)bytes;
+    if(entry->length < sizeof(*entry) || entry->length > left ||
+       (entry->type < sizeof(minimum) && entry->length < minimum[entry->type])) { return false; }
+    left -= entry->length;
+    bytes += entry->length;
+  }
+  return true;
+}
 
 static uint32_t readioapic(void *ioapic, int reg) {
 	volatile uint32_t *apic = ioapic;
@@ -114,6 +152,43 @@ static inline void *getentry(int type, int n) {
 	return NULL;
 }
 
+static void enumerate_cpus(void) {
+  bootstrap_cpu.apic_id = apic_current_processor_id();
+  size_t capacity = 1u + getcount(ACPI_MADT_ENTRY_TYPE_LAPIC) + getcount(ACPI_MADT_ENTRY_TYPE_LOCAL_X2APIC);
+  struct smp_cpu* table = kcalloc(capacity, sizeof(*table));
+  if(!table) {
+    serial_log("SMP topology allocation failed; using bootstrap CPU");
+    return;
+  }
+  table[0] = bootstrap_cpu;
+  cpus = table;
+  for(struct acpi_entry_hdr* entry = liststart; entry < listend; entry = getnext(entry)) {
+    uint32_t id, uid, flags;
+    if(entry->type == ACPI_MADT_ENTRY_TYPE_LAPIC) {
+      struct acpi_madt_lapic* cpu = (void*)entry;
+      id = cpu->id;
+      uid = cpu->uid;
+      flags = cpu->flags;
+    } else if(entry->type == ACPI_MADT_ENTRY_TYPE_LOCAL_X2APIC) {
+      struct acpi_madt_x2apic* cpu = (void*)entry;
+      id = cpu->id;
+      uid = cpu->uid;
+      flags = cpu->flags;
+    } else { continue; }
+    if(!(flags & (ACPI_PIC_ENABLED | ACPI_PIC_ONLINE_CAPABLE))) { continue; }
+    struct smp_cpu* cpu = smp_find_cpu(id);
+    if(!cpu) { cpu = &cpus[cpu_count++]; }
+    cpu->apic_id = id;
+    cpu->acpi_uid = uid;
+    cpu->flags = flags;
+  }
+  for(size_t i = 0; i < cpu_count; ++i) {
+    serial_printf("SMP cpu=%zu apic=%u uid=%u flags=%x role=%s state=%s\n",
+                  i, cpus[i].apic_id, cpus[i].acpi_uid, cpus[i].flags,
+                  i ? "AP" : "BSP", i ? "offline" : "online");
+  }
+}
+
 void apic_initialize(void) {
   logk("Enabling APIC");
 
@@ -126,13 +201,15 @@ void apic_initialize(void) {
   }
 
 	madt = tbl.ptr;
+  if(!madt_valid(madt)) {
+    serial_log("Invalid MADT records; using bootstrap CPU and legacy interrupts");
+    return;
+  }
 	liststart = (void *)((uintptr_t)madt + sizeof(struct acpi_madt));
 	listend   = (void *)((uintptr_t)madt + madt->hdr.length);
 
 	overridecount = getcount(ACPI_MADT_ENTRY_TYPE_INTERRUPT_SOURCE_OVERRIDE);
 	iocount = getcount(ACPI_MADT_ENTRY_TYPE_IOAPIC);
-	lapiccount = getcount(ACPI_MADT_ENTRY_TYPE_LAPIC);
-	lapicnmicount = getcount(ACPI_MADT_ENTRY_TYPE_LAPIC_NMI);
 
   serial_printf("acpi_initialize: table @ %p\n", tbl.ptr);
 
@@ -151,6 +228,8 @@ void apic_initialize(void) {
   serial_printf("acpi_initialize: local APIC address: %p\n", paddr);
 
   lapicaddr = (void*)physical_to_virtual((uintptr_t)paddr);
+
+  enumerate_cpus();
 
   ioapics = (ioapicdesc_t*)kmalloc(sizeof(ioapicdesc_t) * iocount);
   if(ioapics == NULL && iocount > 0) {
