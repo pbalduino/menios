@@ -8,6 +8,7 @@
 #include <kernel/tsc.h>
 #include <kernel/user_buffer.h>
 #include <errno.h>
+#include <sys/select.h>
 
 _Static_assert(sizeof(struct pollfd) == 8, "poll descriptor ABI");
 typedef struct poll_waiter {
@@ -20,7 +21,6 @@ typedef struct poll_waiter {
 } poll_waiter_t;
 static spinlock_t poll_lock;
 static poll_waiter_t* poll_waiters;
-
 
 static void poll_complete(poll_waiter_t* w, int result) {
   w->result=result; w->done=true;
@@ -134,21 +134,14 @@ static short poll_file(file_t* file) {
   // A valid device without a readiness implementation is not declared ready.
   return POLLERR;
 }
-uint64_t poll_syscall(syscall_frame_t* frame) {
-  struct pollfd* user=(void*)frame->rdi;
-  uint64_t count=frame->rsi;
-  int timeout=(int)frame->rdx, rc=0;
-  if(!current || count > PROC_MAX_FILES) { return (frame->rax=-EINVAL); }
-  current->syscall_defer_signals=true;
-  size_t bytes=count*sizeof(*user);
-  if(!user_buffer_valid(user,bytes,true)) { return (frame->rax=-EFAULT); }
-  struct pollfd* fds=NULL; poll_subscription_t* subs=NULL;
-  poll_waiter_t waiter = {.proc=current};
+static int poll_descriptors(struct pollfd* fds, unsigned count, uint64_t deadline, bool immediate, bool selecting) {
+  poll_waiter_t waiter = {.proc=current, .deadline=deadline};
+  poll_subscription_t* subs = NULL;
+  int rc = 0;
   if(count) {
-    fds=kmalloc(bytes); subs=kmalloc(count*sizeof(*subs));
-    if(subs) { memset(subs,0,count*sizeof(*subs)); }
-    if(!fds || !subs) { rc=-ENOMEM; goto done; }
-    if(!user_buffer_in(fds,user,bytes)) { rc=-EFAULT; goto done; }
+    subs = kmalloc(count * sizeof(*subs));
+    if(!subs) { return -ENOMEM; }
+    memset(subs,0,count*sizeof(*subs));
     for(unsigned i=0;i<count;i++) {
       if(fds[i].fd < 0) { continue; }
       subs[i] = (poll_subscription_t){.file=proc_file_get(current,fds[i].fd,NULL), .fd=fds[i].fd,
@@ -156,8 +149,6 @@ uint64_t poll_syscall(syscall_frame_t* frame) {
       if(subs[i].file) { poll_subscribe(&subs[i]); }
     }
   }
-  uint64_t deadline=timeout>0 ? (uint64_t)ns_from_boot()+(uint64_t)timeout*1000000 : 0;
-  waiter.deadline = deadline;
   for(;;) {
     uint64_t generation=poll_sequence(&waiter); rc=0;
     for(unsigned i=0;i<count;i++) {
@@ -171,21 +162,132 @@ uint64_t poll_syscall(syscall_frame_t* frame) {
         short ready=poll_file(file);
         if(ready&POLLIN) { ready |= POLLRDNORM; }
         if(ready&POLLOUT) { ready |= POLLWRNORM; }
-        fds[i].revents=ready & (fds[i].events|POLLERR|POLLHUP|POLLNVAL);
+        short report = fds[i].events | POLLNVAL;
+        if(!selecting || (report & (POLLIN|POLLOUT))) { report |= POLLERR; }
+        if(!selecting || (report & POLLIN)) { report |= POLLHUP; }
+        fds[i].revents=ready & report;
       }
       if(file) { file_unref(file); }
       if(fds[i].revents) { rc++; }
     }
-    if(rc || !timeout || (deadline && (uint64_t)ns_from_boot()>=deadline)) { break; }
+    if(rc || immediate || (deadline && (uint64_t)ns_from_boot()>=deadline)) { break; }
     rc=poll_wait(&waiter,generation);
     if(rc<0) { break; }
   }
-  if(rc>=0 && bytes && !user_buffer_out(user,fds,bytes)) { rc=-EFAULT; }
-done:
   if(subs) {
     for(unsigned i=0; i<count; ++i) {
       if(subs[i].file) { poll_unsubscribe(&subs[i]); file_unref(subs[i].file); }
     }
   }
-  kfree(subs); kfree(fds); return (frame->rax=rc);
+  kfree(subs); return rc;
+}
+
+static int deadline_from_user(uintptr_t ptr, bool timeval, uint64_t* deadline, bool* immediate) {
+  if(!ptr) { return 0; }
+  struct timespec t;
+  if(timeval) {
+    struct timeval tv;
+    if(!user_buffer_in(&tv,(void*)ptr,sizeof(tv))) { return -EFAULT; }
+    if(tv.tv_usec < 0 || tv.tv_usec >= 1000000) { return -EINVAL; }
+    t = (struct timespec){tv.tv_sec,tv.tv_usec * 1000};
+  } else if(!user_buffer_in(&t,(void*)ptr,sizeof(t))) { return -EFAULT; }
+  if(t.tv_sec < 0 || t.tv_nsec < 0 || t.tv_nsec >= 1000000000L) { return -EINVAL; }
+  uint64_t now = ns_from_boot();
+  *immediate = !t.tv_sec && !t.tv_nsec;
+  uint64_t room = UINT64_MAX - now;
+  *deadline = (uint64_t)t.tv_nsec > room || (uint64_t)t.tv_sec > (room - t.tv_nsec)/1000000000 ?
+              UINT64_MAX : now + (uint64_t)t.tv_sec*1000000000 + t.tv_nsec;
+  return 0;
+}
+
+static int masked_poll(struct pollfd* fds, unsigned count, uint64_t deadline, bool immediate, uintptr_t mask_ptr, bool selecting) {
+  if(!mask_ptr) { return poll_descriptors(fds,count,deadline,immediate,selecting); }
+  sigset_t mask;
+  if(!user_buffer_in(&mask,(void*)mask_ptr,sizeof(mask))) { return -EFAULT; }
+  if(mask & ~SIGNAL_ALLOWED_MASK) { return -EINVAL; }
+
+  uint64_t flags = interrupts_save_disable();
+  uint32_t old = current->signal_blocked;
+  proc_signal_set_blocked(current,mask);
+  // Signals remain pending until the waiter is registered or the syscall unwinds.
+  int rc = poll_descriptors(fds,count,deadline,immediate,selecting);
+  if(rc == -EINTR && !proc_cancel_requested(current)) {
+    current->masked_wait_oldmask = old;
+    current->masked_wait_interrupted = true;
+  } else { proc_signal_set_blocked(current,old); }
+  interrupts_restore(flags);
+  return rc;
+}
+
+static int select_call(syscall_frame_t* f) {
+  if(f->rdi > FD_SETSIZE) { return -EINVAL; }
+  fd_set* user[3] = {(void*)f->rsi,(void*)f->rdx,(void*)f->r10};
+  fd_set input[3] = {0}, output[3] = {0};
+  for(unsigned j=0; j<3; ++j) {
+    if(user[j] && (!user_buffer_valid(user[j],sizeof(fd_set),true) ||
+                   !user_buffer_in(&input[j],user[j],sizeof(fd_set)))) { return -EFAULT; }
+  }
+  bool immediate = false, timeval = f->rax == SYS_SELECT;
+  uint64_t deadline = 0;
+  int rc = deadline_from_user(f->r8,timeval,&deadline,&immediate);
+  if(rc < 0) { return rc; }
+  // The SDK leaves timeval and timespec unchanged for all wait variants.
+  struct pollfd fds[FD_SETSIZE];
+  unsigned count = 0;
+  for(unsigned fd=0; fd<f->rdi; ++fd) {
+    short events = 0;
+    if(FD_ISSET(fd,&input[0])) { events |= POLLIN; }
+    if(FD_ISSET(fd,&input[1])) { events |= POLLOUT; }
+    if(FD_ISSET(fd,&input[2])) { events |= POLLPRI; }
+    if(events) { fds[count++] = (struct pollfd){fd,events,0}; }
+  }
+  rc = masked_poll(fds,count,deadline,immediate,timeval ? 0 : f->r9,true);
+  if(rc < 0) { return rc; }
+  int bits = 0;
+  for(unsigned i=0; i<count; ++i) {
+    int fd = fds[i].fd;
+    short ready = fds[i].revents;
+    if(ready & POLLNVAL) { return -EBADF; }
+    const short report[3] = {POLLIN|POLLHUP|POLLERR, POLLOUT|POLLERR, POLLPRI};
+    for(unsigned j=0; j<3; ++j) {
+      if(FD_ISSET(fd,&input[j]) && (ready & report[j])) { FD_SET(fd,&output[j]); ++bits; }
+    }
+  }
+  for(unsigned j=0; j<3; ++j) {
+    if(user[j] && !user_buffer_out(user[j],&output[j],sizeof(fd_set))) { return -EFAULT; }
+  }
+  return bits;
+}
+
+uint64_t poll_syscall(syscall_frame_t* f) {
+  if(!current) { return f->rax = -EINVAL; }
+  current->syscall_defer_signals = true;
+  if(f->rax == SYS_SELECT || f->rax == SYS_PSELECT) { return f->rax = select_call(f); }
+  if(f->rsi > PROC_MAX_FILES) { return f->rax = -EINVAL; }
+  unsigned count = f->rsi;
+  uint64_t deadline = 0;
+  bool immediate = false;
+  uintptr_t mask_ptr = 0;
+  if(f->rax == SYS_PPOLL) {
+    int rc = deadline_from_user(f->rdx,false,&deadline,&immediate);
+    if(rc < 0) { return f->rax = rc; }
+    mask_ptr = f->r10;
+  } else {
+    int ms = (int)f->rdx;
+    immediate = ms == 0;
+    if(ms > 0) { deadline = (uint64_t)ns_from_boot() + (uint64_t)ms * 1000000; }
+  }
+  struct pollfd* user = (void*)f->rdi;
+  size_t bytes = count * sizeof(*user);
+  if(!user_buffer_valid(user,bytes,true)) { return f->rax = -EFAULT; }
+  struct pollfd* fds = count ? kmalloc(bytes) : NULL;
+  if(count && !fds) { return f->rax = -ENOMEM; }
+  int rc = 0;
+  if(bytes && !user_buffer_in(fds,user,bytes)) { rc = -EFAULT; }
+  else {
+    rc = masked_poll(fds,count,deadline,immediate,mask_ptr,false);
+    if(rc >= 0 && bytes && !user_buffer_out(user,fds,bytes)) { rc = -EFAULT; }
+  }
+  kfree(fds);
+  return f->rax = rc;
 }

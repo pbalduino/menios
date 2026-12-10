@@ -98,6 +98,9 @@ extern "C" {
 #define SYS_THREAD_LIST 136
 #define SYS_THREAD_TRACE 137
 #define SYS_THREAD_LOCK_SAMPLES 138
+#define SYS_PPOLL 139
+#define SYS_PSELECT 140
+#define SYS_SELECT 141
 
 #ifdef __cplusplus
 }

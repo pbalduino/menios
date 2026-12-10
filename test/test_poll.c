@@ -9,12 +9,19 @@ void kcondvar_wait(kcondvar_t* cv,kmutex_t* m) { (void)cv; (void)m; TEST_FAIL_ME
 void kcondvar_signal(kcondvar_t* cv) { (void)cv; }
 void kcondvar_broadcast(kcondvar_t* cv) { (void)cv; }
 useconds_t unix_time_us(void) { return now/1000; }
+void proc_signal_set_blocked(proc_info_p p, uint32_t mask) {
+  p->signal_blocked = mask & SIGNAL_ALLOWED_MASK & ~(sigbit(SIGSTOP)|sigbit(SIGKILL));
+}
 static unsigned cycles, action;
 static int event_fd;
 void poll_test_cycle(void) {
   cycles++; now+=1000000;
   if(action==1) { file_write(current->files[event_fd].file,"x",1); }
   if(action==2) { pending=true; }
+  if(action==4) {
+    TEST_ASSERT_EQUAL_UINT(sigbit(SIGTERM),current->signal_blocked);
+    pending=true;
+  }
   if(action==3) { proc_file_close(current,event_fd); }
   action=0; net_tcp_poll(); poll_tick();
   TEST_ASSERT_LESS_THAN_UINT(1000,cycles);
@@ -157,8 +164,47 @@ static void test_targeted_wakes_and_descriptor_aliases(void) {
   for(unsigned i=0; i<5; ++i) { poll_unsubscribe(&subs[i]); }
 }
 
+static void test_masked_waits_and_select_sets(void) {
+  int p[2]; pair(p);
+  fd_set read, write, except;
+  FD_ZERO(&read); FD_ZERO(&write); FD_ZERO(&except);
+  FD_SET(p[0],&read); FD_SET(p[1],&write);
+  struct timespec ts = {0,1000000};
+  sigset_t mask = sigbit(SIGTERM)|sigbit(SIGKILL);
+  syscall_frame_t f={.rax=SYS_PSELECT,.rdi=p[1]+1,.rsi=(uintptr_t)&read,.rdx=(uintptr_t)&write,
+    .r10=(uintptr_t)&except,.r8=(uintptr_t)&ts,.r9=(uintptr_t)&mask};
+  current->signal_blocked=sigbit(SIGALRM);
+  TEST_ASSERT_EQUAL_INT(1,poll_syscall(&f));
+  TEST_ASSERT_FALSE(FD_ISSET(p[0],&read));
+  TEST_ASSERT_TRUE(FD_ISSET(p[1],&write));
+  TEST_ASSERT_EQUAL_UINT(sigbit(SIGALRM),current->signal_blocked);
+  f=(syscall_frame_t){.rax=SYS_PPOLL,.rdx=(uintptr_t)&ts,.r10=(uintptr_t)&mask};
+  action=4; pending=false;
+  TEST_ASSERT_EQUAL_INT(-EINTR,(int)poll_syscall(&f));
+  TEST_ASSERT_TRUE(current->masked_wait_interrupted);
+  TEST_ASSERT_EQUAL_UINT(sigbit(SIGALRM),current->masked_wait_oldmask);
+  current->masked_wait_interrupted=false; current->signal_blocked=0; pending=false;
+  f.rax=SYS_PPOLL; mask=UINT32_MAX;
+  TEST_ASSERT_EQUAL_INT(-EINVAL,(int)poll_syscall(&f));
+  f.rax=SYS_PPOLL; ts.tv_nsec=-1;
+  TEST_ASSERT_EQUAL_INT(-EINVAL,(int)poll_syscall(&f));
+  f=(syscall_frame_t){.rax=SYS_PPOLL,.r10=UINTPTR_MAX};
+  TEST_ASSERT_EQUAL_INT(-EFAULT,(int)poll_syscall(&f));
+  f=(syscall_frame_t){.rax=SYS_PPOLL,.rdx=UINTPTR_MAX};
+  TEST_ASSERT_EQUAL_INT(-EFAULT,(int)poll_syscall(&f));
+  f=(syscall_frame_t){.rax=SYS_PSELECT,.rsi=UINTPTR_MAX};
+  TEST_ASSERT_EQUAL_INT(-EFAULT,(int)poll_syscall(&f));
+  FD_SET(255,&read); f=(syscall_frame_t){.rax=SYS_SELECT,.rdi=256,.rsi=(uintptr_t)&read};
+  TEST_ASSERT_EQUAL_INT(-EBADF,(int)poll_syscall(&f));
+  TEST_ASSERT_TRUE(FD_ISSET(255,&read));
+  f.rax=SYS_SELECT; f.rdi=257;
+  TEST_ASSERT_EQUAL_INT(-EINVAL,(int)poll_syscall(&f));
+  TEST_ASSERT_NULL(poll_waiters);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_masked_waits_and_select_sets);
   RUN_TEST(test_targeted_wakes_and_descriptor_aliases);
   RUN_TEST(test_poll_regular_files_and_unsupported_devices);
   RUN_TEST(test_poll_masks_pipes_and_eof);

@@ -216,6 +216,9 @@ typedef struct proc_info_t {
   uint32_t     signal_wait_mask;
   siginfo_t    signal_wait_info;
   int          signal_wait_result;
+  bool         preserve_wait_result;
+  bool         masked_wait_interrupted;
+  uint32_t     masked_wait_oldmask;
   bool         signal_sigsuspend_active;
   uint32_t     signal_sigsuspend_oldmask;
   bool         fp_saved;

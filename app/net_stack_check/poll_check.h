@@ -1,4 +1,5 @@
 #include <poll.h>
+#include <sys/select.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <threads.h>
@@ -38,7 +39,74 @@ static int poll_one(int fd, short events) {
   int rc=poll(&p,1,5000);
   return rc==1 && (p.revents&(events|POLLHUP|POLLERR)) ? p.revents : -1;
 }
+static void* send_wait_signal(void* target) {
+  delay(40);
+  return (void*)(intptr_t)pthread_kill(*(pthread_t*)target, SIGALRM);
+}
+
+struct signal_pipe_args { pthread_t target; int writer; };
+static void* signal_then_write(void* arg) {
+  struct signal_pipe_args* args = arg;
+  delay(40);
+  if(pthread_kill(args->target, SIGALRM)) { return NULL; }
+  return (void*)(intptr_t)(write(args->writer, "s", 1) == 1);
+}
+
+static void* cancellable_ppoll(void* arg) {
+  struct pollfd fd = {*(int*)arg, POLLIN, 0};
+  sigset_t mask = 0;
+  ppoll(&fd, 1, NULL, &mask);
+  return NULL;
+}
+
+static int masked_wait_native(void) {
+  sigset_t block = 0, previous, active, empty = 0;
+  sigaddset(&block, SIGALRM);
+  CHECK(signal(SIGALRM, udp_alarm_handler) != SIG_ERR, "masked wait handler");
+  CHECK(!pthread_sigmask(SIG_BLOCK, &block, &previous), "masked wait initial mask");
+  udp_alarm = 0;
+  pthread_t self = pthread_self(), worker;
+  CHECK(!pthread_kill(self, SIGALRM) && !udp_alarm, "masked wait queues signal");
+  struct timespec limit = {2, 0};
+  CHECK(pselect(0, NULL, NULL, NULL, &limit, &empty) == -1 && errno == EINTR && udp_alarm,
+        "pselect pending signal");
+  CHECK(!pthread_sigmask(SIG_SETMASK, NULL, &active) && sigismember(&active, SIGALRM) == 1,
+        "pselect restores signal mask");
+  CHECK(limit.tv_sec == 2 && !limit.tv_nsec, "pselect preserves timeout");
+  udp_alarm = 0;
+  CHECK(!pthread_create(&worker, NULL, send_wait_signal, &self), "ppoll signal thread");
+  CHECK(ppoll(NULL, 0, &limit, &empty) == -1 && errno == EINTR && udp_alarm, "ppoll concurrent signal");
+  void* result;
+  CHECK(!pthread_join(worker, &result) && !result, "ppoll signal thread joined");
+  udp_alarm = 0;
+  CHECK(!pthread_kill(self, SIGALRM), "queue signal for blocked timeout");
+  const struct timespec brief = {0, 10000000};
+  CHECK(ppoll(NULL, 0, &brief, &block) == 0 && !udp_alarm, "ppoll blocked signal timeout");
+  CHECK(!sigpending(&active) && sigismember(&active, SIGALRM) == 1, "blocked signal stays pending");
+  CHECK(pselect(0, NULL, NULL, NULL, &limit, &empty) == -1 && errno == EINTR && udp_alarm,
+        "pselect consumes pending signal after timeout");
+  CHECK(!pthread_sigmask(SIG_SETMASK, &previous, NULL), "restore initial mask");
+  int pipefd[2];
+  CHECK(!pipe(pipefd), "ppoll masked signal pipe");
+  udp_alarm = 0;
+  struct signal_pipe_args sender = {self, pipefd[1]};
+  CHECK(!pthread_create(&worker, NULL, signal_then_write, &sender), "ppoll blocked signal thread");
+  struct pollfd ready = {pipefd[0], POLLIN, 0};
+  CHECK(ppoll(&ready, 1, NULL, &block) == 1 && (ready.revents & POLLIN) && udp_alarm,
+        "ppoll readiness restores and delivers signal");
+  CHECK(!pthread_join(worker, &result) && result, "ppoll blocked signal thread joined");
+  char byte;
+  CHECK(read(pipefd[0], &byte, 1) == 1 && byte == 's', "ppoll keeps pipe data");
+  CHECK(!pthread_create(&worker, NULL, cancellable_ppoll, &pipefd[0]), "ppoll cancellation thread");
+  delay(40);
+  CHECK(!pthread_cancel(worker) && !pthread_join(worker, &result) && result == PTHREAD_CANCELED,
+        "ppoll cancellation cleanup");
+  CHECK(write(pipefd[1], "x", 1) == 1, "ppoll detached waiter");
+  close(pipefd[0]); close(pipefd[1]);
+  return 0;
+}
 static int poll_native(unsigned host_port) {
+  CHECK(!masked_wait_native(),"native masked waits");
   CHECK(poll_multi_waiter(),"distinct and shared poll subscriptions");
   CHECK(poll(NULL,0,0)==0,"poll empty immediate");
   struct timespec before,after; clock_gettime(CLOCK_MONOTONIC,&before);
@@ -53,12 +121,17 @@ static int poll_native(unsigned host_port) {
   CHECK(ro!=MAP_FAILED,"poll readonly map"); (void)*(volatile char*)ro;
   CHECK(poll(ro,1,0)==-1 && errno==EFAULT,"poll readonly output"); munmap(ro,4096);
   int fd=open("/home/poll-check.bin",O_RDWR|O_CREAT|O_TRUNC,0600); CHECK(fd>=0,"poll regular open");
+  fd_set reads, writes; FD_ZERO(&reads); FD_SET(fd,&reads); writes=reads;
+  struct timeval zero={0};
+  CHECK(select(fd+1,&reads,&writes,NULL,&zero)==2 && FD_ISSET(fd,&reads) && FD_ISSET(fd,&writes),"select counts bits");
   struct pollfd f={fd,POLLIN|POLLOUT,0};
   CHECK(poll(&f,1,0)==1 && f.revents==(POLLIN|POLLOUT),"poll regular ready at EOF"); close(fd);
   int pipes[2]; CHECK(!pipe(pipes),"poll pipe");
   pid_t child=fork(); CHECK(child>=0,"poll pipe fork");
   if(!child) { close(pipes[0]); delay(50); int rc=write(pipes[1],"ok",2); close(pipes[1]); _exit(rc==2?0:1); }
   close(pipes[1]); f=(struct pollfd){pipes[0],POLLIN,0};
+  FD_ZERO(&reads); FD_SET(pipes[0],&reads);
+  CHECK(pselect(pipes[0]+1,&reads,NULL,NULL,NULL,NULL)==1 && FD_ISSET(pipes[0],&reads),"pselect delayed pipe");
   CHECK(poll(&f,1,-1)==1 && (f.revents&POLLIN),"poll delayed pipe data");
   char bytes[4096]; CHECK(read(pipes[0],bytes,2)==2 && !memcmp(bytes,"ok",2),"poll nonconsuming pipe");
   f.events=0; CHECK(poll(&f,1,1000)==1 && f.revents==POLLHUP,"poll pipe HUP unrequested");
@@ -86,6 +159,8 @@ static int poll_native(unsigned host_port) {
   CHECK(poll_one(client,POLLOUT)==POLLOUT,"poll TCP completion");
   int error=-1; socklen_t length=sizeof(error);
   CHECK(!getsockopt(client,SOL_SOCKET,SO_ERROR,&error,&length) && !error,"poll connect SO_ERROR");
+  FD_ZERO(&reads); FD_SET(listener,&reads);
+  CHECK(pselect(listener+1,&reads,NULL,NULL,NULL,NULL)==1 && FD_ISSET(listener,&reads),"pselect TCP accept");
   CHECK(poll_one(listener,POLLIN)==POLLIN,"poll accept readiness");
   int peer=accept(listener,NULL,NULL); CHECK(peer>=0,"poll accept"); close(listener);
   CHECK(!fcntl(peer,F_SETFL,O_NONBLOCK),"poll peer nonblock");
@@ -105,6 +180,8 @@ static int poll_native(unsigned host_port) {
   }
   close(client); unsigned received=0;
   for(;;) {
+    FD_ZERO(&reads); FD_SET(peer,&reads);
+    CHECK(pselect(peer+1,&reads,NULL,NULL,NULL,NULL)==1 && FD_ISSET(peer,&reads),"pselect stream readable");
     CHECK(poll_one(peer,POLLIN)>0,"poll stream readable");
     ssize_t n=recv(peer,bytes,sizeof(bytes),0);
     if(n<0 && errno==EAGAIN) { continue; } CHECK(n>=0,"poll stream recv"); if(!n) { break; }

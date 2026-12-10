@@ -1,19 +1,8 @@
-# Descriptor readiness (`poll`)
+# Descriptor readiness
 
-The completed [#348](https://github.com/pbalduino/menios/issues/348) delivers
-`poll()` for the curl HTTP port (#457) and other event-driven clients. Its scope
-is limited to the readiness infrastructure and supported descriptors below.
-
-The former broader scope is preserved in independent follow-ups:
-
-- [#458](https://github.com/pbalduino/menios/issues/458): select().
-- [#459](https://github.com/pbalduino/menios/issues/459): pselect()/ppoll() with atomic signal-mask waits; pselect requires #458.
-- [#460](https://github.com/pbalduino/menios/issues/460): targeted readiness subscriptions.
-- [#461](https://github.com/pbalduino/menios/issues/461): epoll, using #460's subscription infrastructure.
-- [#462](https://github.com/pbalduino/menios/issues/462): console/TTY and raw-device readiness.
-
-These follow-ups do not block the initial curl HTTP port. They are not claimed
-as implemented by the completed poll delivery.
+The kernel shares descriptor subscriptions and a monotonic wait engine across
+`poll`, `ppoll`, `select` and `pselect`. Persistent epoll registrations (#461)
+and console/raw-device readiness (#462) are separate follow-ups.
 
 ## Userspace ABI
 
@@ -41,6 +30,37 @@ EINVAL, invalid/read-only arrays return EFAULT and allocation failure returns
 ENOMEM. `poll(NULL, 0, timeout)` provides a signal-interruptible timed wait without
 accessing a descriptor array. The entire output mapping is validated before wait
 and again before copying results. Readiness does not consume data or clear errors.
+
+### Signal-aware waits and descriptor sets
+
+```c
+#include <poll.h>
+int ppoll(struct pollfd *fds, nfds_t n, const struct timespec *timeout,
+          const sigset_t *mask);
+#include <sys/select.h>
+int select(int nfds, fd_set *read, fd_set *write, fd_set *except,
+           struct timeval *timeout);
+int pselect(int nfds, fd_set *read, fd_set *write, fd_set *except,
+            const struct timespec *timeout, const sigset_t *mask);
+```
+
+The syscall numbers are 139 (ppoll), 140 (pselect) and 141 (select).
+A NULL timeout waits indefinitely. A zero interval checks immediately.
+Timespecs accept nanoseconds, timevals accept microseconds, and the timer and
+scheduler determine actual wakeup precision. The interval remains unchanged.
+A NULL mask preserves the calling thread's mask. A supplied mask is installed
+before the readiness scan and wait registration. Signals pending before or
+during that transition can interrupt the call. The original mask is restored
+on return, including after an interrupting handler. SIGKILL and SIGSTOP remain
+unblockable. Invalid signal bits and invalid time intervals return EINVAL.
+
+Each optional fd_set covers descriptors 0 through 255. Initialize it with
+FD_ZERO, then use FD_SET, FD_CLR and FD_ISSET. The nfds argument is the
+highest descriptor of interest plus one, bounded by FD_SETSIZE (256).
+On success the kernel writes only ready bits and counts each bit across
+the three sets. Read interests include EOF/hangup, read and write interests
+include errors, and exceptional interests request priority data. An invalid
+selected descriptor returns EBADF. Invalid user buffers return EFAULT.
 
 ## Supported descriptors
 
