@@ -763,6 +763,11 @@ void proc_create(proc_info_p proc, const char* name, void (*entrypoint)(void *),
   proc->pid = last_pid++;
   proc->tid = proc->pid;
   proc->group_leader = NULL;
+  proc->thread_name_set = false;
+  proc->user_page_faults = 0;
+  proc->syscall_count = proc->wait_count = proc->wait_ns = proc->deadlock_count = 0;
+  proc->waiting_address = proc->wait_started_ns = proc->last_deadlock_owner = 0;
+  memset(proc->lock_samples, 0, sizeof(proc->lock_samples));
   proc->owned_futexes = NULL;
   proc->futex_wait = NULL;
   proc->wait_owner = NULL;
@@ -1330,6 +1335,8 @@ proc_info_p proc_fork(proc_info_p parent, const syscall_frame_t* frame, int* err
   }
   proc_signal_state_copy(child, parent);
   child->signal_blocked = caller->signal_blocked;
+  child->thread_name_set = caller->thread_name_set;
+  memcpy(child->thread_name, caller->thread_name, sizeof(child->thread_name));
   child->thread_context = caller->thread_context;
   child->cancel_handler = caller->cancel_handler;
   child->cancel_async = caller->cancel_async;
@@ -1415,7 +1422,7 @@ proc_info_p proc_fork(proc_info_p parent, const syscall_frame_t* frame, int* err
               child->cpu_state->rax,
               child->cpu_state->rip);
 
-  proc_set_priority(child, parent->priority);
+  proc_set_priority(child, caller->base_priority);
   child->time_slice_remaining_us = child->quantum_us;
   child->state = PROC_STATE_READY;
 
@@ -1615,6 +1622,8 @@ int proc_exec_image(proc_info_p proc,
   if(current == proc) { write_cr3(new_root); }
   proc_exec_promote(owner, proc);
   proc->thread_detached = false;
+  proc->thread_name_set = false;
+  memset(proc->lock_samples, 0, sizeof(proc->lock_samples));
   proc->brk = 0;
   proc->heap = 0;
 
@@ -2100,7 +2109,7 @@ long proc_thread_create(uintptr_t entry, uintptr_t routine, uintptr_t arg, size_
   task->cpu_state->cs = USER_CODE_SEGMENT;
   task->cpu_state->ss = USER_DATA_SEGMENT;
   task->cpu_state->rflags = 0x202;
-  proc_set_priority(task, current->priority);
+  proc_set_priority(task, current->base_priority);
   proc_execute(task);
   return task->tid;
 }
@@ -2109,9 +2118,7 @@ long proc_thread_join(uint32_t tid, uintptr_t result, syscall_frame_t* frame) {
   proc_info_p task = proc_thread_lookup(tid);
   if(!task) { return -ESRCH; }
   if(task->thread_detached) { return -EINVAL; }
-  for(proc_info_p t = task; t; t = t->joining) {
-    if(t == current) { return -EDEADLK; }
-  }
+  if(proc_wait_cycle(current, task)) { return -EDEADLK; }
   for(size_t i = 0; i < PROC_MAX; i++) {
     if(procs[i] && procs[i]->joining == task) { return -EINVAL; }
   }

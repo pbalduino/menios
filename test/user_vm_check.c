@@ -221,6 +221,7 @@ static void lifecycle_case(void) {
 int sync_phases_check(void);
 int sync_condition_check(void);
 int sync_robust_check(void);
+int thread_debug_check(void);
 int futex_check(void);
 int pthread_check(void);
 int libc_threads_check(void);
@@ -276,6 +277,7 @@ int main(void) {
   file_case("/home/vm-check");
   lifecycle_case();
 done:
+  check(thread_debug_check(), "pthread-debug-profile");
   check(sync_phases_check(), "pthread-sync-phases");
   check(sync_condition_check(), "pthread-sync-condition");
   check(sync_robust_check(), "pthread-robust-shared");

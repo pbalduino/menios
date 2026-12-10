@@ -105,8 +105,14 @@ imply that the kernel supports SMP.
 
 ## Statistics & Future Work
 
-* Per-process accounting captures cumulative CPU time and dispatch counts. These
-  stats provide the basis for future per-process CPU usage displays.
+* Each user task accumulates CPU time, dispatches, system calls, user page
+  faults and futex wait time. The debug syscall snapshots only tasks in the
+  caller's process. A mutex or join that would close a wait cycle records the
+  immediate owner and returns `EDEADLK`.
+* Priority inheritance follows active futex owner edges. When a donation
+  changes a ready task's effective priority, the scheduler moves it to the
+  corresponding ready queue. Removing the edge restores the priorities still
+  required by other waiters.
 * Follow-up items include exposing scheduling configuration knobs to userspace
   and introducing deadline-aware policies.
 

@@ -103,3 +103,55 @@ Reader/writer locks permit recursive reads by default. Programs that never
 take recursive read locks can select `PTHREAD_RWLOCK_PREFER_WRITER_NONRECURSIVE_NP`
 to queue new readers behind a waiting writer. Use spinlocks only for short
 critical sections.
+
+## Thread debugging and profiling
+
+`pthread_setname_np` and `pthread_getname_np` address threads in the calling
+process by TID. Names contain up to 31 bytes plus the terminator. Use
+`<menios/thread_debug.h>` for these process-local snapshots:
+
+- `menios_thread_list` reports scheduler state, configured and effective
+  priorities, stack bounds, saved user PC/SP, CPU microseconds, dispatches,
+  syscalls, user page faults and futex wait times. The wait address is the caller's futex word.
+  An owner edge identifies a mutex owner or join target. A mutex/join cycle
+  returns `EDEADLK` and records the event and direct owner on the requester.
+- `menios_thread_trace` returns up to 32 user instruction addresses. Build
+  applications with `-g -fno-omit-frame-pointer` to preserve caller frames
+  and source locations. Unwinding stops at the stack or executable boundary.
+- `menios_lock_samples` aggregates completed waits per virtual address over
+  the process image lifetime, including count, total and longest duration in
+  nanoseconds. After 31 distinct addresses, additional addresses share an
+  overflow bucket identified by `UINTPTR_MAX`. Reusing an address combines
+  its samples. Counts include synchronization waits that time out.
+
+For list and sample queries, pass NULL and zero to get the required number
+of entries. A short buffer receives its prefix and the result still reports
+the full count. Trace returns the number of frames copied. Errors are
+negative errno values. Scheduler states from 0 to 7 are new, ready, running,
+waiting, sleeping, zombie, stopped and terminated. Compare successive snapshots
+to profile a specific interval. The counters measure software events on the boot CPU.
+
+### GDB and QEMU
+
+Start QEMU with its GDB stub bound to loopback (`-gdb tcp:127.0.0.1:1234 -S`).
+From the checkout, load the matching kernel and application ELF files:
+
+```gdb
+file build/bin/kernel.elf
+target remote 127.0.0.1:1234
+source tools/gdb/menios-threads.py
+add-symbol-file build/bin/vm_check.elf -o 0
+break debug_worker
+continue
+menios-threads
+menios-bt current->tid
+```
+
+`menios-bt TID` reads a suspended task's saved user registers and walks
+its own page tables. For a user thread currently stopped in userspace it
+uses the live registers. Use a conditional breakpoint such as
+`break debug_worker if current->tid == 7` with the TID from your session.
+At that breakpoint GDB can step the active thread. QEMU exposes virtual
+CPUs in GDB's built-in `info threads`. The Menios commands display OS tasks.
+Run `python3 scripts/qemu_vm_validation.py --cpus 1 --gdb-check` to exercise
+the listing and symbolized backtrace against a live guest.

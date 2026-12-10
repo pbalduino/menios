@@ -1,3 +1,4 @@
+#include <menios/thread_debug.h>
 #include <menios/pthread_internal.h>
 #include <errno.h>
 #include <stdlib.h>
@@ -112,4 +113,20 @@ void pthread_exit(void* result) {
   free(ctx->environment_value);
   __menios_syscall1(SYS_THREAD_EXIT, (long)result);
   __builtin_trap();
+}
+
+int pthread_setname_np(pthread_t t, const char* name) {
+  return -__menios_syscall2(SYS_THREAD_SETNAME, t, (long)name);
+}
+int pthread_getname_np(pthread_t t, char* name, size_t size) {
+  return -__menios_syscall3(SYS_THREAD_GETNAME, t, (long)name, size);
+}
+int menios_thread_list(struct menios_thread_info* threads, size_t capacity) {
+  return __menios_syscall2(SYS_THREAD_LIST, (long)threads, capacity);
+}
+int menios_thread_trace(unsigned tid, uintptr_t* frames, size_t capacity) {
+  return __menios_syscall3(SYS_THREAD_TRACE, tid, (long)frames, capacity);
+}
+int menios_lock_samples(struct menios_lock_sample* locks, size_t capacity) {
+  return __menios_syscall2(SYS_THREAD_LOCK_SAMPLES, (long)locks, capacity);
 }

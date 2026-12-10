@@ -320,6 +320,7 @@ USERLIBC_CFLAGS = $(USER_CCFLAGS) -Iuser/libc
 USERLIBC_OBJS = $(patsubst %.c,$(SDK_OBJ_DIR)/%.o,$(USERLIBC_SOURCES))
 $(patsubst %.c,$(SDK_OBJ_DIR)/%.o,$(PTHREAD_SOURCES)): include/pthread.h include/menios/pthread_internal.h
 $(addprefix $(SDK_OBJ_DIR)/,src/libc/errno.o src/libc/string.o src/libc/time.o user/libc/environ.o user/libc/stdio.o): include/menios/pthread_internal.h
+src/kernel/proc/proc.o: override CFLAGS += -g
 $(SDK_OBJ_DIR)/user/libc/stdio.o: include/menios/stdio_internal.h
 $(SDK_OBJ_DIR)/src/libc/math.o: USER_CCFLAGS := $(filter-out -mno-80387 -mno-sse -mno-sse2,$(USER_CCFLAGS)) -msse2 -m80387
 CRT_OBJS = $(patsubst %.S,$(SDK_OBJ_DIR)/%.o,$(CRT_SOURCES))
@@ -1355,7 +1356,7 @@ check-vm: build vm-check-payload test-vm-region
 vm-check-payload: sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(OUTPUT_DIR)
-	$(SDK_BIN_DIR)/menios-gcc test/user_vm_check.c test/user_futex_check.c test/user_sync_check.c test/user_pthread_check.c test/user_libc_threads.c -o $(OUTPUT_DIR)/vm_check.elf
+	$(SDK_BIN_DIR)/menios-gcc -g -fno-omit-frame-pointer test/user_vm_check.c test/user_futex_check.c test/user_sync_check.c test/user_thread_debug.c test/user_pthread_check.c test/user_libc_threads.c -o $(OUTPUT_DIR)/vm_check.elf
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make vm-check-payload"
 endif

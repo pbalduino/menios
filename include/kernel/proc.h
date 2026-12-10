@@ -8,6 +8,7 @@ extern "C" {
 #include <stdbool.h>
 #include <types.h>
 #include <kernel/file.h>
+#include <menios/thread_debug.h>
 #include <kernel/vm_region.h>
 #include <kernel/signal.h>
 
@@ -121,6 +122,12 @@ typedef struct proc_info_t proc_info_t;
 typedef proc_info_t* proc_info_p;
 
 typedef struct proc_info_t {
+  char thread_name[MENIOS_THREAD_NAME_SIZE];
+  bool thread_name_set;
+  uint64_t user_page_faults, syscall_count, wait_count, wait_ns, wait_started_ns, deadlock_count;
+  uint32_t last_deadlock_owner;
+  uintptr_t waiting_address;
+  struct menios_lock_sample lock_samples[MENIOS_THREAD_LOCK_SAMPLES];
   struct futex_owned* owned_futexes;
   struct futex_wait* futex_wait;
   proc_info_p  wait_owner;
@@ -233,6 +240,17 @@ static inline void proc_deliver_cancel(proc_info_p task, cpu_state_p frame) {
 }
 
 long proc_thread_create(uintptr_t entry, uintptr_t routine, uintptr_t arg, size_t stack_size, bool detached);
+static inline bool proc_wait_cycle(proc_info_p waiter, proc_info_p owner) {
+  for(proc_info_p t = owner; t; t = t->joining ? t->joining : t->wait_owner) {
+    if(t == waiter) {
+      ++waiter->deadlock_count;
+      waiter->last_deadlock_owner = owner->tid;
+      return true;
+    }
+  }
+  return false;
+}
+
 long proc_thread_join(uint32_t tid, uintptr_t result, struct syscall_frame_t* frame);
 long proc_thread_detach(uint32_t tid);
 void proc_thread_exit(uintptr_t result);

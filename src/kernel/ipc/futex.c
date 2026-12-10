@@ -123,19 +123,33 @@ void futex_release_owned(proc_info_p task) {
 static long wait_word(struct futex_key key, uint64_t duration, proc_info_p owner, bool inherit,
                       syscall_frame_t* frame) {
   if(!duration) { return -ETIMEDOUT; }
-  for(proc_info_p t = owner; t; t = t->wait_owner) {
-    if(t == current) { return -EDEADLK; }
-  }
+  if(proc_wait_cycle(current, owner)) { return -EDEADLK; }
   if(proc_signal_has_unblocked(current) || proc_cancel_requested(current)) { return -EINTR; }
   struct futex_wait wait = {.key = key};
   current->futex_wait = &wait;
   current->wait_owner = owner;
   current->donate_priority = inherit;
   if(inherit) { proc_update_donations(); }
+  current->waiting_address = frame->rdi;
+  current->wait_started_ns = ns_from_boot();
+  ++current->wait_count;
   uint64_t now = unix_time_us();
   if(duration >= UINT64_MAX - now) { proc_request_block(); }
   else { proc_request_sleep(duration); }
   proc_switch((cpu_state_p)frame);
+  uint64_t elapsed = (uint64_t)ns_from_boot() - current->wait_started_ns;
+  current->wait_ns += elapsed;
+  struct menios_lock_sample* samples = proc_group(current)->lock_samples;
+  // Reserve the last slot for overflow so totals still cover every wait.
+  unsigned index = 0;
+  while(index < MENIOS_THREAD_LOCK_SAMPLES - 1 && samples[index].address &&
+        samples[index].address != current->waiting_address) { ++index; }
+  struct menios_lock_sample* sample = &samples[index];
+  sample->address = index == MENIOS_THREAD_LOCK_SAMPLES - 1 ? UINTPTR_MAX : current->waiting_address;
+  ++sample->waits;
+  sample->total_ns += elapsed;
+  if(elapsed > sample->max_ns) { sample->max_ns = elapsed; }
+  current->waiting_address = 0;
   current->futex_wait = NULL;
   current->wait_owner = NULL;
   current->donate_priority = false;

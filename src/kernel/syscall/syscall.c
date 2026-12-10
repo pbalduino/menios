@@ -727,6 +727,87 @@ out:
   return false;
 }
 
+static size_t thread_trace(proc_info_p task, cpu_state_p regs, uintptr_t* trace, size_t capacity) {
+  if(!capacity || !regs || (regs->cs & 3) != 3 || !task->user_stack_size) { return 0; }
+  uintptr_t fp = regs->rbp, pc = regs->rip;
+  uintptr_t base = task->user_stack_base_vaddr, top = base + task->user_stack_size;
+  size_t count = 0;
+  while(count < capacity) {
+    vm_region_t* code = vm_region_find(proc_group(task), pc);
+    if(!code || !(code->flags & VM_REGION_FLAG_EXEC) || !(code->flags & VM_REGION_FLAG_USER)) { break; }
+    trace[count++] = pc;
+    uintptr_t pair[2];
+    if(fp < base || fp > top - sizeof(pair) || (fp & 7) ||
+       !proc_user_copy_in(task, pair, fp, sizeof(pair)) || pair[0] <= fp) { break; }
+    fp = pair[0];
+    pc = pair[1];
+  }
+  return count;
+}
+
+static uint64_t syscall_thread_debug(syscall_frame_t* frame) {
+  if(!current || !current->user_mode) { return -EPERM; }
+  proc_info_p group = proc_group(current);
+  if(frame->rax == SYS_THREAD_LIST) {
+    size_t count = 0;
+    struct menios_thread_info info;
+    for(unsigned i = 0; i < PROC_MAX; ++i) {
+      proc_info_p t = procs[i];
+      if(!t || proc_group(t) != group) { continue; }
+      if(frame->rdi && count < frame->rsi) {
+        cpu_state_p r = t == current ? (cpu_state_p)frame : t->cpu_state;
+        proc_info_p owner = t->joining ? t->joining : t->wait_owner;
+        info = (struct menios_thread_info){
+          .tid = t->tid, .pid = t->pid, .state = t->thread_finished ? PROC_STATE_ZOMBIE : t->state,
+          .base_priority = t->base_priority, .priority = t->priority, .waiting_for = owner ? owner->tid : 0,
+          .cpu_us = t->exec_time, .dispatches = t->dispatch_count, .syscalls = t->syscall_count,
+          .user_page_faults = t->user_page_faults, .waits = t->wait_count, .wait_ns = t->wait_ns, .deadlocks = t->deadlock_count,
+          .last_deadlock_owner = t->last_deadlock_owner, .waiting_address = t->waiting_address,
+          .stack_base = t->user_stack_base_vaddr, .stack_size = t->user_stack_size
+        };
+        if(r && (r->cs & 3) == 3) { info.stack_pointer = r->rsp; info.instruction = r->rip; }
+        if(t->waiting_address) { info.wait_ns += (uint64_t)ns_from_boot() - t->wait_started_ns; }
+        memcpy(info.name, t->thread_name_set ? t->thread_name : t->name, sizeof(info.name));
+        if(!proc_user_copy_out(current, frame->rdi + count * sizeof(info), &info, sizeof(info))) { return -EFAULT; }
+      }
+      ++count;
+    }
+    return count;
+  }
+  if(frame->rax == SYS_THREAD_LOCK_SAMPLES) {
+    size_t count = 0;
+    while(count < MENIOS_THREAD_LOCK_SAMPLES && group->lock_samples[count].address) { ++count; }
+    size_t copied = count < frame->rsi ? count : frame->rsi;
+    if(frame->rdi && !proc_user_copy_out(current, frame->rdi, group->lock_samples,
+                                         copied * sizeof(*group->lock_samples))) { return -EFAULT; }
+    return count;
+  }
+  proc_info_p t = proc_thread_lookup(frame->rdi);
+  if(!t) { return -ESRCH; }
+  if(frame->rax == SYS_THREAD_TRACE) {
+    uintptr_t trace[MENIOS_THREAD_TRACE_MAX];
+    size_t cap = frame->rdx < MENIOS_THREAD_TRACE_MAX ? frame->rdx : MENIOS_THREAD_TRACE_MAX;
+    size_t n = thread_trace(t, t == current ? (cpu_state_p)frame : t->cpu_state, trace, cap);
+    return proc_user_copy_out(current, frame->rsi, trace, n * sizeof(*trace)) ? n : (uint64_t)-EFAULT;
+  }
+  if(frame->rax == SYS_THREAD_SETNAME) {
+    char name[MENIOS_THREAD_NAME_SIZE] = {0};
+    for(unsigned i = 0; i < sizeof(name); ++i) {
+      if(!proc_user_copy_in(current, &name[i], frame->rsi + i, 1)) { return -EFAULT; }
+      if(!name[i]) {
+        memcpy(t->thread_name, name, sizeof(name));
+        t->thread_name_set = true;
+        return 0;
+      }
+    }
+    return -ERANGE;
+  }
+  const char* name = t->thread_name_set ? t->thread_name : t->name;
+  size_t len = strlen(name) + 1;
+  if(frame->rdx < len) { return -ERANGE; }
+  return proc_user_copy_out(current, frame->rsi, name, len) ? 0 : (uint64_t)-EFAULT;
+}
+
 static uint64_t syscall_thread_handler(syscall_frame_t* frame) {
   if(!current || !current->user_mode) { return -EPERM; }
   switch(frame->rax) {
@@ -793,6 +874,9 @@ void syscall_initialize(void) {
 
   for(unsigned i = SYS_THREAD_CREATE; i <= SYS_THREAD_TESTCANCEL; i++) {
     syscall_register(i, syscall_thread_handler);
+  }
+  for(unsigned i = SYS_THREAD_SETNAME; i <= SYS_THREAD_LOCK_SAMPLES; ++i) {
+    syscall_register(i, syscall_thread_debug);
   }
   syscall_register(SYS_FUTEX, futex_syscall);
   syscall_register(SYS_POLL, poll_syscall);
@@ -877,6 +961,7 @@ uint64_t syscall_dispatch(syscall_frame_t* frame) {
   uint64_t number = frame->rax;
 
   if(current != NULL) {
+    ++current->syscall_count;
     current->cancel_point = number == SYS_THREAD_TESTCANCEL || number == SYS_THREAD_JOIN ||
       number == SYS_READ || number == SYS_WRITE || number == SYS_OPEN || number == SYS_CLOSE ||
       number == SYS_WAITPID || number == SYS_NANOSLEEP || number == SYS_POLL ||

@@ -17,6 +17,8 @@ def main():
     parser.add_argument('--payload', type=Path, default=Path('build/bin/vm_check.elf'))
     parser.add_argument('--cpus', type=int, choices=(1, 2), default=2)
     parser.add_argument('--timeout', type=float, default=180)
+    parser.add_argument('--gdb-check', action='store_true', help='inspect a blocked pthread through QEMU and GDB')
+    parser.add_argument('--kernel', type=Path, default=Path('build/bin/kernel.elf'))
     args = parser.parse_args()
     out = Path(tempfile.mkdtemp(prefix='menios-vm-')).resolve()
     serial = out / 'serial.log'
@@ -30,9 +32,13 @@ def main():
                    '-device', 'ahci,id=ahci', '-device', 'ide-hd,drive=hd0,bus=ahci.0',
                    '-drive', f'file={disk},format=raw,if=none,id=hd0', '-serial', f'file:{serial}',
                    '-qmp', f'unix:{qmp_path},server=on,wait=off', '-rtc', 'base=utc,clock=host']
+        if args.gdb_check:
+            gdb_socket = Path(temporary) / 'gdb'
+            command.extend(['-gdb', f'unix:{gdb_socket},server=on,wait=off'])
         (out / 'command.json').write_text(json.dumps(command, indent=2))
         with (out / 'qemu.stderr').open('w') as errors:
             process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors)
+            debugger = None
             connection = None
             try:
                 deadline = time.monotonic() + 10
@@ -74,6 +80,27 @@ def main():
                 qmp('qmp_capabilities')
                 wait_for(r'\[mosh\] entering main loop|\[mosh\] main entry')
                 time.sleep(2)
+                if args.gdb_check:
+                    # Break at function entry where the ABI still holds the target TID in RDI.
+                    ready = Path(temporary) / 'ready'
+                    commands = [
+                        'set pagination off', 'set architecture i386:x86-64',
+                        f'file "{args.kernel.resolve()}"', f'target remote {gdb_socket}',
+                        'source tools/gdb/menios-threads.py', f'add-symbol-file "{args.payload.resolve()}" -o 0',
+                        'hbreak *menios_thread_trace if current->name[0] == 118 && current->name[1] == 109',
+                        f'python open("{ready}", "w").close()', 'continue', 'menios-threads',
+                        'menios-bt $rdi', 'detach'
+                    ]
+                    debugger_script = Path(temporary) / 'check.gdb'
+                    debugger_script.write_text('\n'.join(commands) + '\n')
+                    with (out / 'gdb.log').open('w') as log:
+                        debugger = subprocess.Popen(['gdb', '-q', '-nx', '-batch', '-x', str(debugger_script)],
+                                                    stdout=log, stderr=subprocess.STDOUT)
+                    until = time.monotonic() + 15
+                    while not ready.exists():
+                        if debugger.poll() is not None or time.monotonic() >= until:
+                            raise RuntimeError(f'GDB startup failed; see {out / "gdb.log"}')
+                        time.sleep(.1)
                 keys = {'/': 'slash', '_': 'shift-minus', ' ': 'spc', '>': 'shift-dot'}
                 for char in '/bin/vm_check > /dev/ttyS0\n':
                     key = 'ret' if char == '\n' else keys.get(char, 'shift-' + char.lower() if char.isupper() else char)
@@ -89,7 +116,7 @@ def main():
                 if any(result != 'PASS' for result, _ in cases) or 'VM_CHECK PASS failures=0' not in text:
                     raise AssertionError('VM regression failed; inspect serial.log')
                 names = [name for _, name in cases]
-                for required in ('pthread-sync-phases', 'pthread-sync-condition', 'pthread-robust-shared',
+                for required in ('pthread-debug-profile', 'pthread-sync-phases', 'pthread-sync-condition', 'pthread-robust-shared',
                                  'futex-wait-requeue', 'libc-threads', 'pthread-lifecycle', 'stack-overflow-sigsegv', 'kernel-text-isolated', 'rapid-heap-growth-and-exit'):
                     if required not in names:
                         raise AssertionError(f'Missing VM regression: {required}')
@@ -100,9 +127,19 @@ def main():
                     raise AssertionError('Expected one diagnostic for each of seven fatal user faults')
                 if not re.search(r'User page fault at 0xffffffff80000000 \(present=yes write=no\)', text):
                     raise AssertionError('Expected a supervisor-page protection fault')
+                if debugger:
+                    if debugger.wait(timeout=10):
+                        raise AssertionError(f'GDB failed; see {out / "gdb.log"}')
+                    report = (out / 'gdb.log').read_text()
+                    if 'profile-worker' not in report or not re.search(r'#\d+ .*debug_worker', report):
+                        raise AssertionError(f'GDB did not identify the blocked worker; see {out / "gdb.log"}')
+                    print('PASS GDB thread listing and symbolized suspended worker stack', flush=True)
                 qmp('screendump', {'filename': str(out / 'screen.ppm')})
                 print(f'PASS native VM validation ({len(cases)} checks)', flush=True)
             finally:
+                if debugger and debugger.poll() is None:
+                    debugger.kill()
+                    debugger.wait()
                 if connection is not None:
                     connection.close()
                 if process.poll() is None:
