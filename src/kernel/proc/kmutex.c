@@ -1,182 +1,161 @@
 #include <errno.h>
-
-#include <kernel/heap.h>
+#include <limits.h>
+#include <kernel/futex.h>
 #include <kernel/kernel.h>
 #include <kernel/mutex.h>
 #include <kernel/proc.h>
-#include <kernel/serial.h>
-#include <kernel/spinlock.h>
-
-static inline void kmutex_wait_for_wakeup(void) {
-#if defined(__x86_64__)
-  asm volatile("hlt");
-#else
-  spinlock_cpu_relax();
-#endif
-}
+#include <kernel/tsc.h>
 
 struct kmutex_wait_node {
   kmutex_wait_node_t* next;
-  proc_info_p         proc;
+  proc_info_p proc;
+  uint64_t deadline;
+  bool interruptible;
+  int result;
 };
 
-static void kmutex_enqueue_waiter(kmutex_t* mutex, kmutex_wait_node_t* node) {
-  node->next = NULL;
-  if(mutex->waiters_tail) {
-    mutex->waiters_tail->next = node;
-  } else {
-    mutex->waiters_head = node;
-  }
-  mutex->waiters_tail = node;
+static int finish(int err) {
+  if(current) { current->err_no = err; }
+  return -err;
 }
 
-static proc_info_p kmutex_dequeue_waiter(kmutex_t* mutex) {
-  kmutex_wait_node_t* node = mutex->waiters_head;
-  if(node) {
-    mutex->waiters_head = node->next;
-    if(mutex->waiters_head == NULL) {
-      mutex->waiters_tail = NULL;
-    }
-    proc_info_p proc = node->proc;
-    kfree(node);
-    return proc;
-  }
-  return NULL;
+int kmutex_init_recursive(kmutex_t* m) {
+  if(!m) { return -EINVAL; }
+  kmutex_init(m);
+  m->recursive = true;
+  return 0;
 }
 
-int kmutex_lock(kmutex_t* mutex) {
-  if(mutex == NULL) {
-    if(current) {
-      current->err_no = EINVAL;
+static void acquired(kmutex_t* m, proc_info_p task, uint64_t now) {
+  m->owner = task;
+  m->depth = 1;
+  m->acquired_us = now;
+  ++m->stats.acquisitions;
+}
+
+static int stop_waiting(kmutex_wait_node_t* w, uint64_t now) {
+  if(w->interruptible && proc_signal_has_unblocked(w->proc)) { return EINTR; }
+  if(w->deadline && now >= w->deadline) { return ETIMEDOUT; }
+  return 0;
+}
+
+static void enqueue(kmutex_t* m, kmutex_wait_node_t* w) {
+  if(m->waiters_tail) { m->waiters_tail->next = w; }
+  else { m->waiters_head = w; }
+  m->waiters_tail = w;
+  ++m->stats.contentions;
+  if(++m->stats.waiters > m->stats.peak_waiters) { m->stats.peak_waiters = m->stats.waiters; }
+  w->proc->wait_owner = m->owner;
+  w->proc->donate_priority = true;
+  proc_update_donations();
+}
+
+static void unlink_waiter(kmutex_t* m, kmutex_wait_node_t* w) {
+  kmutex_wait_node_t* prev = NULL;
+  for(kmutex_wait_node_t* p = m->waiters_head; p; p = p->next) {
+    if(p == w) {
+      if(prev) { prev->next = p->next; } else { m->waiters_head = p->next; }
+      if(m->waiters_tail == p) { m->waiters_tail = prev; }
+      --m->stats.waiters;
+      w->proc->wait_owner = NULL;
+      w->proc->donate_priority = false;
+      return;
     }
-    return -EINVAL;
-  }
-
-  kmutex_wait_node_t* pending_node = NULL;
-
-  for(;;) {
-    uint64_t flags = interrupts_save_disable();
-    spinlock_lock(&mutex->lock);
-
-    if(mutex->owner == NULL) {
-      mutex->owner = current;
-      if(current) {
-        current->err_no = 0;
-      }
-      spinlock_unlock(&mutex->lock);
-      interrupts_restore(flags);
-      if(pending_node) {
-        kfree(pending_node);
-        pending_node = NULL;
-      }
-      return 0;
-    }
-
-    if(mutex->owner == current) {
-      spinlock_unlock(&mutex->lock);
-      interrupts_restore(flags);
-      if(current) {
-        current->err_no = EDEADLK;
-      }
-      serial_error("kmutex_lock: recursive lock detected\n");
-      if(pending_node) {
-        kfree(pending_node);
-      }
-      return -EDEADLK;
-    }
-
-    if(current == NULL) {
-      spinlock_unlock(&mutex->lock);
-      interrupts_restore(flags);
-      if(pending_node) {
-        kfree(pending_node);
-        pending_node = NULL;
-      }
-      return -EINVAL;
-    }
-
-    if(pending_node == NULL) {
-      pending_node = kmalloc(sizeof(*pending_node));
-      if(pending_node == NULL) {
-        spinlock_unlock(&mutex->lock);
-        interrupts_restore(flags);
-        if(current) {
-          current->err_no = ENOMEM;
-        }
-        return -ENOMEM;
-      }
-    }
-
-    pending_node->proc = current;
-    current->state = PROC_STATE_WAITING;
-    kmutex_enqueue_waiter(mutex, pending_node);
-    pending_node = NULL;
-    spinlock_unlock(&mutex->lock);
-
-    proc_request_yield();
-    interrupts_restore(flags);
-    enable_interrupts();
-    while(current->state == PROC_STATE_WAITING) {
-      kmutex_wait_for_wakeup();
-    }
+    prev = p;
   }
 }
 
-bool kmutex_trylock(kmutex_t* mutex) {
-  if(mutex == NULL) {
-    if(current) {
-      current->err_no = EINVAL;
-    }
-    return false;
-  }
-
-  bool acquired = false;
+static int take(kmutex_t* m, bool try_only, bool timed, uint64_t ms, bool interruptible) {
+  if(!m || !current) { return finish(EINVAL); }
   uint64_t flags = interrupts_save_disable();
-  spinlock_lock(&mutex->lock);
-  if(mutex->owner == NULL) {
-    mutex->owner = current;
-    acquired = true;
-    if(current) {
-      current->err_no = 0;
+  spinlock_lock(&m->lock);
+  uint64_t now = unix_time_us();
+  int err = 0;
+  if(!m->owner) { acquired(m, current, now); }
+  else if(m->owner == current && m->recursive) {
+    if(m->depth == UINT_MAX) { err = EAGAIN; } else { ++m->depth; }
+  } else if(try_only) { err = EBUSY; }
+  else if(proc_wait_cycle(current, m->owner)) { ++m->stats.deadlocks; err = EDEADLK; }
+  else if(timed && !ms) { ++m->stats.timeouts; err = ETIMEDOUT; }
+  else {
+    uint64_t deadline = !timed ? 0 : ms > (UINT64_MAX - now) / 1000 ? UINT64_MAX : now + ms * 1000;
+    kmutex_wait_node_t w = {.proc = current, .deadline = deadline, .interruptible = interruptible};
+    enqueue(m, &w);
+    while(!w.result && !(err = stop_waiting(&w, unix_time_us()))) {
+      proc_park_mutex(deadline);
+      spinlock_unlock(&m->lock);
+      interrupts_restore(flags);
+      enable_interrupts();
+      while(current->state == PROC_STATE_WAITING || current->state == PROC_STATE_SLEEPING) {
+        __asm__ volatile("hlt");
+      }
+      // Restore the caller's original interrupt state when leaving this operation.
+      (void)interrupts_save_disable();
+      spinlock_lock(&m->lock);
     }
+    if(!w.result) { unlink_waiter(m, &w); proc_update_donations(); }
+    else { err = w.result == 1 ? 0 : w.result; }
+    if(err == EINTR) { ++m->stats.interruptions; }
+    if(err == ETIMEDOUT) { ++m->stats.timeouts; }
+    uint64_t elapsed = (uint64_t)unix_time_us() - now;
+    m->stats.total_wait_us += elapsed;
+    if(elapsed > m->stats.max_wait_us) { m->stats.max_wait_us = elapsed; }
   }
-  spinlock_unlock(&mutex->lock);
+  spinlock_unlock(&m->lock);
   interrupts_restore(flags);
-  return acquired;
+  return finish(err);
 }
 
-int kmutex_unlock(kmutex_t* mutex) {
-  if(mutex == NULL) {
-    if(current) {
-      current->err_no = EINVAL;
-    }
-    return -EINVAL;
-  }
+int kmutex_lock(kmutex_t* m) { return take(m, false, false, 0, false); }
+bool kmutex_trylock(kmutex_t* m) { return !take(m, true, false, 0, false); }
+int kmutex_lock_timeout(kmutex_t* m, uint64_t ms) { return take(m, false, true, ms, false); }
+int kmutex_lock_interruptible(kmutex_t* m) { return take(m, false, false, 0, true); }
+int kmutex_lock_timeout_interruptible(kmutex_t* m, uint64_t ms) { return take(m, false, true, ms, true); }
 
+int kmutex_unlock(kmutex_t* m) {
+  if(!m || !current) { return finish(EINVAL); }
   uint64_t flags = interrupts_save_disable();
-  spinlock_lock(&mutex->lock);
-
-  if(mutex->owner != current) {
-    spinlock_unlock(&mutex->lock);
-    interrupts_restore(flags);
-    if(current) {
-      current->err_no = EPERM;
+  spinlock_lock(&m->lock);
+  int err = 0;
+  if(m->owner != current) { err = EPERM; }
+  else if(--m->depth == 0) {
+    uint64_t now = unix_time_us();
+    uint64_t held = now - m->acquired_us;
+    m->stats.total_hold_us += held;
+    if(held > m->stats.max_hold_us) { m->stats.max_hold_us = held; }
+    m->owner = NULL;
+    bool had_waiters = m->waiters_head != NULL;
+    kmutex_wait_node_t* best = NULL;
+    for(kmutex_wait_node_t* w = m->waiters_head; w; ) {
+      kmutex_wait_node_t* next = w->next;
+      int reason = stop_waiting(w, now);
+      if(reason || w->proc->thread_finished || w->proc->state == PROC_STATE_TERMINATED) {
+        unlink_waiter(m, w);
+        w->result = reason ? reason : EINTR;
+        proc_mark_ready(w->proc);
+      } else if(!best || w->proc->priority > best->proc->priority) { best = w; }
+      w = next;
     }
-    serial_error("kmutex_unlock: current does not own mutex\n");
-    return -EPERM;
+    if(best) {
+      unlink_waiter(m, best);
+      acquired(m, best->proc, now);
+      best->result = 1;
+      for(kmutex_wait_node_t* w = m->waiters_head; w; w = w->next) { w->proc->wait_owner = best->proc; }
+      proc_mark_ready(best->proc);
+    }
+    if(had_waiters) { proc_update_donations(); }
   }
-
-  mutex->owner = NULL;
-  proc_info_p next = kmutex_dequeue_waiter(mutex);
-  spinlock_unlock(&mutex->lock);
-
-  if(next != NULL) {
-    // The scheduler owns both the state transition and runqueue insertion.
-    proc_mark_ready(next);
-  }
+  spinlock_unlock(&m->lock);
   interrupts_restore(flags);
-  if(current) {
-    current->err_no = 0;
-  }
+  return finish(err);
+}
+
+int kmutex_get_stats(kmutex_t* m, kmutex_stats_t* stats) {
+  if(!m || !stats) { return -EINVAL; }
+  uint64_t flags = interrupts_save_disable();
+  spinlock_lock(&m->lock);
+  *stats = m->stats;
+  spinlock_unlock(&m->lock);
+  interrupts_restore(flags);
   return 0;
 }

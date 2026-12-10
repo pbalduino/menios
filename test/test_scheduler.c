@@ -116,7 +116,9 @@ bool fb_release_owner(uint32_t pid) {
 
 void shm_region_decrement_attachments(shm_region_t* region) { (void)region; }
 void shm_region_unref(shm_region_t* region) { (void)region; }
-useconds_t unix_time_us(void) { return 10000; }
+static useconds_t test_us;
+useconds_t unix_time_us(void) { return 10000 + test_us; }
+bool proc_signal_has_unblocked(proc_info_p p) { return p->signal_pending != 0; }
 int proc_signal_send(proc_info_p proc, int signo) { signaled_process=proc; signaled_number=signo; return 0; }
 proc_signal_delivery_t proc_signal_handle_pending(proc_info_p proc, cpu_state_p frame) {
   if(proc == &second) { second_signal_deliveries++; }
@@ -191,7 +193,7 @@ void interrupts_restore(uint64_t flags) {
   }
   irq_restores++;
   irq_enabled = (flags & (1ull << 9)) != 0;
-  if(irq_enabled && restore_hook && first.state == PROC_STATE_WAITING) {
+  if(irq_enabled && restore_hook && (first.state == PROC_STATE_WAITING || first.state == PROC_STATE_SLEEPING)) {
     void (*hook)(void) = restore_hook;
     restore_hook = NULL;
     hook();
@@ -224,6 +226,7 @@ static void test_transitive_priority_donation_restores_ready_queue(void) {
 }
 
 void setUp(void) {
+  test_us = 0;
   second_signal_deliveries=0; signaled_process=NULL; signaled_number=0;
   memset(ready_queues, 0, sizeof(ready_queues));
   sleep_queue_head = NULL;
@@ -656,16 +659,15 @@ void test_mutex_unlock_schedules_waiter_once_and_allows_acquisition(void) {
   current = &second;
   TEST_ASSERT_EQUAL_INT(0, kmutex_lock(&mutex));
   first.state = PROC_STATE_WAITING;
-  kmutex_wait_node_t* node = kmalloc(sizeof(*node));
-  node->proc = &first;
-  kmutex_enqueue_waiter(&mutex, node);
+  kmutex_wait_node_t node = {.proc = &first};
+  enqueue(&mutex, &node);
   TEST_ASSERT_EQUAL_INT(0, kmutex_unlock(&mutex));
   proc_mark_ready(&first); // A repeated wake must not duplicate queue links.
   TEST_ASSERT_EQUAL_PTR(&first, ready_queue_pop_highest());
   TEST_ASSERT_NULL(ready_queue_pop_highest());
   current = &first;
   first.state = PROC_STATE_RUNNING;
-  TEST_ASSERT_EQUAL_INT(0, kmutex_lock(&mutex));
+  TEST_ASSERT_EQUAL_INT(1, node.result);
   TEST_ASSERT_EQUAL_PTR(&first, mutex.owner);
   TEST_ASSERT_EQUAL_INT(0, kmutex_unlock(&mutex));
   TEST_ASSERT_NULL(mutex.waiters_head);
@@ -677,9 +679,8 @@ void test_mutex_unlock_does_not_revive_terminated_waiter(void) {
   current = &second;
   TEST_ASSERT_EQUAL_INT(0, kmutex_lock(&mutex));
   first.state = PROC_STATE_TERMINATED;
-  kmutex_wait_node_t* node = kmalloc(sizeof(*node));
-  node->proc = &first;
-  kmutex_enqueue_waiter(&mutex, node);
+  kmutex_wait_node_t node = {.proc = &first};
+  enqueue(&mutex, &node);
   TEST_ASSERT_EQUAL_INT(0, kmutex_unlock(&mutex));
   TEST_ASSERT_EQUAL_INT(PROC_STATE_TERMINATED, first.state);
   TEST_ASSERT_NULL(ready_queue_pop_highest());
@@ -720,8 +721,40 @@ void test_thread_lookup_is_scoped_to_the_callers_process(void) {
   TEST_ASSERT_NULL(proc_find_by_pid(8));
 }
 
+static void expire_mutex(void) {
+  test_us += 2000;
+  scheduler_wake_sleepers(unix_time_us());
+  TEST_ASSERT_EQUAL_PTR(&first, ready_queue_pop_highest());
+  first.state = PROC_STATE_RUNNING;
+}
+
+static void test_mutex_deadline_recursion_and_signal_cleanup(void) {
+  kmutex_t m;
+  kmutex_init_recursive(&m);
+  current = &second;
+  TEST_ASSERT_EQUAL_INT(0, kmutex_lock(&m));
+  TEST_ASSERT_EQUAL_INT(0, kmutex_lock(&m));
+  TEST_ASSERT_EQUAL_INT(0, kmutex_unlock(&m));
+  current = &first;
+  restore_hook = expire_mutex;
+  TEST_ASSERT_EQUAL_INT(-ETIMEDOUT, kmutex_lock_timeout(&m, 2));
+  first.signal_pending = 1;
+  TEST_ASSERT_EQUAL_INT(-EINTR, kmutex_lock_interruptible(&m));
+  TEST_ASSERT_NULL(first.wait_owner);
+  TEST_ASSERT_NULL(m.waiters_head);
+  TEST_ASSERT_EQUAL_INT(-EPERM, kmutex_unlock(&m));
+  current = &second;
+  TEST_ASSERT_EQUAL_INT(0, kmutex_unlock(&m));
+  kmutex_stats_t stats;
+  TEST_ASSERT_EQUAL_INT(0, kmutex_get_stats(&m,&stats));
+  TEST_ASSERT_EQUAL_UINT(1, stats.timeouts);
+  TEST_ASSERT_EQUAL_UINT(1, stats.interruptions);
+  TEST_ASSERT_EQUAL_UINT(2000, stats.max_hold_us);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_mutex_deadline_recursion_and_signal_cleanup);
   RUN_TEST(test_transitive_priority_donation_restores_ready_queue);
   RUN_TEST(test_task_table_full_preserves_registered_tasks);
   RUN_TEST(test_thread_lookup_is_scoped_to_the_callers_process);

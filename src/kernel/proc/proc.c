@@ -1218,6 +1218,16 @@ void proc_request_sleep(uint64_t duration_us) {
               (unsigned long)__builtin_return_address(0));
 }
 
+void proc_park_mutex(uint64_t deadline_us) {
+  // Caller serializes enqueue and park with the mutex handoff.
+  if(deadline_us) {
+    current->sleep_until = deadline_us;
+    current->state = PROC_STATE_SLEEPING;
+    scheduler_sleep_enqueue(current);
+  } else { current->state = PROC_STATE_WAITING; }
+  proc_request_yield();
+}
+
 void proc_request_block(void) {
   if(current == NULL) {
     return;

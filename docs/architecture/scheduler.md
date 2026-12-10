@@ -166,3 +166,11 @@ and semaphores retain their predicate and counting semantics. SMP bring-up
 requires a cross-CPU lock for the dependency graph and ready queues plus a
 remote reschedule mechanism. Disabling local interrupts serializes the graph
 on the current single-CPU scheduler.
+
+`kmutex_lock_timeout` takes relative milliseconds. A zero timeout still
+tries an immediate acquisition. Timed waiters use the scheduler sleep queue.
+`kmutex_lock_interruptible` and `kmutex_lock_timeout_interruptible` return
+`-EINTR` for pending deliverable signals. A granted handoff wins the race
+with a later interrupt. `kmutex_init_recursive` enables nested acquisition
+by the owner; ordinary self-lock and wait cycles return `-EDEADLK`.
+`kmutex_get_stats` snapshots queue depth, contention and wait/hold times.
