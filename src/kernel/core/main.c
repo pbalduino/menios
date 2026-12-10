@@ -1,3 +1,4 @@
+#include <kernel/smp.h>
 #include <kernel/net.h>
 /*
  * meniOS - An operating system project written from scratch for fun.
@@ -186,6 +187,7 @@ void _start() {
   apic_initialize();
 
   timer_initialize();
+  smp_start_aps();
   
   scheduler_initialize();
   workqueue_start();

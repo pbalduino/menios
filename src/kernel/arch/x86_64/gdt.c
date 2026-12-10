@@ -52,8 +52,8 @@ void gdt_set_entry(int index, uint64_t base, uint32_t limit, uint8_t access, uin
   entry->base_high = (base >> 24) & 0xff;
 }
 
-static void gdt_set_tss(int index, uint64_t base, uint32_t limit) {
-  gdt_tss_entry_t* entry = (gdt_tss_entry_t*)&gdt[index];
+static void gdt_set_tss(gdt_entry_t* table, uint64_t base, uint32_t limit) {
+  gdt_tss_entry_t* entry = (gdt_tss_entry_t*)&table[GDT_ENTRY_TSS_LOW];
   memset(entry, 0, sizeof(gdt_tss_entry_t));
 
   entry->limit_low = limit & 0xffff;
@@ -73,7 +73,7 @@ static void gdt_initialize_tss(void) {
   tss.rsp0 = (uint64_t)(tss_stack + sizeof(tss_stack));
   tss.io_map_base = sizeof(tss);
 
-  gdt_set_tss(GDT_ENTRY_TSS_LOW, (uint64_t)&tss, sizeof(tss) - 1);
+  gdt_set_tss(gdt, (uint64_t)&tss, sizeof(tss) - 1);
 }
 
 void gdt_initialize(void) {
@@ -112,4 +112,23 @@ void tss_update_kernel_stack(uint64_t stack_top) {
 
 uint64_t gdt_get_tss_stack_top(void) {
   return tss.rsp0;
+}
+
+struct ap_gdt {
+  gdt_entry_t entries[GDT_ENTRY_COUNT];
+  tss_t tss;
+};
+
+size_t gdt_ap_storage_size(void) { return sizeof(struct ap_gdt); }
+
+void gdt_initialize_ap(void* storage, uintptr_t stack_top) {
+  struct ap_gdt* local = storage;
+  memcpy(local->entries, gdt, sizeof(gdt));
+  local->tss.rsp0 = stack_top;
+  local->tss.io_map_base = sizeof(tss_t);
+  gdt_set_tss(local->entries, (uintptr_t)&local->tss, sizeof(tss_t) - 1);
+  gdt_pointer_t pointer = { sizeof(local->entries) - 1, (uintptr_t)local->entries };
+  gdt_load(&pointer);
+  uint16_t selector = TSS_SEGMENT;
+  asm volatile("ltr %w0" : : "r"(selector) : "memory");
 }

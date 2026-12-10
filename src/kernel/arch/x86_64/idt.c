@@ -16,6 +16,8 @@
 static idt_pointer_t idt_p; // __attribute__((aligned(8)));
 static idt_entry_t idt[0x100]; // __attribute__((aligned(4096)));
 
+void idt_load_current(void) { idt_load(&idt_p); }
+
 static void idt_set_entry(int interruption, void* handler, uint8_t type_attr) {
   uintptr_t handler_address = (uintptr_t)handler;
 

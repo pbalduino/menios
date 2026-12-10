@@ -29,6 +29,10 @@ def check(image, count, out):
         assert len(rows) == count and len({r[1] for r in rows}) == count, rows
         assert rows[0][3:] == ('BSP', 'online'), rows
         assert all(r[3:] == ('AP', 'offline') for r in rows[1:]), rows
+        online = re.findall(r'SMP online cpu=(\d+) apic=(\d+) rsp=([a-fA-F0-9]+) top=([a-fA-F0-9]+)', log)
+        assert {(r[0], r[1]) for r in online} == {(r[0], r[1]) for r in rows[1:]}, online
+        assert len({r[3] for r in online}) == len(online) == count - 1, online
+        assert all(0 < int(top, 16) - int(rsp, 16) <= 16384 for _, _, rsp, top in online), online
         print(f'PASS {count} vCPU(s): {serial}', flush=True)
     finally:
         if proc.poll() is None:

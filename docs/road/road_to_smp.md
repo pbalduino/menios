@@ -314,3 +314,13 @@ ID. Logical CPU zero identifies the running BSP, including when firmware lists
 it later. The serial log records the ACPI UID, APIC ID, firmware flags and
 initial state of each processor. Run `python3 scripts/qemu_smp_validation.py`
 after `make build` to check the topology in guests with 1, 2, 4 and 8 vCPUs.
+
+### AP startup
+
+Limine's SMP request owns the x86 INIT/SIPI trampoline and long-mode entry.
+meniOS matches its APIC IDs to MADT records, installs the kernel page table,
+switches to a private 16 KiB stack and loads a CPU-local GDT/TSS and the kernel
+IDT. Each AP verifies its hardware ID and stack before publishing its online
+state. The BSP logs the observed stack pointer and bounds startup to one second
+per AP. APs park until cross-CPU dispatch is available. The QEMU smoke test
+checks each AP's acknowledgement and stack range.

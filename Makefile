@@ -85,6 +85,7 @@ KERNEL_SRC = $(LWIP_SOURCES) \
 	src/kernel/acpi/uacpi_menios.c \
 	src/kernel/arch/x86_64/apic.c \
 	src/kernel/arch/x86_64/percpu.c \
+	src/kernel/arch/x86_64/smp.c \
 	src/kernel/arch/x86_64/cpu.c \
 	src/kernel/arch/x86_64/gdt.c \
 	src/kernel/arch/x86_64/idt.c \
@@ -172,6 +173,7 @@ KERNEL_SRC = $(LWIP_SOURCES) \
 
 KERNEL_ASM = \
 	src/kernel/arch/x86_64/context_switch.S \
+	src/kernel/arch/x86_64/ap_entry.S \
 	src/kernel/arch/x86_64/proc_entry.S \
 	src/kernel/arch/x86_64/lgdt.s \
 	src/kernel/arch/x86_64/lidt.s \

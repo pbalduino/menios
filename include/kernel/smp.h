@@ -11,8 +11,12 @@ struct smp_cpu {
   uint32_t acpi_uid;
   uint32_t flags;
   enum cpu_state state;
+  uintptr_t stack_top;
+  uintptr_t initial_rsp;
+  void* local_gdt;
 };
 
+void smp_start_aps(void);
 size_t smp_cpu_count(void);
 struct smp_cpu* smp_cpu_at(size_t index);
 struct smp_cpu* smp_find_cpu(uint32_t apic_id);
