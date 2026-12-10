@@ -1,218 +1,183 @@
 # Road to Multi-User Support
 
-This document outlines the work needed to evolve Menios from a single-user prototype into a kernel and userland that supports proper user identities, permissions, and session management. Each stage lists prerequisites, deliverables, and risks so we can plan incremental milestones without destabilising the rest of the system.
+This document outlines the work needed to evolve meniOS from a single-user system into a kernel and userland with user identities, enforced permissions, and authenticated sessions. The implementation stages below are future planning material, not active commitments.
 
-## Priority Decision — 2026-12-07
+## Priority Decision — 2026-12-07, Reaffirmed 2026-12-10
 
-Multi-user support is a nice-to-have feature, deferred with no target date. The current priority is fixing confirmed memory safety, data integrity, and stability bugs in the single-user system. The phases below are retained as future planning material, not active implementation commitments.
+Multi-user support remains a nice-to-have feature, deferred with no target date. Updating this roadmap does not reprioritize implementation. The current priority remains memory safety, data integrity, stability, and useful single-user features.
 
-Resume this initiative only after an explicit decision to prioritize multi-user support. Do not introduce credentials, authentication, or user-based permission enforcement solely to address individual review findings now. In particular, ownership checks for `kill()` ([code review item 2.4](../code_review_report.md#24-adiado--permissões-de-kill-dependem-do-suporte-a-múltiplos-usuários)) are deferred until the identity and signal authorization model is defined. Special protection for essential processes such as `init` is a separate decision.
+Resume this initiative only after an explicit decision to prioritize multi-user support. Do not introduce credentials, authentication, or user-based permission enforcement solely to address individual review findings now. In particular, ownership checks for `kill()` ([code review item 2.4](../code_review_report.md#24-adiado--permissões-de-kill-dependem-do-suporte-a-múltiplos-usuários)) remain deferred until the identity and signal authorization model is defined. Special protection for essential processes such as `init` is a separate decision.
 
 ## Goals & Non-Goals
 
-- Provide per-process credentials (uid, gid, effective ids) that inform kernel permission checks.
-- Track ownership and mode bits across every filesystem the kernel exposes.
-- Gate privileged syscalls and device access behind access-control decisions.
-- Deliver a login/authentication flow that spawns isolated shells or apps for a given user.
-- Update libc and core utilities to respect and surface permissions.
-- Ship tests and documentation that cover the new behaviour.
+- Give each process credentials that the kernel uses to authorize access to files, processes, IPC, devices, and privileged operations.
+- Define ownership and permission semantics for every supported filesystem, including persistence where required.
+- Authenticate accounts in userland and launch shells with the appropriate credentials and session state.
+- Supply libc interfaces, account administration tools, and tests that exercise permission boundaries.
 
-Out of scope for the first iteration: discretionary ACLs, SELinux-style MAC, network directory services, or PAM-like plugin stacks. We also defer password ageing, multiple authentication factors, and audited logging until the base feature set is stable.
+The first milestone should use a bounded local account/group model and an explicitly defined administrative identity. ACLs, mandatory access control, PAM, network directories, multi-factor authentication, setuid/setgid executables, and `su`/`sudo` are outside that initial scope. Define their unsupported behavior rather than silently granting privileges. A login process can start privileged and permanently drop privileges without requiring setuid executables.
 
-## Current Starting Point
+SMP, NUMA, pthreads, and a GUI are not prerequisites. Future threading work must preserve the credential and resource-lifetime rules established here.
 
-- Kernel processes likely inherit a single implicit user context (effective root).
-- Filesystems (initrd, ramfs, ext-like) do not store or enforce ownership metadata.
-- Syscall table lacks UID/GID or permission-oriented calls.
-- Userland shell and apps assume unrestricted access.
-- Tests do not exercise permission boundaries.
+## Multiple Sessions Are Not Multiple Users
+
+Several terminal sessions may run under the same identity. TTY/termios, process groups, and pseudoterminals can therefore be developed for single-user applications and remote access without activating this roadmap.
+
+- [#169 — TTY subsystem](https://github.com/pbalduino/menios/issues/169) and [#336 — termios](https://github.com/pbalduino/menios/issues/336) cover related terminal foundations; reconcile their overlapping scopes before implementation.
+- [#462 — device readiness](https://github.com/pbalduino/menios/issues/462) plans `poll()` integration for console/TTY devices; that work must follow the read semantics of the implemented line discipline.
+- PTYs and session/foreground-process-group support are further work for independent remote shells. Existing Mosh job tracking and console ownership by PID are not a complete POSIX session model.
+- A Telnet client or server is a userland protocol implementation over the existing TCP sockets. A conventional server connects a shell to a PTY. Telnet access itself neither creates user isolation nor provides encrypted credential transport.
+- The current moe uses keyboard events and console-ownership interfaces specific to meniOS. Running it through a remote PTY would require adapting its input/output path; adding accounts would not provide that adaptation.
+
+Multiple accounts do not require multiple simultaneous sessions in the first delivery. Conversely, multiple sessions alone do not establish security boundaries between accounts.
+
+## Current Starting Point — Checked 2026-12-10
+
+| Area | Current implementation and remaining gap |
+| --- | --- |
+| Process identity | `proc_info_t` in `include/kernel/proc.h` has no UID/GID credentials or supplementary groups. The system has an implicit single-user policy, not an implemented root/user distinction. |
+| File metadata | `struct stat` exposes UID/GID fields, but `fs_path_info_to_stat()` in `include/kernel/fs/core.h` supplies zero for both. `fs_path_info_t` has mode/timestamp metadata but no owner/group fields. |
+| Mode changes | `SYS_CHMOD` and `SYS_FCHMOD` already delegate to filesystem operations. FAT32 maps writable bits to its read-only attribute; tmpfs stores mode metadata in memory. Neither constitutes complete user/group authorization. |
+| Creation mask | `umask()` in `src/libc/stat.c` keeps a static libc value. It is not a kernel-enforced process creation mask and does not provide the required lifecycle/exec semantics. |
+| Storage | The root filesystem is FAT32; VFS already mounts devfs, procfs, and tmpfs. No ext2 driver is implemented. Do not plan VFS or mount-point support as work from zero. |
+| Signals | `syscall_kill_handler()` rejects the kernel process as a target but does not check caller/target ownership. Existing signals and Mosh job control can be reused with explicit authorization/session rules. |
+| Terminal | `/dev/tty0` supports basic I/O, console claim/release, and `TIOCGWINSZ`. Termios attributes, full session control, and PTYs remain separate work. |
+| Tests | Filesystem metadata, process lifecycle, and terminal features have existing tests. Cross-user authorization cannot be claimed from those tests. |
+
+Current code references: [process state](../../include/kernel/proc.h), [filesystem metadata](../../include/kernel/fs/core.h), [syscalls](../../src/kernel/syscall/syscall.c), [libc stat APIs](../../src/libc/stat.c), and [terminal operations](../../src/kernel/fs/core/file.c).
 
 ## Phase Breakdown
 
-### Phase 1: Credential Infrastructure
+### Phase 1: Credential Model and Lifecycle
 
-- Extend task/process descriptors (e.g., `struct task`) with `uid`, `gid`, `euid`, `egid`, and `umask`.
-- Update scheduler, fork/exec, and signal paths to carry credentials forward.
-- Introduce kernel helpers to compare caller credentials and privilege level.
-- Wire in bootstrap defaults: PID 0/1 run as `root` (uid 0) with defined `system` group.
-
-**Deliverables**
-- Updated kernel data structures and accessors.
-- Credentials preserved across lifecycle syscalls.
-- Documentation for new struct fields (`include/` headers, developer docs).
-
-**Risks / Open Questions**
-- Impact on task struct layout and ABI; ensure alignment on both x86_64 and i386 builds.
-- Decide whether kernel threads always run as root or inherit from parent.
-
-### Phase 2: Syscall Surface & Enforcement
-
-- Add `getuid`, `geteuid`, `getgid`, `getegid`, `setuid`, `setgid`, `setreuid`, `setregid`, `umask`.
-- Implement permission checks within existing syscalls: `open`, `truncate`, `unlink`, `chmod`, `chown`, `kill`, `signal`, device IO.
-- Define error codes (`-EPERM`, `-EACCES`, `-ENOTTY` for restricted TTY operations).
-- Update syscall dispatch to reject privileged operations when caller lacks rights.
+- Define real/effective IDs, saved-ID behavior, primary and supplementary groups, and a kernel-owned creation mask. Document any deliberately unsupported POSIX operations.
+- Extend `proc_info_t` and define bootstrap credentials for init, user processes, and kernel workers. Do not infer administrative privilege from a PID or from being a kernel thread.
+- Specify inheritance and cleanup through fork, exec, exit, and failed process creation. An ordinary exec must not reset credentials or the creation mask.
+- Define the initial administrative policy, permitted identity transitions, and permanent privilege dropping before exposing setters to applications.
+- Add UID/GID query/set interfaces and group APIs through `include/`, `include/menios/syscall.h`, libc, and the syscall handlers, following the existing ABI conventions.
 
 **Deliverables**
-- Kernel handlers for new syscalls.
-- libc wrappers and headers in `user/include/`.
-- Regression matrix covering success/failure combinations.
 
-**Risks / Open Questions**
-- Need consistent privilege escalation rules (setuid binaries, kernel modules).
-- Determine minimum viable subset if full POSIX coverage is too large for first release.
+- Credential data model and authorization helpers with documented ownership/lifetime rules.
+- Tests for inheritance, rejected identity changes, group bounds, and inability to regain privileges after a permanent drop.
+- An x86-64 implementation plan matching the current target; future architecture builds are independent work.
 
-### Phase 3: Filesystem Metadata & Tooling
+### Phase 2: Ownership Metadata and Storage Policy
 
-- Extend VFS inode representation with owner UID, GID, and POSIX mode bits.
-- Update on-disk formats (initrd builder, ramfs, ext2 if present) to store metadata.
-- Modify `open`, `stat`, directory iteration, and file creation to respect default umask and permissions.
-- Update build tooling (`make userland`) to embed ownership metadata when packaging binaries.
+- Extend VFS/driver metadata to carry real owner/group values and supported mode bits, including through `stat()` and descriptor-based operations.
+- Define ownership at creation, group inheritance, directory search permissions, and kernel application of `umask`.
+- Specify devfs/procfs ownership and visibility, plus in-memory ownership for tmpfs and IPC objects.
+- Select a persistent storage strategy before placing account databases or private home directories on disk.
 
-**Deliverables**
-- Revised VFS and drivers with permission-aware operations.
-- Migration tools/scripts for existing filesystem images.
-- Updated docs detailing filesystem format changes.
+FAT32 has no native Unix UID/GID or full mode storage. Choose and document one of these approaches:
 
-**Risks / Open Questions**
-- Backward compatibility with existing disk images; may need conversion step.
-- Ensuring boot-critical binaries remain readable/executable for root-only startup sequence.
+1. Use fixed owner/group/mode policy for FAT32 mounts and a filesystem with persistent POSIX metadata for private data, such as a future writable ext2 implementation.
+2. Design protected auxiliary metadata, including synchronization with file creation, rename, deletion, and recovery. This has its own persistence and consistency costs.
 
-### Phase 4: Authentication & Session Management
-
-- Introduce `/etc/passwd`-style credential store (hashed passwords, shell path, uid/gid).
-- Implement password hashing (likely SHA-256 or bcrypt-lite) and secure comparison.
-- Create `login` program that authenticates and spawns user shell with correct credentials via new `setuid` semantics.
-- Update init to launch a login manager on the system console (and optionally serial).
+A mount-wide policy alone cannot represent different owners for individual home directories on the same FAT32 volume. Existing FAT32 `chmod` support must not be presented as that capability. Ext2 is a candidate, not a prerequisite for designing credentials or for in-memory tests; read-only ext2 would not satisfy writable account/home storage requirements.
 
 **Deliverables**
-- Credential file format and parser in userland.
-- `login` utility and supporting libc helpers.
-- Adjusted init sequence to require login for interactive sessions.
 
-**Risks / Open Questions**
-- Secure storage for password hashes on read-only initrd (may require writable filesystem or overlay).
-- Handling headless/embedded workflows where auto-login is desired.
+- A filesystem support matrix, persistence policy, and image packaging/migration plan.
+- Reboot tests for ownership and permissions on the selected persistent backend; tmpfs metadata is intentionally volatile.
+- Consistent handling of unsupported ownership/mode operations.
 
-### Phase 5: Userland & Tooling Updates
+### Phase 3: Permission Enforcement and Isolation
 
-- Update core apps (`ls`, `cat`, `cp`, shell) to display/heed ownership and mode information.
-- Add utilities: `id`, `whoami`, `su`, `passwd` (if feasible).
-- Ensure shell builtins respect permission failures and propagate exit codes.
-- Provide admin scripts or documentation to add new users/groups offline.
-
-**Deliverables**
-- Enhanced user utilities with permission awareness.
-- Support scripts for managing `/etc/passwd` and filesystem ownership.
-- Manpages or README updates describing new commands and workflow.
-
-**Risks / Open Questions**
-- Complexity of `su`/`sudo` semantics; might postpone to later milestone.
-- Coordination with existing build/test infrastructure when new binaries appear.
-
-### Phase 6: Hardening & Observability
-
-- Evaluate kernel privilege boundaries: restrict direct hardware IO, device nodes, and syscalls to root.
-- Add auditing hooks or logs for failed authentication attempts and permission denials (at least debug builds).
-- Consider per-user resource limits (file descriptors, processes) for stability.
-- Review attack surface of new syscalls and parsers.
+- Enforce authorization in shared kernel/VFS paths, including parent-directory search/create/delete rules, file reads/writes/exec, truncation, mode changes, and future ownership changes.
+- Define descriptor behavior across credential changes, fork/dup/exec, and existing open handles. Review inherited descriptors before launching an unprivileged program; pathname checks alone do not constrain already-open resources.
+- Apply caller/target policy to signals and process information. Cover IPC/shared memory and device access, including raw disk/network/framebuffer interfaces.
+- Gate administrative operations such as network configuration, clock changes, shutdown, and future mount operations. Preserve ordinary socket use according to the selected policy.
+- Review address-space isolation, user-copy paths, mappings, and hardware access for cross-user exposure, building on existing memory protections rather than assuming UID fields create isolation.
+- Specify ABI-compatible errors: authorization failures use the appropriate `EACCES`/`EPERM`; `ENOTTY` describes an inappropriate ioctl, not a generic lack of permission.
+- Define shared writable-directory rules, including sticky-bit behavior if `/tmp` is shared, and safe defaults for filesystems that cannot represent the requested policy.
 
 **Deliverables**
-- Hardened permission matrix and documented policy.
-- Debug logging or tracing for enforcement decisions.
-- Optional rate limiting for authentication attempts.
 
-**Risks / Open Questions**
-- Logging in kernel needs buffer management; ensure it does not destabilise low-memory scenarios.
-- Resource limits may require scheduler/memory manager enhancements.
+- An operation-by-identity permission matrix, enforced in the kernel rather than relying on cooperative applications.
+- Host and native tests for two unprivileged identities and an administrator, covering both allowed and denied operations.
+- No authenticated multi-user release before these checks cover the exposed interfaces. Isolation is a prerequisite for login, not a final optional hardening pass.
+
+### Phase 4: Accounts, Authentication, and Session Launch
+
+- Define local account/group lookup and separate public account metadata from protected password hashes, for example `/etc/passwd`, `/etc/group`, and `/etc/shadow`.
+- Use an established password-hashing implementation with unique salts and configurable cost. Evaluate Argon2id or an appropriate established alternative against the available runtime and memory budget; do not use plain SHA-256 or a custom reduced bcrypt implementation. See [OWASP password storage guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
+- Consume trustworthy randomness for salt generation from [#139 — CSPRNG/getrandom](https://github.com/pbalduino/menios/issues/139), or document a trusted offline provisioning mechanism. Failure to obtain suitable randomness must not create predictable credentials.
+- Implement `login` in userland. After successful authentication, establish the intended terminal/session, groups and IDs, drop privileges, set a controlled environment and home directory, and exec the selected shell. Abort on any failed transition.
+- Add bounded parsing, protected credential updates, secret handling, and authentication retry limits without logging passwords or hashes.
+- Integrate login with init's configuration. Keep explicit single-user/autologin deployment options; do not implicitly require passwords for every existing development boot.
+
+**Deliverables**
+
+- A local console login/logout path and protected persistent account storage.
+- Correct restoration/release of terminal state and session resources after normal exit, suspension where supported, or failure.
+- A separate decision for remote authentication and encrypted transport; a local login milestone does not require Telnet or SSH.
+
+### Phase 5: Userland and Administration
+
+- Add account/group lookup interfaces and basic tools such as `id`, `whoami`, `passwd`, and ownership administration for the supported privilege model.
+- Update existing tools to display ownership and report kernel permission failures. File access decisions must remain in the kernel.
+- Define home directory creation, shell selection, default modes, and an initial offline administrative workflow. An unprivileged `passwd` needs an explicitly designed privileged update mechanism; do not add implicit privilege escalation.
+- Document recovery access, account provisioning, and migration of existing images. Preserve boot-critical files and configuration permissions.
+
+**Deliverables**
+
+- Usable account provisioning and maintenance, libc interfaces, and user documentation.
+- Integration tests for command exit codes, file ownership display, home isolation, and rejected account changes.
+
+### Phase 6: Resource Limits and Operational Follow-ups
+
+- Define baseline global/per-account bounds for process, descriptor, and memory consumption, with accounting across fork and shared resources. Do not treat a libc allocator cap as a kernel resource limit.
+- Add bounded diagnostics for authentication and authorization failures without exposing secrets or private process data.
+- Assess quotas, audit retention, richer administrative delegation, and advanced authentication only after the initial model is validated.
+
+**Deliverables**
+
+- Documented resource limits and remaining availability limitations, with exhaustion/recovery tests for the chosen scope.
+- Follow-up issues for optional features; mandatory access checks from Phase 3 must already be complete.
 
 ## Testing Strategy
 
-- Expand Unity host tests in `test/` to cover credential propagation, syscall enforcement, filesystem permission cases, and login parsing.
-- Add kernel-side integration smoke tests executed via QEMU (scriptable `make run` scenarios).
-- Create golden disk images or initrd snapshots with sample users to validate migration steps.
-- Integrate `make test` and `make check` gating into CI to catch permission regressions early.
-
-## Documentation & Developer Enablement
-
-- Update `docs/` with how-to guides on adding users, managing permissions, and debugging credential issues.
-- Refresh `MILESTONES.md` with the phased plan and target releases.
-- Record code structure changes in architecture notes (`docs/architecture/`).
-- Ensure `tasks.json` maps issues to the phases described here.
+- Reuse the host tests under `test/` and the project's `make test`/focused targets. Add tests for credentials, filesystem metadata, authorization, and account parsing when those components are implemented.
+- Validate fork/exec inheritance, failed privilege drops, group changes, invalid inputs, and cleanup on all error paths.
+- Exercise path and descriptor access, directory traversal, shared temporary directories, signal delivery, IPC, procfs visibility, and privileged devices with separate identities.
+- Use isolated QEMU images to test ownership persistence, login/logout, incorrect credentials, provisioning failures, and simultaneous sessions if included in the milestone.
+- Preserve existing single-user boot, Mosh/moe behavior, redirection, pipes, network tools, and tests. Remote-editor support requires its own validation.
+- Treat host tests as component evidence, not proof of native isolation. Record the tested configuration and limits with each delivery.
 
 ## Suggested Milestone Ordering
 
-1. Credential infrastructure + syscall scaffolding (Phases 1-2).
-2. Filesystem metadata and toolchain support (Phase 3).
-3. Authentication path and userland adjustments (Phases 4-5).
-4. Hardening, observability, and stretch goals (Phase 6).
+1. Agree on the credential model and filesystem policy; implement credential lifecycle and test metadata in memory.
+2. Implement the chosen persistent ownership backend and kernel authorization together, including device/process/IPC boundaries.
+3. Integrate terminal/session foundations as needed for the selected login interface. These can also advance independently for single-user consumers.
+4. Deliver local login and account tools only after authorization, storage protection, and password provisioning are validated.
+5. Expand resource controls, simultaneous sessions, and remote access according to actual requirements.
 
-Each milestone should land with dedicated tests, doc updates, and a stabilization window before stacking the next phase.
+Each milestone should have bounded acceptance criteria, tests, and documentation. No dates or new implementation issues are assigned by this roadmap update.
 
-## Open Decisions
+## Related Issues and Completed Foundations
 
-- Password hashing algorithm choice and availability within current libc.
-- Whether to support multiple concurrent consoles/sessions in the first release.
-- Strategy for migrating legacy disk images (scripted conversion vs. rebuild).
-- How to expose administrative tasks (shell commands vs. config files vs. GUI later).
+| Reference | Role and status |
+| --- | --- |
+| #65, #189, #181 | Existing VFS, FAT32 writing, and tmpfs foundations. They do not establish per-user authorization. |
+| #365, #366, #367, #317 | Completed mode, pseudo-filesystem metadata, FAT32 metadata, and timestamp work. FAT32 remains limited by its native format; tmpfs data remains volatile. |
+| [#232](https://github.com/pbalduino/menios/issues/232#issuecomment-7552784194) | Closed as **not planned** on 2026-12-09. The useful chmod/fchmod subset exists; chown, ownership enforcement, and the broader proposal were not delivered. Create or rescope follow-ups only when multi-user work is explicitly prioritized. |
+| [#227](https://github.com/pbalduino/menios/issues/227) | Future ext2 support, one possible persistent metadata backend. Not a blanket dependency for all phases. |
+| [#169](https://github.com/pbalduino/menios/issues/169), [#336](https://github.com/pbalduino/menios/issues/336), [#462](https://github.com/pbalduino/menios/issues/462) | TTY, termios, and device readiness work shared with single-user applications. PTY/session scope must be made explicit when planned. |
+| [#139](https://github.com/pbalduino/menios/issues/139) | Future trustworthy randomness for in-system credential provisioning; also serves unrelated cryptographic consumers. |
 
-## Candidate Steps After Reprioritization
+Older issue examples and file paths are design history, not implementation specifications. Reconcile dependencies and acceptance criteria against the code before starting each phase.
 
-These steps are deferred and have no scheduled start. Completed foundation work is retained below for reference.
+## Open Decisions After Reprioritization
 
-1. Audit `src/` and `include/` to document current task structures and syscall table.
-2. Draft RFC detailing credential struct changes and enforcement policies; review with kernel maintainers.
-3. Spike a prototype branch adding dummy UID fields to quantify impact on context switch/scheduler.
-4. Inventory filesystem formats and builder scripts to scope metadata migration effort.
-5. ✅ **Complete FAT32 metadata work** (#367) - **DONE!**
-6. ✅ **Add chmod support to FAT32** (#365) - **DONE!**
-7. ✅ **Add utime support to FAT32** (#317) - **DONE!**
-8. ✅ **Add pseudo-fs metadata support** (#366) - **DONE!**
-9. **Add permission enforcement** to existing syscalls that already have metadata infrastructure
-
-If this initiative is reprioritized, resolve the open questions before implementation to reduce churn.
-
-## Related Issues & Current Work
-
-### Completed Foundation
-- ✅ **#65** - VFS layer (provides permission infrastructure)
-- ✅ **#189** - FAT32 write support (persistent storage available)
-- ✅ **#181** - tmpfs validation (in-memory filesystem working)
-- ✅ **#364** - Stubbed libc functions (stat family complete)
-- ✅ **#367** - Parse rich FAT32 metadata (**COMPLETE!** - enables chmod/utime on FAT32)
-
-### Active Metadata Work (Building Blocks for Multi-User)
-- ✅ **#365** - chmod/fchmod syscalls (tmpfs + FAT32 support landed)
-  - Read-only bit now mirrors POSIX write permissions across FAT32 and tmpfs
-- ✅ **#317** - utime syscall (tmpfs + FAT32 support landed)
-  - POSIX timestamps now persist across tmpfs and FAT32
-- ✅ **#366** - Pseudo-fs metadata support (devfs/procfs consistency)
-  - `/dev`, `/proc`, and pipes now report stable metadata (type, perms, timestamps)
-
-### Deferred Multi-User Work
-- 📋 **#232** - Implement chmod and chown syscalls (comprehensive plan exists)
-  - Builds on #365 (chmod infrastructure now available)
-  - Adds chown/fchown/lchown for ownership changes
-  - Includes permission validation and utilities
-
-### Future Requirements
-- **Phase 1:** Task struct extensions (uid, gid, euid, egid fields)
-- **Phase 2:** Syscall surface (getuid, setuid, setgid, umask, etc.)
-- **Phase 3:** Filesystem integration (ownership stored on-disk)
-- **Phase 4:** Authentication (/etc/passwd, login program)
-- **Phase 5:** Userland utilities (id, whoami, su, passwd)
-- **Phase 6:** Hardening and auditing
-
-### Key Dependencies
-**Before starting Phase 1:**
-1. ✅ Complete #367 (FAT32 metadata foundation) - **DONE!**
-2. ✅ Complete #365 (chmod parity) - **DONE!**
-3. ✅ Complete #317 (utime on all filesystems) - **DONE!**
-4. ✅ Complete #366 (pseudo-fs consistency) - **DONE!**
-
-**These provide the filesystem metadata layer that multi-user support will build upon.**
+- Initial credential API subset, saved-ID rules, supplementary-group bounds, and administrative policy.
+- Persistent metadata backend, FAT32 mount policy, and disk-image migration strategy.
+- Supported terminal/session model and whether simultaneous logins are included initially.
+- Password-hashing library, resource budget, entropy/provisioning path, and credential-update mechanism.
+- Baseline resource limits, recovery workflow, and optional remote access scope.
 
 ---
 
-**Last Updated:** 2026-12-07
-**Status:** Deferred, nice to have. Previously completed metadata foundation work (#365/#366/#367/#317) is retained.
-**Timeline:** No target date. Credential and permission enforcement work requires explicit reprioritization.
+**Last Updated:** 2026-12-10
+**Status:** Deferred, nice to have. This update corrects the roadmap; it implements no credentials, authentication, permissions, or session features.
+**Timeline:** No target date. Implementation requires explicit reprioritization.
