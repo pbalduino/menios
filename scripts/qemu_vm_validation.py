@@ -83,11 +83,22 @@ def main():
                 cases = re.findall(r'VM_CASE (PASS|FAIL) ([a-z0-9-]+)', text)
                 for result, name in cases:
                     print(result, name, flush=True)
-                if not cases or any(result != 'PASS' for result, _ in cases) or 'VM_CHECK PASS failures=0' not in text:
+                for line in text.splitlines():
+                    if line.startswith(('VM_PAGES ', 'VM_BENCH ')):
+                        print(line, flush=True)
+                if any(result != 'PASS' for result, _ in cases) or 'VM_CHECK PASS failures=0' not in text:
                     raise AssertionError('VM regression failed; inspect serial.log')
+                names = [name for _, name in cases]
+                for required in ('stack-overflow-sigsegv', 'kernel-text-isolated', 'rapid-heap-growth-and-exit'):
+                    if required not in names:
+                        raise AssertionError(f'Missing VM regression: {required}')
+                if names.count('free-pages-after-waitpid') != 3 or names.count('concurrent-resident-heaps') != 3:
+                    raise AssertionError('Expected three measured heap batches')
                 faults = re.findall(r'User page fault at .*terminating pid=(\d+)', text)
-                if len(faults) != 5 or len(set(faults)) != 5:
-                    raise AssertionError('Expected one diagnostic for each of five fatal user faults')
+                if len(faults) != 7 or len(set(faults)) != 7:
+                    raise AssertionError('Expected one diagnostic for each of seven fatal user faults')
+                if not re.search(r'User page fault at 0xffffffff80000000 \(present=yes write=no\)', text):
+                    raise AssertionError('Expected a supervisor-page protection fault')
                 qmp('screendump', {'filename': str(out / 'screen.ppm')})
                 print(f'PASS native VM validation ({len(cases)} checks)', flush=True)
             finally:

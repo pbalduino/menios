@@ -7,6 +7,7 @@
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <signal.h>
+#include <time.h>
 
 #define PAGE 4096
 static volatile unsigned char bss[4 * PAGE];
@@ -69,8 +70,157 @@ static void file_case(const char* path) {
   check(munmap(p, PAGE + 17) == 0, "file-unmap");
   unlink(path);
 }
+// Keep each frame live and smaller than a guard page so growth reaches the guard.
+__attribute__((noinline)) static int consume_stack(unsigned depth) {
+  volatile unsigned char frame[2048];
+  frame[0] = (unsigned char)depth;
+  if(depth == 0) { return frame[0]; }
+  int result = consume_stack(depth - 1);
+  return result + frame[0];
+}
+
+static long free_pages(void) {
+  char buffer[256];
+  int fd = open("/proc/meminfo", O_RDONLY);
+  if(fd < 0) { return -1; }
+  ssize_t size = read(fd, buffer, sizeof(buffer) - 1);
+  close(fd);
+  if(size <= 0) { return -1; }
+  buffer[size] = 0;
+  const char prefix[] = "free_pages: ";
+  const char* field = strstr(buffer, prefix);
+  if(!field) { return -1; }
+  const char* value = field + sizeof(prefix) - 1;
+  char* end;
+  long pages = strtol(value, &end, 10);
+  return end != value && *end == '\n' ? pages : -1;
+}
+
+#define WORKER_BYTES (16 * 1024 * 1024)
+#define WORKERS 2
+
+static int heap_worker(unsigned seed, int ready, int release) {
+  unsigned char* heap = malloc(WORKER_BYTES);
+  if(!heap) { return 1; }
+  for(size_t i = 0; i < WORKER_BYTES; i += PAGE) {
+    heap[i] = (unsigned char)(seed + i / PAGE);
+  }
+
+  char token = 'R';
+  if(write(ready, &token, 1) != 1) { return 1; }
+  close(ready);
+  if(read(release, &token, 1) != 0) { return 1; }
+  for(size_t i = 0; i < WORKER_BYTES; i += PAGE) {
+    if(heap[i] != (unsigned char)(seed + i / PAGE)) { return 1; }
+  }
+  // Leave the live allocation to process teardown.
+  return 0;
+}
+
+static int heap_batch(long* after) {
+  *after = -1;
+  long before = free_pages();
+  if(before < 0) { return 0; }
+  int ready[2], release[2];
+  if(pipe(ready) < 0) { return 0; }
+  if(pipe(release) < 0) {
+    close(ready[0]);
+    close(ready[1]);
+    return 0;
+  }
+  pid_t children[WORKERS];
+  unsigned started = 0;
+  for(; started < WORKERS; started++) {
+    pid_t pid = fork();
+    if(pid < 0) { break; }
+    if(pid == 0) {
+      close(ready[0]);
+      close(release[1]);
+      _exit(heap_worker(started + 1, ready[1], release[0]));
+    }
+    children[started] = pid;
+  }
+  close(ready[1]);
+  close(release[0]);
+  char token;
+  unsigned resident = 0;
+  while(resident < started && read(ready[0], &token, 1) == 1) { resident++; }
+  long loaded = free_pages();
+  close(ready[0]);
+  close(release[1]); // EOF releases all workers after the physical-page sample.
+  int ok = resident == WORKERS && loaded >= 0 &&
+           before - loaded >= (long)WORKERS * WORKER_BYTES / PAGE;
+  for(unsigned i = 0; i < started; i++) {
+    if(!wait_code(children[i], 0)) { ok = 0; }
+  }
+  *after = free_pages();
+  printf("VM_PAGES before=%ld resident=%ld after=%ld\n", before, loaded, *after);
+  return ok;
+}
+
+static int grow_heap_and_exit(void) {
+  pid_t pid = fork();
+  if(pid == 0) {
+    unsigned char* first = sbrk(PAGE);
+    if(first == (void*)-1) { _exit(1); }
+    first[0] = 0x59;
+    unsigned char* second = sbrk(PAGE);
+    if(second != first + PAGE) { _exit(1); }
+    second[0] = 0x60;
+    _exit(first[0] == 0x59 && second[0] == 0x60 ? 0 : 1);
+  }
+  return wait_code(pid, 0);
+}
+
+static void lifecycle_case(void) {
+  long after;
+  if(!heap_batch(&after)) {
+    check(0, "resident-heap-warmup");
+    return;
+  }
+  struct timespec start, finish;
+  int timed = clock_gettime(CLOCK_MONOTONIC, &start) == 0;
+  // Sample after the parent's reporting and clock code have also faulted in.
+  long baseline = free_pages();
+  for(unsigned batch = 0; batch < 3; batch++) {
+    check(heap_batch(&after), "concurrent-resident-heaps");
+    check(baseline > 0 && after == baseline, "free-pages-after-waitpid");
+  }
+  timed = timed && clock_gettime(CLOCK_MONOTONIC, &finish) == 0;
+  check(timed, "lifecycle-clock");
+  if(timed) {
+    long ms = (finish.tv_sec - start.tv_sec) * 1000 +
+              (finish.tv_nsec - start.tv_nsec) / 1000000;
+    printf("VM_BENCH workers=%u mib-per-worker=16 elapsed-ms=%ld\n", 3 * WORKERS, ms);
+  }
+
+  if(!grow_heap_and_exit()) {
+    check(0, "short-lived-child-warmup");
+    return;
+  }
+  baseline = free_pages();
+  for(unsigned cycle = 0; cycle < 24; cycle++) {
+    if(!grow_heap_and_exit()) {
+      check(0, "rapid-heap-growth-and-exit");
+      return;
+    }
+  }
+  after = free_pages();
+  printf("VM_PAGES rapid-before=%ld after=%ld\n", baseline, after);
+  check(baseline > 0 && after == baseline, "rapid-heap-growth-and-exit");
+}
 int main(void) {
   check(stack_probe(), "sparse-stack-growth");
+  pid_t overflow = fork();
+  if(overflow == 0) {
+    (void)consume_stack(1024);
+    _exit(99);
+  }
+  int status;
+  check(overflow > 0 && waitpid(overflow, &status, 0) == overflow &&
+        WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV, "stack-overflow-sigsegv");
+  // The x86-64 kernel text base from linker.ld is supervisor-only.
+  check(fault_case((unsigned char*)UINT64_C(0xffffffff80000000), 1), "kernel-text-isolated");
   check(bss[0] == 0 && bss[3 * PAGE] == 0, "elf-bss-zero");
   // Use an untouched ELF BSS page directly as a syscall output buffer.
   int zero = open("/dev/zero", O_RDONLY);
@@ -108,6 +258,7 @@ int main(void) {
   if(p != MAP_FAILED) { munmap(p, PAGE); }
   file_case("/tmp/vm-check");
   file_case("/home/vm-check");
+  lifecycle_case();
 done:
   printf("VM_CHECK %s failures=%d\n", failures ? "FAIL" : "PASS", failures);
   return failures ? 1 : 0;

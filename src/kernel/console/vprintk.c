@@ -408,8 +408,6 @@ static int vsprintk_internal(char* str, size_t capacity, const char* format, va_
       break;
     }
     case 'z': {
-      length = LEN_LONGLONG;
-      pos++;
       if(format[pos] == '\0') {
         break;
       }

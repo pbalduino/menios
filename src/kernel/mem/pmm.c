@@ -622,10 +622,7 @@ void set_page_row_free(uintptr_t physical_address) {
   size_t index = page_number / (sizeof(unsigned long) * 8);
   uint64_t previous = page_bitmap[index];
   if(previous != PAGE_FREE) {
-    size_t used = (size_t)__builtin_popcountll(previous);
-    if(used < 64) {
-      pmm_free_page_count += (64 - used);
-    }
+    pmm_free_page_count += (size_t)__builtin_popcountll(previous);
     page_bitmap[index] = PAGE_FREE;
   }
 }

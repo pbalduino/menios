@@ -364,8 +364,15 @@ void test_vprintk_WHEN_long_with_padding_SHOULD_format_correctly() {
     TEST_ASSERT_EQUAL_STRING("    0xabcd", buffer);
 }
 
+void test_size_modifier_preserves_following_fields(void) {
+  char buffer[80];
+  vprintk(buffer, "usable_pages: %zu\nfree_pages: %zu\n", (size_t)123, (size_t)45);
+  TEST_ASSERT_EQUAL_STRING("usable_pages: 123\nfree_pages: 45\n", buffer);
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_size_modifier_preserves_following_fields);
 
   RUN_TEST(test_vprintk_WHEN_no_percent_SHOULD_return_simple_text);
 

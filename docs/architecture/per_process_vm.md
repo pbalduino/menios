@@ -88,13 +88,23 @@ permissions independently restrict writes and execution.
 commit, fork/unmap ownership, guard overlap, ELF bounds, and allocation failure.
 The regular `make test` target includes these tests.
 
-For guest validation, build the image and the dedicated test payload, then run:
+Build the image and payload, run the host VM tests, and boot the QEMU suite with:
 
 ```sh
-make build vm-check-payload
-python3 scripts/qemu_vm_validation.py
+make check-vm
 ```
 
 The script installs the payload into a disposable image and checks real page
 faults, fork isolation, syscall buffers, guards, NX, readonly/PROT_NONE mappings,
-and private file snapshots on tmpfs and FAT32. The source image is preserved.
+and private file snapshots on tmpfs and FAT32. It also checks stack overflow and
+a supervisor-only kernel text mapping. To repeat on an existing image with one
+configured CPU, run `python3 scripts/qemu_vm_validation.py --cpus 1`.
+
+For issue #59, two children each write to every page of a 16 MiB heap allocation,
+then wait on a pipe. While both are alive, the parent reads `/proc/meminfo` and
+requires at least 8,192 fewer free physical pages. Each child verifies its own
+pattern and exits with the allocation still live. After a warm-up batch, each
+of three batches must restore the same free-page count after both waits. The
+suite also checks 24 short fork/grow-heap/exit/wait cycles against their own warmed baseline.
+`VM_PAGES` records each sample and `VM_BENCH` reports monotonic elapsed time for
+the three measured batches. Timing is informational.
