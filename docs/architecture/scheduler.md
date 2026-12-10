@@ -214,3 +214,11 @@ power-of-two alignment. Use `per_cpu_ptr` for an explicit logical CPU and
 `this_cpu_ptr` while pinned to the current CPU. The owner synchronizes access
 and teardown. The scheduler reserves one priority-queue array per discovered
 CPU and dispatches through the bootstrap CPU until AP scheduling is enabled.
+
+Secondary CPUs accept pinned, nonblocking kernel callbacks via
+`smp_call_submit`. Each AP owns a FIFO, a completed-call counter and a private
+stack. Submitting the first pending call sends a directed IPI. The AP runs
+callbacks outside the queue lock. Callers retain the request and argument
+until `smp_call_done` returns true. These callbacks can use IRQ-safe spinlocks
+and the physical frame allocator. The BSP scheduler owns blocking kernel
+threads and user processes.

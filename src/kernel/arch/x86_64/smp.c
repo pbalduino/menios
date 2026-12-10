@@ -9,6 +9,8 @@
 #include <kernel/msr.h>
 #include <kernel/serial.h>
 #include <kernel/smp.h>
+#include <kernel/smp_call.h>
+#include <errno.h>
 #include <kernel/tsc.h>
 
 static volatile struct limine_smp_request boot_mp = { .id = LIMINE_SMP_REQUEST };
@@ -44,6 +46,47 @@ void smp_ipi_received(void) {
   apic_send_eoi();
 }
 
+int smp_call_submit(size_t index, struct smp_call* call, void (*fn)(void*), void* argument) {
+  struct smp_cpu* cpu = smp_cpu_at(index);
+  if(!index || !call || !fn) { return -EINVAL; }
+  if(!cpu || __atomic_load_n(&cpu->state, __ATOMIC_ACQUIRE) != CPU_ONLINE) { return -ENODEV; }
+  if(__atomic_exchange_n(&call->busy, true, __ATOMIC_ACQ_REL)) { return -EBUSY; }
+  uint64_t flags = spinlock_lock_irqsave(&cpu->call_lock);
+  int result = 0;
+  if(!cpu->call_head && !send_ipi(cpu->apic_id)) {
+    result = -EIO;
+    __atomic_store_n(&call->busy, false, __ATOMIC_RELEASE);
+  } else {
+    call->function = fn;
+    call->argument = argument;
+    call->next = NULL;
+    if(cpu->call_tail) { cpu->call_tail->next = call; }
+    else { cpu->call_head = call; }
+    cpu->call_tail = call;
+  }
+  spinlock_unlock_irqrestore(&cpu->call_lock, flags);
+  return result;
+}
+
+static void dispatch_calls(struct smp_cpu* cpu) {
+  for(;;) {
+    spinlock_lock(&cpu->call_lock);
+    struct smp_call* call = cpu->call_head;
+    if(call) {
+      cpu->call_head = call->next;
+      if(!cpu->call_head) { cpu->call_tail = NULL; }
+    }
+    spinlock_unlock(&cpu->call_lock);
+    if(!call) {
+      asm volatile("sti; hlt; cli" ::: "memory");
+      continue;
+    }
+    call->function(call->argument);
+    __atomic_add_fetch(&cpu->calls_completed, 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&call->busy, false, __ATOMIC_RELEASE);
+  }
+}
+
 void smp_ap_idle(struct smp_cpu* cpu) {
   uintptr_t rsp;
   asm volatile("mov %%rsp, %0" : "=r"(rsp));
@@ -59,7 +102,7 @@ void smp_ap_idle(struct smp_cpu* cpu) {
     __atomic_compare_exchange_n(&cpu->state, &expected, CPU_ONLINE, false,
                                 __ATOMIC_RELEASE, __ATOMIC_RELAXED);
   }
-  for(;;) { asm volatile("sti; hlt; cli" ::: "memory"); }
+  dispatch_calls(cpu);
 }
 
 static void smp_ap_entry(struct limine_smp_info* info) {

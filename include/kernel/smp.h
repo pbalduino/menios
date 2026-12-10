@@ -1,6 +1,7 @@
 #ifndef MENIOS_KERNEL_SMP_H
 #define MENIOS_KERNEL_SMP_H
 
+#include <kernel/spinlock.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -15,6 +16,10 @@ struct smp_cpu {
   uintptr_t initial_rsp;
   void* local_gdt;
   uint64_t ipi_count;
+  spinlock_t call_lock;
+  struct smp_call* call_head;
+  struct smp_call* call_tail;
+  uint64_t calls_completed;
 };
 
 void smp_start_aps(void);
