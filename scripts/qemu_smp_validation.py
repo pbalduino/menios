@@ -8,7 +8,7 @@ import tempfile
 import time
 
 
-def check(image, count, out):
+def check(image, count, out, calls):
     serial = out / f'cpu-{count}.log'
     command = ['qemu-system-x86_64', '-machine', 'q35', '-smp', str(count), '-m', '512M',
                '-drive', f'file={image},format=raw,if=ide', '-snapshot', '-display', 'none',
@@ -35,6 +35,8 @@ def check(image, count, out):
         assert all(0 < int(top, 16) - int(rsp, 16) <= 16384 for _, _, rsp, top in online), online
         ipis = re.findall(r'SMP ipi cpu=(\d+) received=(\d+)', log)
         assert {cpu for cpu, n in ipis if int(n) == 1} == {r[0] for r in rows[1:]}, ipis
+        if calls:
+            assert f'SMP calls cpus={count} increments={count * 512} status=PASS' in log, serial
         print(f'PASS {count} vCPU(s): {serial}', flush=True)
     finally:
         if proc.poll() is None:
@@ -46,8 +48,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', type=Path, default=Path('menios.hdd'))
     parser.add_argument('--cpus', nargs='+', type=int, default=[1, 2, 4, 8])
+    parser.add_argument('--calls', action='store_true', help='check concurrent callbacks with TIMER_SELFTEST=1')
     args = parser.parse_args()
     out = Path(tempfile.mkdtemp(prefix='menios-smp-'))
     print(f'Artifacts: {out}', flush=True)
     for count in args.cpus:
-        check(args.image, count, out)
+        check(args.image, count, out, args.calls)

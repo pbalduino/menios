@@ -38,8 +38,73 @@ static int hold_mutex(void* unused) {
 }
 #endif
 
+#include <kernel/percpu.h>
+#include <kernel/pmm.h>
+#include <kernel/smp.h>
+#include <kernel/smp_call.h>
+
+#ifdef MENIOS_TIMER_SELFTEST
+struct smp_probe {
+  struct smp_call call;
+  size_t observed_cpu;
+  phys_addr_t frame;
+  uint64_t timestamp;
+};
+static spinlock_t probe_lock;
+static unsigned probe_counter;
+static void probe_cpu(void* argument) {
+  struct smp_probe* probe = argument;
+  probe->timestamp = read_tsc();
+  probe->observed_cpu = smp_current_index();
+  probe->frame = pmm_alloc_pages(1);
+  for(unsigned i = 0; i < 512; ++i) {
+    spinlock_lock(&probe_lock);
+    ++probe_counter;
+    spinlock_unlock(&probe_lock);
+  }
+}
+
+static void smp_test_calls(void) {
+  struct percpu* probes = percpu_alloc(sizeof(struct smp_probe), 64);
+  if(!probes) { serial_log("SMP selftest allocation failed"); return; }
+  uint64_t start = read_tsc();
+  bool passed = true;
+  size_t count = smp_cpu_count();
+  for(size_t i = 1; i < count; ++i) {
+    struct smp_probe* p = percpu_at(probes, i);
+    if(smp_call_submit(i, &p->call, probe_cpu, p)) { passed = false; }
+  }
+  probe_cpu(percpu_at(probes, 0));
+  for(size_t i = 1; i < count; ++i) {
+    struct smp_probe* p = percpu_at(probes, i);
+    while(!smp_call_done(&p->call)) {
+      if(read_tsc() - start > 2 * tsc_frequency_hz()) {
+        // A delayed call still owns its request and result buffer.
+        serial_log("SMP selftest remote call timeout");
+        return;
+      }
+      asm volatile("pause");
+    }
+  }
+  uint64_t end = read_tsc();
+  for(size_t i = 0; i < count; ++i) {
+    struct smp_probe* p = percpu_at(probes, i);
+    if(!p->frame || p->observed_cpu != i || p->timestamp < start || p->timestamp > end) { passed = false; }
+    for(size_t j = 0; j < i; ++j) {
+      struct smp_probe* other = percpu_at(probes, j);
+      if(p->frame == other->frame) { passed = false; }
+    }
+    if(p->frame) { pmm_free_pages(p->frame, 1); }
+  }
+  serial_printf("SMP calls cpus=%zu increments=%u status=%s\n", count, probe_counter,
+                passed && probe_counter == 512 * count ? "PASS" : "FAIL");
+  percpu_free(probes);
+}
+#endif
+
 void timer_selftest_start(void) {
 #ifdef MENIOS_TIMER_SELFTEST
+  smp_test_calls();
   if(kthread_create(&owner,"timer-owner",hold_mutex,NULL)) {
     serial_printf("TIMER_MUTEX failed to start owner\n");
   }

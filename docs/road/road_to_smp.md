@@ -343,3 +343,9 @@ The task table, active task pointer, sleeping list, signal delivery, syscall
 GS context and timer callbacks still assume BSP ownership. An interrupt mask
 only excludes local execution. General AP scheduling requires ownership or
 locking for these paths, plus remote TLB invalidation before frame reuse.
+
+With `make TIMER_SELFTEST=1 build`, run
+`python3 scripts/qemu_smp_validation.py --calls` to dispatch concurrent work
+on every CPU. The probe checks local identity, distinct live physical frames,
+a lock-protected counter and whether remote TSC readings fall within the BSP
+dispatch interval. Each boot prints its CPU count, total increments and result.
