@@ -925,7 +925,8 @@ void fb_console_size(unsigned short* rows, unsigned short* cols) {
 }
 
 #ifndef MENIOS_TEST_REAL_POLL
-void poll_notify(void) {}
+void poll_file_notify(file_t* file, short events) { (void)file; (void)events; }
+void poll_fd_closed(proc_info_p group, int fd, file_t* file) { (void)group; (void)fd; (void)file; }
 #endif
 void poll_tick(void) {}
 uint64_t poll_syscall(syscall_frame_t* frame) { return (frame->rax = -ENOSYS); }

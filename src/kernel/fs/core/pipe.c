@@ -19,6 +19,7 @@
 #define PIPE_BUFFER_SIZE 4096u
 
 typedef struct pipe_shared_t {
+  file_t *read_file, *write_file;
   kmutex_t   lock;
   kcondvar_t readable;
   kcondvar_t writable;
@@ -50,6 +51,7 @@ static inline struct timespec pipe_now(void) {
 }
 
 static void pipe_shared_init(pipe_shared_t* shared) {
+  shared->read_file = shared->write_file = NULL;
   kmutex_init(&shared->lock);
   kcondvar_init(&shared->readable);
   kcondvar_init(&shared->writable);
@@ -70,7 +72,7 @@ static void pipe_shared_write(pipe_shared_t* shared, const uint8_t* data, size_t
     shared->tail = (shared->tail + 1) % PIPE_BUFFER_SIZE;
   }
   shared->count += length;
-  poll_notify();
+  poll_file_notify(shared->read_file, POLLIN);
 }
 
 static size_t pipe_shared_read(pipe_shared_t* shared, uint8_t* buffer, size_t length) {
@@ -80,7 +82,7 @@ static size_t pipe_shared_read(pipe_shared_t* shared, uint8_t* buffer, size_t le
     shared->head = (shared->head + 1) % PIPE_BUFFER_SIZE;
     shared->count--;
   }
-  if(consumed) { poll_notify(); }
+  if(consumed) { poll_file_notify(shared->write_file, POLLOUT); }
   return consumed;
 }
 
@@ -219,7 +221,13 @@ static int pipe_close_impl(file_t* file) {
       kcondvar_broadcast(&shared->readable);
     }
   }
-  poll_notify();
+  if(endpoint->is_reader) {
+    shared->read_file = NULL;
+    poll_file_notify(shared->write_file, POLLERR);
+  } else {
+    shared->write_file = NULL;
+    poll_file_notify(shared->read_file, POLLIN | POLLHUP);
+  }
   shared->ctime = pipe_now();
   cleanup = (shared->readers == 0 && shared->writers == 0);
   kmutex_unlock(&shared->lock);
@@ -363,6 +371,8 @@ int pipe_create(file_t** read_end, file_t** write_end) {
     return -ENOMEM;
   }
 
+  shared->read_file = read_file;
+  shared->write_file = write_file;
   *read_end = read_file;
   *write_end = write_file;
   return 0;

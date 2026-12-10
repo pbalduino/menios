@@ -209,7 +209,13 @@ void socket_get_local(socket_endpoint_t* socket, struct sockaddr_in* local) {
 }
 void socket_notify(socket_endpoint_t* socket, unsigned events) {
   __atomic_add_fetch(&socket->generation, 1, __ATOMIC_RELEASE);
-  poll_notify();
+  short changes = 0;
+  if(events & SOCKET_EVENT_READ) { changes |= POLLIN; }
+  if(events & SOCKET_EVENT_WRITE) { changes |= POLLOUT; }
+  if(events & SOCKET_EVENT_HUP) { changes |= POLLHUP; }
+  if(events & SOCKET_EVENT_RDHUP) { changes |= POLLRDHUP; }
+  if(__atomic_load_n(&socket->error, __ATOMIC_ACQUIRE)) { changes |= POLLERR; }
+  poll_file_notify(socket->file, changes);
   if(socket->protocol->wake) { socket->protocol->wake(socket, events); }
 }
 int socket_queue_push(socket_endpoint_t* socket, const void* data, size_t length, const struct sockaddr_in* address) {

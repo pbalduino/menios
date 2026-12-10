@@ -1,10 +1,45 @@
 #include <poll.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <threads.h>
+
+struct poll_worker_args { int fd; atomic_int entered, done; };
+static void* poll_worker(void* arg) {
+  struct poll_worker_args* a = arg;
+  struct pollfd fd = {a->fd,POLLIN,0};
+  atomic_store(&a->entered,1);
+  int ok = poll(&fd,1,5000) == 1 && fd.revents == POLLIN;
+  atomic_store(&a->done,1);
+  return (void*)(intptr_t)ok;
+}
+static int poll_multi_waiter(void) {
+  int a[2], b[2];
+  if(pipe(a) || pipe(b)) { return 0; }
+  struct poll_worker_args args[3] = {{.fd=a[0]}, {.fd=a[0]}, {.fd=b[0]}};
+  pthread_t t[3];
+  for(int i=0; i<3; ++i) {
+    if(pthread_create(&t[i],NULL,poll_worker,&args[i])) { return 0; }
+    while(!atomic_load(&args[i].entered)) { thrd_yield(); }
+  }
+  if(write(a[1],"a",1) != 1) { return 0; }
+  int ok = 1;
+  for(int i=0; i<2; ++i) {
+    void* result;
+    if(pthread_join(t[i],&result) || !result) { ok=0; }
+  }
+  if(atomic_load(&args[2].done) || write(b[1],"b",1) != 1) { ok=0; }
+  void* result;
+  if(pthread_join(t[2],&result) || !result) { ok=0; }
+  close(a[0]); close(a[1]); close(b[0]); close(b[1]);
+  return ok;
+}
 static int poll_one(int fd, short events) {
   struct pollfd p={fd,events,0};
   int rc=poll(&p,1,5000);
   return rc==1 && (p.revents&(events|POLLHUP|POLLERR)) ? p.revents : -1;
 }
 static int poll_native(unsigned host_port) {
+  CHECK(poll_multi_waiter(),"distinct and shared poll subscriptions");
   CHECK(poll(NULL,0,0)==0,"poll empty immediate");
   struct timespec before,after; clock_gettime(CLOCK_MONOTONIC,&before);
   CHECK(poll(NULL,0,30)==0,"poll sleep"); clock_gettime(CLOCK_MONOTONIC,&after);

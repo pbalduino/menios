@@ -80,19 +80,28 @@ Callbacks run without the global poll lock held.
 Each call takes references to its original file objects and uses a bounded heap
 snapshot of the descriptor array. References are released on every return path.
 The descriptor number is rechecked on each scan; closing/reusing it does not redirect
-an in-progress call to a different object. Shared fork/dup descriptions keep their
-usual lifetime. The current kernel has no shared-file-table pthread execution;
-this is not a claim of concurrent-close semantics for a future thread subsystem.
+an in-progress call to a different object. Fork and dup retain file descriptions; threads share the descriptor table.
 
-Producers publish state and call poll_notify. A global generation is sampled before
-scanning; registration compares that generation under the same lock used by wakeup.
-A change between scanning and sleeping therefore causes a rescan instead of a lost
-wakeup. Stack wait nodes stay registered until completion and are unlinked before
-return. Signal delivery is deferred while the syscall owns these resources.
+Each nonnegative descriptor has a subscription on its pinned file before the
+first scan. Producers publish readiness and notify matching event interests.
+A close or replacement notifies the original process table and descriptor.
+A per-call generation catches changes during a scan. Notifications hold the
+poll lock and can mark a waiter runnable; scans call backends outside that
+lock. Cleanup unlinks every subscription before dropping references. The timer
+list handles only deadlines and signals. Initial allocation failure leaves no
+subscriptions. Unsupported devices retain the documented POLLERR fallback.
 
-This baseline wakes all registered poll callers on a readiness notification and
-rescans their bounded arrays. It sleeps between events; it does not periodically
-probe every descriptor. Targeted subscriptions and epoll scaling are future work.
+In the four-waiter/four-pipe host experiment, writing one byte to one pipe
+woke four waiters with the old global notification and one with file
+subscriptions. The other three need no rescan. Each awakened caller still
+checks its bounded array (at most 256 descriptors).
+
+A host microbenchmark issued 500,000 notifications to the same pipe with
+four registered waiters and ran each awakened waiter’s backend readiness
+check. The global implementation performed 2,000,000 rescans versus 500,000
+with subscriptions. Median process CPU time over five runs of the Linux
+x86-64 test binary was 25.6 ms and 17.2 ms respectively. This measures the
+notification and rescan loop with mocked scheduling and backend locks.
 
 ## Validation
 

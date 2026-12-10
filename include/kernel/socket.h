@@ -12,6 +12,8 @@
 #define SOCKET_STREAM_MAX 8192
 #define SOCKET_EVENT_READ 1
 #define SOCKET_EVENT_WRITE 2
+#define SOCKET_EVENT_HUP 4
+#define SOCKET_EVENT_RDHUP 8
 
 typedef struct socket_endpoint socket_endpoint_t;
 // Registry entries live for the kernel lifetime. Callbacks receive kernel memory.

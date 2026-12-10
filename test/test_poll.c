@@ -78,11 +78,11 @@ static bool race_ready;
 static short race_poll(file_t* file) {
   (void)file;
   if(race_ready) { return POLLIN; }
-  race_ready=true; poll_notify(); return 0;
+  race_ready=true; poll_file_notify(file,POLLIN); return 0;
 }
 static const file_ops_t race_ops={.poll=race_poll};
 static short signal_race_poll(file_t* file) {
-  (void)file; pending=true; poll_notify(); return 0;
+  (void)file; pending=true; poll_file_notify(file,POLLIN); return 0;
 }
 static const file_ops_t signal_race_ops={.poll=signal_race_poll};
 static void test_poll_registration_race_and_descriptor_close(void) {
@@ -133,8 +133,33 @@ static void test_poll_udp_empty_datagram_and_error(void) {
   endpoint(fd)->error=ENOBUFS; f.events=0;
   TEST_ASSERT_EQUAL_INT(1,poll_call(&f,1,0)); TEST_ASSERT_EQUAL_INT(POLLERR,f.revents);
 }
+static void count_change(void* value) { ++*(unsigned*)value; }
+static void test_targeted_wakes_and_descriptor_aliases(void) {
+  int pipes[4][2];
+  unsigned counts[5] = {0};
+  poll_subscription_t subs[5];
+  for(unsigned i=0; i<4; ++i) {
+    pair(pipes[i]);
+    subs[i] = (poll_subscription_t){.file=current->files[pipes[i][0]].file,.group=current,
+      .fd=pipes[i][0],.events=POLLIN,.context=&counts[i],.changed=count_change};
+    poll_subscribe(&subs[i]);
+  }
+  TEST_ASSERT_EQUAL_INT(1,file_write(current->files[pipes[0][1]].file,"x",1));
+  TEST_ASSERT_EQUAL_UINT(1,counts[0]);
+  TEST_ASSERT_EQUAL_UINT(0,counts[1]+counts[2]+counts[3]);
+  int alias = proc_file_dup(current,pipes[0][0],-1,false);
+  subs[4] = subs[0]; subs[4].fd=alias; subs[4].context=&counts[4]; poll_subscribe(&subs[4]);
+  proc_file_close(current,alias);
+  TEST_ASSERT_EQUAL_UINT(1,counts[4]);
+  TEST_ASSERT_EQUAL_UINT(1,counts[0]);
+  poll_file_notify(subs[0].file,POLLOUT);
+  TEST_ASSERT_EQUAL_UINT(1,counts[0]);
+  for(unsigned i=0; i<5; ++i) { poll_unsubscribe(&subs[i]); }
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_targeted_wakes_and_descriptor_aliases);
   RUN_TEST(test_poll_regular_files_and_unsupported_devices);
   RUN_TEST(test_poll_masks_pipes_and_eof);
   RUN_TEST(test_poll_wait_deadline_signal_and_validation);

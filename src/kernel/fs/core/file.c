@@ -341,6 +341,7 @@ file_t* file_create(const file_ops_t* ops, void* private_data, uint32_t mode) {
 
   handle->ops = ops;
   handle->private_data = private_data;
+  handle->subscriptions = NULL;
   handle->refcount = 1;
   handle->mode = mode;
   return handle;
@@ -742,7 +743,7 @@ int proc_file_close(struct proc_info_t* proc, int fd) {
   }
   proc->files[fd].file = NULL;
   proc->files[fd].flags = 0;
-  poll_notify();
+  poll_fd_closed(proc, fd, file);
   file_unref(file);
   if(current) {
     current->err_no = 0;
@@ -788,9 +789,7 @@ int proc_file_dup(struct proc_info_t* proc, int oldfd, int newfd, bool cloexec) 
     return target_fd;
   }
 
-  if(proc->files[target_fd].file != NULL) {
-    file_unref(proc->files[target_fd].file);
-  }
+  file_t* replaced = proc->files[target_fd].file;
 
   file_ref(file);
   proc->files[target_fd].file = file;
@@ -799,7 +798,10 @@ int proc_file_dup(struct proc_info_t* proc, int oldfd, int newfd, bool cloexec) 
     flags |= FD_FLAG_CLOEXEC;
   }
   proc->files[target_fd].flags = flags;
-  poll_notify();
+  if(replaced) {
+    poll_fd_closed(proc, target_fd, replaced);
+    file_unref(replaced);
+  }
 
   if(current) {
     current->err_no = 0;

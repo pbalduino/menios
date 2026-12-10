@@ -1,3 +1,4 @@
+#include <poll.h>
 #include <kernel/socket.h>
 #include <kernel/tcp.h>
 #include <kernel/ipv4.h>
@@ -23,6 +24,9 @@ static void tcp_socket_notify(void* context, unsigned events, int error) {
       socket_set_peer(socket, &peer);
     }
   }
+  short ready = state && state->endpoint ? net_tcp_ready_locked(state->endpoint) : 0;
+  if(ready & POLLHUP) { events |= SOCKET_EVENT_HUP; }
+  if(ready & POLLRDHUP) { events |= SOCKET_EVENT_RDHUP; }
   socket_notify(socket, events);
 }
 static int tcp_socket_create(socket_endpoint_t* socket) {
