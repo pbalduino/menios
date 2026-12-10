@@ -1246,7 +1246,20 @@ void proc_park_until(uint64_t deadline_us) {
     scheduler_sleep_enqueue(current);
   } else { current->state = PROC_STATE_WAITING; }
   proc_request_yield();
-  lapic_timer_deadline_us(1);
+}
+
+void proc_wait_parked(void) {
+  // Called with IRQs masked, after all backend locks have been released.
+  // Switch off the parked stack immediately. Only the actual deadline needs
+  // a timer interrupt, even when a virtual LAPIC has a large delivery delay.
+  while(current->state == PROC_STATE_WAITING || current->state == PROC_STATE_SLEEPING) {
+#ifdef MENIOS_HOST_TEST
+    interrupts_restore(1ull << 9);
+    (void)interrupts_save_disable();
+#else
+    proc_switch(NULL);
+#endif
+  }
 }
 
 void proc_request_block(void) {

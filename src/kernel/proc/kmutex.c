@@ -75,16 +75,7 @@ static int wait_locked(kmutex_t* m, bool timed, uint64_t ms, bool interruptible)
   while(!w.result && !(err = stop_waiting(&w, unix_time_us()))) {
     proc_park_until(deadline);
     spinlock_unlock(&m->lock);
-    // Check the predicate with IRQs masked. STI defers delivery until after HLT,
-    // so an expiry between the predicate and sleep cannot lose its wakeup.
-    while(current->state == PROC_STATE_WAITING || current->state == PROC_STATE_SLEEPING) {
-#ifdef MENIOS_HOST_TEST
-      interrupts_restore(1ull << 9);
-      (void)interrupts_save_disable();
-#else
-      asm volatile("sti; hlt; cli" ::: "memory");
-#endif
-    }
+    proc_wait_parked();
     spinlock_lock(&m->lock);
   }
   if(!w.result) { unlink_waiter(m, &w); proc_update_donations(); }

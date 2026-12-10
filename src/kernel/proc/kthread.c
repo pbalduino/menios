@@ -77,8 +77,7 @@ void ksleep(uint64_t milliseconds) {
   uint64_t flags = interrupts_save_disable();
   while((uint64_t)unix_time_us() < deadline) {
     proc_park_until(deadline);
-    do { __asm__ volatile("sti; hlt; cli" ::: "memory"); }
-    while(current->state == PROC_STATE_SLEEPING);
+    proc_wait_parked();
   }
   interrupts_restore(flags);
 }

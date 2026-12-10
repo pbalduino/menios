@@ -100,6 +100,7 @@ void proc_request_sleep(uint64_t duration_us) {
   (void)duration_us;
 }
 
+void proc_wait_parked(void) { current->state = PROC_STATE_RUNNING; }
 void proc_park_until(uint64_t deadline) { current->state = PROC_STATE_WAITING; proc_request_yield(); }
 void proc_request_block(void) {}
 

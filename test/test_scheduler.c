@@ -775,7 +775,7 @@ static void test_mutex_handoff_prefers_effective_priority_then_fifo(void) {
 }
 
 static void expire_mutex(void) {
-  TEST_ASSERT_EQUAL_UINT64(1, programmed_delay);
+  TEST_ASSERT_EQUAL_UINT64(2000, programmed_delay);
   test_us += 2000;
   scheduler_wake_sleepers(unix_time_us());
   TEST_ASSERT_NULL(first.wait_owner);

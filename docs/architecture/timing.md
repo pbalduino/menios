@@ -78,7 +78,9 @@ passed in both instruction-counted configurations and failed in both
 host-paced configurations. The 1 ms mutex error budget and the tighter #101
 latency targets remain open for host-paced execution.
 
-A contended kernel mutex checks the parked task state with interrupts masked
-and sleeps with the x86 `sti; hlt; cli` sequence. This keeps deadline delivery
-atomic with entering the halt and restores the caller's interrupt state on
-return. The serial timeout measurement includes scheduler dispatch latency.
+A contended kernel mutex publishes its deadline with interrupts masked,
+releases its internal spinlock and hands control directly to the scheduler.
+The scheduler saves its kernel stack and resumes it after handoff, timeout or
+interruption. A short timeout programs the LAPIC once for the deadline and
+avoids an additional virtual interrupt just to switch off the waiting stack.
+The serial measurement includes interrupt delivery and scheduler dispatch.

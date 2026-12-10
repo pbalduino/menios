@@ -304,6 +304,7 @@ void proc_request_sleep(uint64_t duration_us);
 uint64_t proc_cpu_time_us(bool whole_process);
 void proc_request_block(void);
 void proc_park_until(uint64_t deadline_us);
+void proc_wait_parked(void);
 void proc_mark_ready(proc_info_p proc);
 void proc_mark_stopped(proc_info_p proc, int signo);
 void proc_mark_continued(proc_info_p proc);
