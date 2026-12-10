@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
@@ -226,7 +227,32 @@ int futex_check(void);
 int pthread_check(void);
 int libc_threads_check(void);
 
+static long long cpu_ns(clockid_t id) {
+  struct timespec t;
+  return clock_gettime(id, &t) ? -1 : (long long)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+static void* clock_worker(void* unused) {
+  long long start = cpu_ns(CLOCK_THREAD_CPUTIME_ID);
+  if(start < 0) { return NULL; }
+  while(cpu_ns(CLOCK_THREAD_CPUTIME_ID) - start < 3000000) { __asm__ volatile("pause"); }
+  return (void*)1;
+}
+
+static int extended_clocks(void) {
+  struct timespec res;
+  long long process = cpu_ns(CLOCK_PROCESS_CPUTIME_ID);
+  pthread_t t;
+  void* result;
+  return process >= 0 && cpu_ns(CLOCK_MONOTONIC_RAW) >= 0 && cpu_ns(CLOCK_BOOTTIME) >= 0 &&
+         clock_getres(CLOCK_THREAD_CPUTIME_ID,&res) == 0 && res.tv_nsec > 0 &&
+         clock_getres(CLOCK_BOOTTIME,NULL) == 0 &&
+         !pthread_create(&t,NULL,clock_worker,NULL) && !pthread_join(t,&result) && result &&
+         cpu_ns(CLOCK_PROCESS_CPUTIME_ID) >= process + 3000000;
+}
+
 int main(void) {
+  check(extended_clocks(), "extended-clocks");
   check(stack_probe(), "sparse-stack-growth");
   pid_t overflow = fork();
   if(overflow == 0) {

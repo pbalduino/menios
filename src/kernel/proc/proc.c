@@ -536,6 +536,15 @@ static void proc_restore_fp(proc_info_p task) {
 #endif
 }
 
+uint64_t proc_cpu_time_us(bool whole_process) {
+  uint64_t flags = interrupts_save_disable();
+  uint64_t now = scheduler_now_us();
+  uint64_t live = last_exec && now > last_exec ? now - last_exec : 0;
+  uint64_t saved = whole_process ? proc_group(current)->process_cpu_us : current->exec_time;
+  interrupts_restore(flags);
+  return saved + live;
+}
+
 cpu_state_p proc_switch(cpu_state_p frame) {
   if(current == NULL) {
     current = &kernel_process_info;
@@ -549,6 +558,9 @@ cpu_state_p proc_switch(cpu_state_p frame) {
 
   uint64_t diff = now - last_exec;
   last_exec = now;
+  // Charge the outgoing slice even if its caller just marked itself blocked or finished.
+  current->exec_time += diff;
+  proc_group(current)->process_cpu_us += diff;
 
   if(current != NULL) {
     if(current->cpu_state != NULL) {
@@ -599,7 +611,6 @@ cpu_state_p proc_switch(cpu_state_p frame) {
   scheduler_actions = 0;
 
   if(current != NULL && current->state == PROC_STATE_RUNNING) {
-    current->exec_time += diff;
     if(diff < current->time_slice_remaining_us) {
       current->time_slice_remaining_us -= diff;
     } else {
@@ -818,6 +829,7 @@ void proc_create(proc_info_p proc, const char* name, void (*entrypoint)(void *),
   }
   proc->dispatch_count = 0;
   proc->exec_time = 0;
+  proc->process_cpu_us = 0;
   proc->last_dispatch_us = 0;
   proc->waitpid_target = -1;
   proc->waitpid_waiting = false;
@@ -1487,6 +1499,7 @@ static void proc_exec_stop_siblings(proc_info_p owner, proc_info_p caller, sysca
 // family links to it if another task was the leader before exec.
 static void proc_exec_promote(proc_info_p owner, proc_info_p caller) {
   if(owner == caller) { return; }
+  caller->process_cpu_us = owner->process_cpu_us;
   caller->parent = owner->parent;
   caller->sibling_next = owner->sibling_next;
   caller->first_child = owner->first_child;

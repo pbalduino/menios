@@ -190,3 +190,9 @@ nonblocking and independent of the current task. The registry uses a spinlock
 and each task owns its value array across context switches. Native cross-CPU
 validation depends on the SMP scheduler. SDK programs use ELF TLS and pthread
 keys independently of this kernel facility.
+
+`CLOCK_THREAD_CPUTIME_ID` includes the caller's live slice.
+`CLOCK_PROCESS_CPUTIME_ID` accumulates every thread's executed slices, including
+workers already joined or detached. Fork starts fresh accounting; exec preserves
+process CPU time. `CLOCK_MONOTONIC_RAW` and `CLOCK_BOOTTIME` currently share
+the TSC monotonic source. The kernel supports neither suspend nor NTP adjustment.

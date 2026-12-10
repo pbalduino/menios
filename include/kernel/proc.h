@@ -178,6 +178,7 @@ typedef struct proc_info_t {
   int          continue_status;
   int          err_no;
   uint64_t     exec_time;
+  uint64_t     process_cpu_us;
   char         name[32];
   proc_info_p  first_child;
   proc_info_p  sibling_next;
@@ -292,6 +293,7 @@ void scheduler_set_quantum(uint8_t priority, uint64_t quantum_us);
 uint64_t scheduler_get_quantum(uint8_t priority);
 void proc_request_yield(void);
 void proc_request_sleep(uint64_t duration_us);
+uint64_t proc_cpu_time_us(bool whole_process);
 void proc_request_block(void);
 void proc_park_mutex(uint64_t deadline_us);
 void proc_mark_ready(proc_info_p proc);

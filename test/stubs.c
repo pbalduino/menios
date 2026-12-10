@@ -802,6 +802,7 @@ int proc_exec_image(proc_info_p proc,
 }
 
 long proc_thread_create(uintptr_t entry, uintptr_t routine, uintptr_t arg, size_t size, bool detached) { return -ENOSYS; }
+uint64_t proc_cpu_time_us(bool whole) { return whole ? proc_group(current)->process_cpu_us : current->exec_time; }
 void proc_update_donations(void) {}
 long proc_thread_join(uint32_t tid, uintptr_t result, struct syscall_frame_t* frame) { return -ENOSYS; }
 long proc_thread_detach(uint32_t tid) { return -ENOSYS; }

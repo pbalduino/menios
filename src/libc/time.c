@@ -1082,13 +1082,6 @@ int clock_settime(clockid_t clk_id, const struct timespec* tp) {
 }
 
 int clock_getres(clockid_t clk_id, struct timespec* res) {
-  if(res == NULL) {
-#ifndef MENIOS_KERNEL
-    errno = EFAULT;
-#endif
-    return -1;
-  }
-
 #ifndef MENIOS_HOST_TEST
   long rc = __menios_syscall2(SYS_CLOCK_GETRES, (long)clk_id, (long)res);
   if(rc < 0) {

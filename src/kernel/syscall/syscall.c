@@ -2860,6 +2860,12 @@ static uint64_t syscall_clock_gettime_handler(syscall_frame_t* frame) {
       fill_timespec_from_us(&ts, now_us);
       break;
     }
+    case CLOCK_PROCESS_CPUTIME_ID:
+    case CLOCK_THREAD_CPUTIME_ID:
+      fill_timespec_from_us(&ts, proc_cpu_time_us(clk_id == CLOCK_PROCESS_CPUTIME_ID));
+      break;
+    case CLOCK_BOOTTIME:
+    case CLOCK_MONOTONIC_RAW:
     case CLOCK_MONOTONIC: {
       uint64_t ns = (uint64_t)ns_from_boot();
       fill_timespec_from_ns(&ts, ns);
@@ -2916,16 +2922,15 @@ static uint64_t syscall_clock_getres_handler(syscall_frame_t* frame) {
   clockid_t clk_id = (clockid_t)frame->rdi;
   struct timespec* user_res = (struct timespec*)frame->rsi;
 
-  if(user_res == NULL) {
-    frame->rax = (uint64_t)(-EFAULT);
-    return frame->rax;
-  }
-
   struct timespec ts;
 
   switch(clk_id) {
     case CLOCK_REALTIME:
     case CLOCK_MONOTONIC:
+    case CLOCK_MONOTONIC_RAW:
+    case CLOCK_BOOTTIME:
+    case CLOCK_PROCESS_CPUTIME_ID:
+    case CLOCK_THREAD_CPUTIME_ID:
       ts.tv_sec = 0;
       ts.tv_nsec = 1000; // 1 microsecond resolution
       break;
@@ -2934,7 +2939,7 @@ static uint64_t syscall_clock_getres_handler(syscall_frame_t* frame) {
       return frame->rax;
   }
 
-  if(!syscall_copy_to_user(user_res, &ts, sizeof(ts))) {
+  if(user_res && !syscall_copy_to_user(user_res, &ts, sizeof(ts))) {
     frame->rax = (uint64_t)(-EFAULT);
     return frame->rax;
   }
