@@ -329,3 +329,17 @@ APs enable maskable interrupts in their idle loop with the local timer masked.
 Vector 0xf1 receives directed IPIs and acknowledges the local controller. The
 boot smoke test requires one acknowledged interrupt per AP. Device IRQs still
 target the BSP while their handlers use BSP-owned scheduler state.
+
+### Shared-state audit
+
+Physical frame allocation holds an IRQ-saving spinlock from bitmap search
+through reservation. Release and accounting snapshots take the same lock.
+Firmware range initialization runs on the BSP before AP handoff. Page-table
+lookups use the executing CPU's CR3. Kernel heap growth can acquire the frame
+allocator lock while holding the heap lock. Frame bitmap operations must never
+allocate from the heap.
+
+The task table, active task pointer, sleeping list, signal delivery, syscall
+GS context and timer callbacks still assume BSP ownership. An interrupt mask
+only excludes local execution. General AP scheduling requires ownership or
+locking for these paths, plus remote TLB invalidation before frame reuse.

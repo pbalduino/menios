@@ -1,3 +1,5 @@
+#include <kernel/spinlock.h>
+#include <kernel/kernel.h>
 #include <boot/limine.h>
 
 #include <kernel/console.h>
@@ -14,7 +16,10 @@
 
 static uint64_t page_bitmap[PAGE_BITMAP_SIZE];
 static uintptr_t kernel_offset;
-static uintptr_t cr3_vaddr;
+static spinlock_t bitmap_lock;
+#ifndef MENIOS_KERNEL
+static uintptr_t test_root;
+#endif
 static phys_addr_t kernel_cr3_phys = 0;
 static size_t pmm_total_usable_pages = 0;
 static size_t pmm_free_page_count = 0;
@@ -56,10 +61,19 @@ static inline phys_addr_t page_base_address(uint64_t entry_field) {
   return (phys_addr_t)(entry_field << 12);
 }
 
+static uintptr_t active_root(void) {
+#ifdef MENIOS_KERNEL
+  return kernel_cr3_phys ? physical_to_virtual(read_cr3()) : 0;
+#else
+  return test_root;
+#endif
+}
+
 phys_addr_t virtual_to_physical(virt_addr_t virtual_address) {
   const phys_addr_t one_gig = (phys_addr_t)1 << 30;
   const phys_addr_t two_meg = (phys_addr_t)1 << 21;
 
+  uintptr_t cr3_vaddr = active_root();
   if(cr3_vaddr == 0) {
     if(kernel_offset && virtual_address >= kernel_offset) {
       return virtual_address - kernel_offset;
@@ -129,7 +143,7 @@ uintptr_t read_cr2() {
 #endif
 }
 
-void set_page_free(uintptr_t physical_address) {
+static void set_page_free(uintptr_t physical_address) {
   size_t page_number = physical_address / PAGE_SIZE;
   size_t index = page_number / (sizeof(uint64_t) * 8);
   size_t bit_position = page_number % (sizeof(uint64_t) * 8);
@@ -144,6 +158,7 @@ static bool mark_intermediate_user(virt_addr_t vaddr,
                                    page_directory_pointer_t** out_pdpt,
                                    page_directory_entry_t** out_pd_entry,
                                    page_table_entry_t** out_pt_entry) {
+  uintptr_t cr3_vaddr = active_root();
   if(cr3_vaddr == 0) {
     return false;
   }
@@ -604,7 +619,7 @@ phys_addr_t pmm_get_kernel_cr3(void) {
   return kernel_cr3_phys;
 }
 
-void set_page_used(uintptr_t physical_address) {
+static void set_page_used_locked(uintptr_t physical_address) {
   size_t page_number = physical_address / PAGE_SIZE;
   size_t index = page_number / (sizeof(uint64_t) * 8);
   size_t bit_position = page_number % (sizeof(uint64_t) * 8);
@@ -617,7 +632,24 @@ void set_page_used(uintptr_t physical_address) {
   }
 }
 
-void set_page_row_free(uintptr_t physical_address) {
+static uint64_t bitmap_acquire(void) {
+  uint64_t flags = interrupts_save_disable();
+  spinlock_lock(&bitmap_lock);
+  return flags;
+}
+
+static void bitmap_release(uint64_t flags) {
+  spinlock_unlock(&bitmap_lock);
+  interrupts_restore(flags);
+}
+
+void set_page_used(phys_addr_t address) {
+  uint64_t flags = bitmap_acquire();
+  set_page_used_locked(address);
+  bitmap_release(flags);
+}
+
+static void set_page_row_free(uintptr_t physical_address) {
   size_t page_number = physical_address / PAGE_SIZE;
   size_t index = page_number / (sizeof(unsigned long) * 8);
   uint64_t previous = page_bitmap[index];
@@ -687,7 +719,7 @@ static phys_addr_t pmm_alloc_internal(size_t page_count,
           }
 
           for(size_t page = 0; page < page_count; page++) {
-            set_page_used(base + (page * PAGE_SIZE));
+            set_page_used_locked(base + (page * PAGE_SIZE));
           }
 
           return base;
@@ -702,13 +734,16 @@ static phys_addr_t pmm_alloc_internal(size_t page_count,
 }
 
 phys_addr_t pmm_alloc_pages(size_t page_count) {
-  return pmm_alloc_internal(page_count, PAGE_SIZE, UINT64_MAX);
+  return pmm_alloc_aligned_pages(page_count, PAGE_SIZE, UINT64_MAX);
 }
 
 phys_addr_t pmm_alloc_aligned_pages(size_t page_count,
                                     size_t alignment,
                                     phys_addr_t max_phys_addr) {
-  return pmm_alloc_internal(page_count, alignment, max_phys_addr);
+  uint64_t flags = bitmap_acquire();
+  phys_addr_t result = pmm_alloc_internal(page_count, alignment, max_phys_addr);
+  bitmap_release(flags);
+  return result;
 }
 
 void pmm_free_pages(phys_addr_t base_address, size_t page_count) {
@@ -716,9 +751,11 @@ void pmm_free_pages(phys_addr_t base_address, size_t page_count) {
     return;
   }
 
+  uint64_t flags = bitmap_acquire();
   for(size_t page = 0; page < page_count; page++) {
     set_page_free(base_address + (page * PAGE_SIZE));
   }
+  bitmap_release(flags);
 }
 
 uint8_t get_page_status(uintptr_t physical_address) {
@@ -728,7 +765,10 @@ uint8_t get_page_status(uintptr_t physical_address) {
   size_t bit_position = page_number % (sizeof(uint64_t) * 8);
   
   serial_printf("get_page_status: %d - idx %d - pa %lx\n", __LINE__, index, physical_address);
-  return (page_bitmap[index] & (1UL << bit_position)) ? PAGE_USED : PAGE_FREE;
+  uint64_t flags = bitmap_acquire();
+  uint8_t result = (page_bitmap[index] & (1UL << bit_position)) ? PAGE_USED : PAGE_FREE;
+  bitmap_release(flags);
+  return result;
 }
 
 void bulk_page_bitmap_as_free(uint64_t base, uint64_t size) {
@@ -808,8 +848,10 @@ void pmm_get_stats(pmm_stats_t* stats) {
   if(stats == NULL) {
     return;
   }
+  uint64_t flags = bitmap_acquire();
   stats->usable_pages = pmm_total_usable_pages;
   stats->free_pages = pmm_free_page_count;
+  bitmap_release(flags);
 }
 
 void pmm_kernel_offset_initialize(void) {
@@ -830,16 +872,18 @@ virt_addr_t get_kernel_offset() {
 void pmm_page_bitmap_initialize(void) {
   logk("Initing page bitmap.\n");
   memsetl(&page_bitmap, PAGE_BITMAP_FULL, PAGE_BITMAP_SIZE);
+  pmm_free_page_count = 0;
 }
 
 uint64_t get_first_free_page() {
-  serial_printf("get_first_free_page\n");
+  uint64_t flags = bitmap_acquire();
 
   for(size_t p = 0; p < PAGE_BITMAP_SIZE; p++) {
     uint64_t page_row = page_bitmap[p];
     if(page_row != PAGE_BITMAP_FULL) {
       for(int b = 0; b < 64; b++) {
         if((page_row & (1UL << b)) == 0) {
+          bitmap_release(flags);
           serial_printf("get_first_free_page: first free page: %d - %lx - %lx - %lx\n", b, 
             p * PAGE_ROW_SIZE, 
             page_row, 
@@ -851,6 +895,7 @@ uint64_t get_first_free_page() {
     }
   }
 
+  bitmap_release(flags);
   serial_printf("get_first_free_page: no free page found\n");
 
   return 0L;
@@ -868,21 +913,20 @@ phys_addr_t read_cr3() {
 
 void pmm_cr3_initialize(void) {
   kernel_cr3_phys = read_cr3();
-  cr3_vaddr = physical_to_virtual(kernel_cr3_phys);
   clear_kernel_user_permissions(kernel_cr3_phys);
-  logk("CR3 is @ %p\n", cr3_vaddr);
+  logk("CR3 is @ %p\n", active_root());
 }
 
 void write_cr3(phys_addr_t value) {
 #ifdef __x86_64__
   asm volatile("mov %0, %%cr3" :: "r"(value) : "memory");
 #endif
-  cr3_vaddr = physical_to_virtual(value);
+
 }
 
-void pmm_set_pagetable_root(virt_addr_t root_vaddr) {
-  cr3_vaddr = root_vaddr;
-}
+#ifndef MENIOS_KERNEL
+void pmm_set_pagetable_root(virt_addr_t root_vaddr) { test_root = root_vaddr; }
+#endif
 
 void pml4_map(uintptr_t vaddr, pml4_map_t* map) {
   map->pml4 = (vaddr >> 39) & 0x1ff;
@@ -894,7 +938,7 @@ void pml4_map(uintptr_t vaddr, pml4_map_t* map) {
 
 uintptr_t get_first_free_virtual_address(uintptr_t offset) {
   serial_printf("get_first_free_virtual_address: offset: %lx\n", offset);
-  pml4_t* root = (pml4_t*)cr3_vaddr;
+  pml4_t* root = (pml4_t*)active_root();
 
   pml4_map_t map;
 

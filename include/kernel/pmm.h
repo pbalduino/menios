@@ -143,7 +143,9 @@ virt_addr_t physical_to_virtual(phys_addr_t physical_address);
 phys_addr_t virtual_to_physical(virt_addr_t virtual_address);
 
 void pmm_set_kernel_offset(virt_addr_t offset);
+#ifndef MENIOS_KERNEL
 void pmm_set_pagetable_root(virt_addr_t root_vaddr);
+#endif
 
 void set_page_used(phys_addr_t physical_address);
 phys_addr_t pmm_alloc_pages(size_t page_count);
