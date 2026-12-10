@@ -794,8 +794,10 @@ static void test_mutex_deadline_recursion_and_signal_cleanup(void) {
   TEST_ASSERT_EQUAL_INT(0, kmutex_lock(&m));
   TEST_ASSERT_EQUAL_INT(0, kmutex_unlock(&m));
   current = &first;
+  irq_enabled = false;
   restore_hook = expire_mutex;
   TEST_ASSERT_EQUAL_INT(-ETIMEDOUT, kmutex_lock_timeout(&m, 2));
+  TEST_ASSERT_FALSE(irq_enabled);
   first.signal_pending = 1;
   TEST_ASSERT_EQUAL_INT(-EINTR, kmutex_lock_interruptible(&m));
   TEST_ASSERT_NULL(first.wait_owner);

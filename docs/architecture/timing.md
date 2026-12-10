@@ -77,3 +77,8 @@ were 2.766–5.774 ms and 2.160–3.339 ms respectively. The strict regression
 passed in both instruction-counted configurations and failed in both
 host-paced configurations. The 1 ms mutex error budget and the tighter #101
 latency targets remain open for host-paced execution.
+
+A contended kernel mutex checks the parked task state with interrupts masked
+and sleeps with the x86 `sti; hlt; cli` sequence. This keeps deadline delivery
+atomic with entering the halt and restores the caller's interrupt state on
+return. The serial timeout measurement includes scheduler dispatch latency.

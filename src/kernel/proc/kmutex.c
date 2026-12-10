@@ -66,7 +66,7 @@ static void unlink_waiter(kmutex_t* m, kmutex_wait_node_t* w) {
   }
 }
 
-static int wait_locked(kmutex_t* m, uint64_t flags, bool timed, uint64_t ms, bool interruptible) {
+static int wait_locked(kmutex_t* m, bool timed, uint64_t ms, bool interruptible) {
   int err = 0;
   uint64_t now = unix_time_us();
   uint64_t deadline = !timed ? 0 : ms > (UINT64_MAX - now) / 1000 ? UINT64_MAX : now + ms * 1000;
@@ -75,13 +75,16 @@ static int wait_locked(kmutex_t* m, uint64_t flags, bool timed, uint64_t ms, boo
   while(!w.result && !(err = stop_waiting(&w, unix_time_us()))) {
     proc_park_until(deadline);
     spinlock_unlock(&m->lock);
-    interrupts_restore(flags);
-    enable_interrupts();
+    // Check the predicate with IRQs masked. STI defers delivery until after HLT,
+    // so an expiry between the predicate and sleep cannot lose its wakeup.
     while(current->state == PROC_STATE_WAITING || current->state == PROC_STATE_SLEEPING) {
-      __asm__ volatile("hlt");
+#ifdef MENIOS_HOST_TEST
+      interrupts_restore(1ull << 9);
+      (void)interrupts_save_disable();
+#else
+      asm volatile("sti; hlt; cli" ::: "memory");
+#endif
     }
-    // Restore the caller's original interrupt state when leaving this operation.
-    (void)interrupts_save_disable();
     spinlock_lock(&m->lock);
   }
   if(!w.result) { unlink_waiter(m, &w); proc_update_donations(); }
@@ -106,7 +109,7 @@ static int take(kmutex_t* m, bool try_only, bool timed, uint64_t ms, bool interr
   else if(proc_wait_cycle(current, m->owner)) { ++m->stats.deadlocks; err = EDEADLK; }
   else if(timed && !ms) { ++m->stats.timeouts; err = ETIMEDOUT; }
   else {
-    err = wait_locked(m, flags, timed, ms, interruptible);
+    err = wait_locked(m, timed, ms, interruptible);
   }
   spinlock_unlock(&m->lock);
   interrupts_restore(flags);
