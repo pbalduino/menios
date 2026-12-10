@@ -887,6 +887,9 @@ void syscall_initialize(void) {
   syscall_register(SYS_PPOLL, poll_syscall);
   syscall_register(SYS_SELECT, poll_syscall);
   syscall_register(SYS_PSELECT, poll_syscall);
+  syscall_register(SYS_EPOLL_CREATE1, epoll_syscall);
+  syscall_register(SYS_EPOLL_CTL, epoll_syscall);
+  syscall_register(SYS_EPOLL_WAIT, epoll_syscall);
   syscall_register(SYS_POLL, poll_syscall);
   syscall_register(SYS_READ, syscall_read_handler);
   syscall_register(SYS_WRITE, syscall_write_handler);
@@ -971,11 +974,11 @@ uint64_t syscall_dispatch(syscall_frame_t* frame) {
   if(current != NULL) {
     ++current->syscall_count;
     current->preserve_wait_result = number == SYS_SIGRETURN || number == SYS_POLL || number == SYS_PPOLL ||
-      number == SYS_SELECT || number == SYS_PSELECT;
+      number == SYS_SELECT || number == SYS_PSELECT || number == SYS_EPOLL_WAIT;
     current->cancel_point = number == SYS_THREAD_TESTCANCEL || number == SYS_THREAD_JOIN ||
       number == SYS_READ || number == SYS_WRITE || number == SYS_OPEN || number == SYS_CLOSE ||
       number == SYS_WAITPID || number == SYS_NANOSLEEP || number == SYS_POLL ||
-      number == SYS_PPOLL || number == SYS_SELECT || number == SYS_PSELECT ||
+      number == SYS_PPOLL || number == SYS_SELECT || number == SYS_PSELECT || number == SYS_EPOLL_WAIT ||
       number == SYS_SIGSUSPEND || number == SYS_SIGWAITINFO || number == SYS_CONNECT ||
       number == SYS_ACCEPT || number == SYS_RECVFROM || number == SYS_RECVMSG ||
       number == SYS_SENDTO || number == SYS_SENDMSG;

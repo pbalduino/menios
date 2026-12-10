@@ -262,5 +262,6 @@ int main(void) {
 
 #ifndef MENIOS_TEST_REAL_POLL
 void poll_file_notify(file_t* file, short events) { (void)file; (void)events; }
+void poll_file_final(file_t* file) { (void)file; }
 void poll_fd_closed(proc_info_p group, int fd, file_t* file) { (void)group; (void)fd; (void)file; }
 #endif

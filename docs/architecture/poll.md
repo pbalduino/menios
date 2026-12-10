@@ -139,3 +139,25 @@ The libc wrapper is included in test-socket's ABI tests. Native tests use dispos
 disks and cover forked pipe wakeups, buffer pressure, interrupted indefinite waits,
 killed-waiter cleanup and 128 KiB TCP streams. The e1000 run also checks a delayed
 independent host peer; the NIC-free run verifies loopback and timer wakeups.
+
+### Persistent interest sets
+
+`epoll_create1(EPOLL_CLOEXEC)` creates a descriptor with up to 64 watches.
+`epoll_create(size)` accepts a positive size hint. ADD keys a watch by the
+numeric descriptor and its open file description. Dup and fork retain the open
+file description. Final destruction detaches every associated interest before
+the backend releases its storage. Reusing a descriptor number starts a separate
+identity. Duplicating the epoll descriptor shares the instance and ready FIFO.
+
+ADD and MOD schedule an initial readiness check. Backend notifications enqueue
+affected watches and coalesce pending notifications. Wait queries only queued
+candidates, outside the subscription lock. Level-triggered watches return to
+the tail while ready. EPOLLET requires the caller to drain a nonblocking
+descriptor to EAGAIN and wait for the next notification. A new socket arrival
+can generate another notification while earlier data is still buffered.
+ERR and HUP are reported automatically. RDHUP requires explicit interest.
+
+The ABI supports IN, OUT, PRI, RDHUP and ET. Unsupported bits and nested epoll
+instances return EINVAL. DEL ignores its event pointer. Closing the descriptor
+used by a blocked waiter wakes it with EBADF. Signals interrupt the wait with
+EINTR. The maximum returned batch is 64 events, regardless of buffer capacity.

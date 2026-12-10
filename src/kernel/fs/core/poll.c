@@ -1,3 +1,4 @@
+#include "poll_internal.h"
 #include <kernel/poll.h>
 #include <kernel/spinlock.h>
 #include <kernel/file.h>
@@ -9,17 +10,10 @@
 #include <kernel/user_buffer.h>
 #include <errno.h>
 #include <sys/select.h>
+#include <sys/epoll.h>
 
 _Static_assert(sizeof(struct pollfd) == 8, "poll descriptor ABI");
-typedef struct poll_waiter {
-  struct poll_waiter* next;
-  proc_info_p proc;
-  uint64_t deadline;
-  uint64_t generation;
-  bool parked, done;
-  int result;
-} poll_waiter_t;
-static spinlock_t poll_lock;
+spinlock_t poll_lock;
 static poll_waiter_t* poll_waiters;
 
 static void poll_complete(poll_waiter_t* w, int result) {
@@ -36,12 +30,30 @@ void poll_subscribe(poll_subscription_t* s) {
   interrupts_restore(flags);
 }
 
-void poll_unsubscribe(poll_subscription_t* s) {
-  uint64_t flags = interrupts_save_disable();
-  spinlock_lock(&poll_lock);
+void poll_unsubscribe_locked(poll_subscription_t* s) {
   poll_subscription_t** link = &s->file->subscriptions;
   while(*link && *link != s) { link = &(*link)->next; }
   if(*link) { *link = s->next; }
+}
+
+void poll_unsubscribe(poll_subscription_t* s) {
+  uint64_t flags = interrupts_save_disable();
+  spinlock_lock(&poll_lock);
+  poll_unsubscribe_locked(s);
+  spinlock_unlock(&poll_lock);
+  interrupts_restore(flags);
+}
+
+void poll_file_final(file_t* file) {
+  uint64_t flags = interrupts_save_disable();
+  spinlock_lock(&poll_lock);
+  while(file->subscriptions) {
+    poll_subscription_t* sub = file->subscriptions;
+    file->subscriptions = sub->next;
+    // Temporary waiters pin the file. Only weak, persistent watches survive
+    // until final destruction and they detach without entering a backend.
+    if(sub->final) { sub->final(sub); }
+  }
   spinlock_unlock(&poll_lock);
   interrupts_restore(flags);
 }
@@ -67,7 +79,7 @@ void poll_fd_closed(proc_info_p group, int fd, file_t* file) {
   notify_subscribers(file, POLLNVAL, group, fd);
 }
 
-static void changed(void* context) {
+void poll_waiter_changed(void* context) {
   poll_waiter_t* w = context;
   ++w->generation;
   if(w->parked && !w->done) { poll_complete(w,0); }
@@ -83,7 +95,7 @@ void poll_tick(void) {
   }
   spinlock_unlock(&poll_lock); interrupts_restore(flags);
 }
-static uint64_t poll_sequence(poll_waiter_t* w) {
+uint64_t poll_sequence(poll_waiter_t* w) {
   uint64_t flags = interrupts_save_disable();
   spinlock_lock(&poll_lock);
   uint64_t gen = w->generation;
@@ -92,7 +104,7 @@ static uint64_t poll_sequence(poll_waiter_t* w) {
   return gen;
 }
 
-static int poll_wait(poll_waiter_t* w, uint64_t generation) {
+int poll_wait(poll_waiter_t* w, uint64_t generation) {
   uint64_t flags = interrupts_save_disable();
   spinlock_lock(&poll_lock);
   int rc = 0;
@@ -125,7 +137,8 @@ unlock:
   interrupts_restore(flags);
   return rc;
 }
-static short poll_file(file_t* file) {
+short poll_file(file_t* file) {
+  if(!file->ops) { return POLLERR; }
   if(file->ops->poll) { return file->ops->poll(file); }
   struct stat st;
   if(file->ops->stat && !file->ops->stat(file,&st) && (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode))) {
@@ -145,7 +158,7 @@ static int poll_descriptors(struct pollfd* fds, unsigned count, uint64_t deadlin
     for(unsigned i=0;i<count;i++) {
       if(fds[i].fd < 0) { continue; }
       subs[i] = (poll_subscription_t){.file=proc_file_get(current,fds[i].fd,NULL), .fd=fds[i].fd,
-        .group=proc_group(current), .events=fds[i].events, .changed=changed, .context=&waiter};
+        .group=proc_group(current), .events=fds[i].events, .changed=poll_waiter_changed, .context=&waiter};
       if(subs[i].file) { poll_subscribe(&subs[i]); }
     }
   }

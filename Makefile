@@ -80,6 +80,7 @@ LWIP_INCLUDES = -Ilib/lwip/src/include -Isrc/kernel/net/lwip
 
 KERNEL_SRC = $(LWIP_SOURCES) \
 	src/kernel/fs/core/poll.c \
+	src/kernel/fs/core/epoll.c \
 	src/kernel/acpi/acpi.c \
 	src/kernel/acpi/acpica.c \
 	src/kernel/acpi/uacpi_menios.c \

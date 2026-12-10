@@ -67,22 +67,24 @@ static void pipe_shared_init(pipe_shared_t* shared) {
 }
 
 static void pipe_shared_write(pipe_shared_t* shared, const uint8_t* data, size_t length) {
+  bool was_empty = shared->count == 0;
   for(size_t idx = 0; idx < length; idx++) {
     shared->buffer[shared->tail] = data[idx];
     shared->tail = (shared->tail + 1) % PIPE_BUFFER_SIZE;
   }
   shared->count += length;
-  poll_file_notify(shared->read_file, POLLIN);
+  if(was_empty && length) { poll_file_notify(shared->read_file, POLLIN); }
 }
 
 static size_t pipe_shared_read(pipe_shared_t* shared, uint8_t* buffer, size_t length) {
+  bool was_full = shared->count == PIPE_BUFFER_SIZE;
   size_t consumed = 0;
   while(consumed < length && shared->count > 0) {
     buffer[consumed++] = shared->buffer[shared->head];
     shared->head = (shared->head + 1) % PIPE_BUFFER_SIZE;
     shared->count--;
   }
-  if(consumed) { poll_file_notify(shared->write_file, POLLOUT); }
+  if(was_full && consumed) { poll_file_notify(shared->write_file, POLLOUT); }
   return consumed;
 }
 

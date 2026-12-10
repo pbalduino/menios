@@ -12,6 +12,7 @@ typedef struct poll_subscription {
   short events;
   void (*changed)(void*);
   void* context;
+  void (*final)(struct poll_subscription*);
 } poll_subscription_t;
 
 // Caller holds the file reference through detach. Notification callbacks may
@@ -20,6 +21,8 @@ void poll_subscribe(poll_subscription_t* sub);
 void poll_unsubscribe(poll_subscription_t* sub);
 void poll_file_notify(file_t* file, short events);
 void poll_fd_closed(struct proc_info_t* group, int fd, file_t* file);
+void poll_file_final(file_t* file);
 void poll_tick(void);
+uint64_t epoll_syscall(syscall_frame_t* frame);
 uint64_t poll_syscall(syscall_frame_t* frame);
 #endif

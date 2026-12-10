@@ -355,6 +355,7 @@ void file_ref(file_t* file) {
 }
 
 static void file_destroy(file_t* file) {
+  poll_file_final(file);
   if(file->ops && file->ops->close) {
     file->ops->close(file);
   }

@@ -1,3 +1,4 @@
+#include <sys/epoll.h>
 #include <poll.h>
 #include <sys/select.h>
 #include <pthread.h>
@@ -105,7 +106,41 @@ static int masked_wait_native(void) {
   close(pipefd[0]); close(pipefd[1]);
   return 0;
 }
+static void* epoll_worker(void* arg) {
+  struct poll_worker_args* a = arg;
+  struct epoll_event event;
+  atomic_store(&a->entered, 1);
+  int n = epoll_wait(a->fd, &event, 1, 3000);
+  return (void*)(intptr_t)(n == 1 && event.events == EPOLLIN && event.data.u64 == 77);
+}
+
+static int epoll_native(void) {
+  int ep = epoll_create1(EPOLL_CLOEXEC), p[2];
+  CHECK(ep >= 0 && !pipe(p), "epoll instance");
+  struct epoll_event event = {.events=EPOLLIN, .data.u64=77};
+  CHECK(!epoll_ctl(ep, EPOLL_CTL_ADD, p[0], &event), "epoll add");
+  pthread_t threads[2];
+  struct poll_worker_args args[2] = {{.fd=ep}, {.fd=ep}};
+  for(int i=0; i<2; ++i) {
+    CHECK(!pthread_create(&threads[i], NULL, epoll_worker, &args[i]), "epoll waiter");
+    while(!atomic_load(&args[i].entered)) { thrd_yield(); }
+  }
+  CHECK(write(p[1], "x", 1) == 1, "epoll publish");
+  for(int i=0; i<2; ++i) {
+    void* result;
+    CHECK(!pthread_join(threads[i], &result) && result, "epoll shared instance wake");
+  }
+  int alias = dup(p[0]);
+  CHECK(alias >= 0 && !close(p[0]), "epoll close registered descriptor");
+  CHECK(epoll_wait(ep, &event, 1, 0) == 1, "epoll alias lifetime");
+  close(alias); close(p[1]);
+  CHECK(epoll_wait(ep, &event, 1, 0) == 0, "epoll final close");
+  close(ep);
+  return 0;
+}
+
 static int poll_native(unsigned host_port) {
+  CHECK(!epoll_native(), "native epoll");
   CHECK(!masked_wait_native(),"native masked waits");
   CHECK(poll_multi_waiter(),"distinct and shared poll subscriptions");
   CHECK(poll(NULL,0,0)==0,"poll empty immediate");
@@ -156,6 +191,12 @@ static int poll_native(unsigned host_port) {
   CHECK(!bind(listener,(void*)&address,sizeof(address)) && !listen(listener,2),"poll TCP listen");
   int client=socket(AF_INET,SOCK_STREAM|SOCK_NONBLOCK,0); CHECK(client>=0,"poll TCP client");
   CHECK(connect(client,(void*)&address,sizeof(address))==-1 && errno==EINPROGRESS,"poll TCP connect");
+  int ep = epoll_create(1);
+  struct epoll_event connected = {.events=EPOLLOUT|EPOLLET, .data.fd=client};
+  CHECK(ep >= 0 && !epoll_ctl(ep,EPOLL_CTL_ADD,client,&connected) &&
+        epoll_wait(ep,&connected,1,5000)==1 && connected.events==EPOLLOUT &&
+        connected.data.fd==client, "epoll TCP completion");
+  close(ep);
   CHECK(poll_one(client,POLLOUT)==POLLOUT,"poll TCP completion");
   int error=-1; socklen_t length=sizeof(error);
   CHECK(!getsockopt(client,SOL_SOCKET,SO_ERROR,&error,&length) && !error,"poll connect SO_ERROR");

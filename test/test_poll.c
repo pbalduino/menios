@@ -2,6 +2,7 @@
 #include "test_tcp_socket.c"
 #include "../src/kernel/fs/core/pipe.c"
 #include "../src/kernel/fs/core/poll.c"
+#include "../src/kernel/fs/core/epoll.c"
 
 int kmutex_lock(kmutex_t* mutex) { mutex->owner=current; return 0; }
 int kmutex_unlock(kmutex_t* mutex) { mutex->owner=NULL; return 0; }
@@ -202,8 +203,71 @@ static void test_masked_waits_and_select_sets(void) {
   TEST_ASSERT_NULL(poll_waiters);
 }
 
+void* kcalloc(size_t count, size_t size) {
+  void* p = kmalloc(count * size);
+  if(p) { memset(p, 0, count * size); }
+  return p;
+}
+static int ep_test_wait(int ep, struct epoll_event* out, int ms) {
+  syscall_frame_t f = {.rax=SYS_EPOLL_WAIT,.rdi=ep,.rsi=(uintptr_t)out,.rdx=1,.r10=ms};
+  return (int)epoll_syscall(&f);
+}
+static void test_epoll_edges_aliases_and_levels(void) {
+  int p[2]; pair(p);
+  int ep = ep_create(EPOLL_CLOEXEC);
+  TEST_ASSERT_GREATER_OR_EQUAL_INT(0, ep);
+  TEST_ASSERT_EQUAL_UINT(FD_FLAG_CLOEXEC, current->files[ep].flags);
+  file_t* instance = current->files[ep].file;
+  struct epoll_event event = {.events=EPOLLIN|EPOLLET,.data.u64=12345}, out;
+  TEST_ASSERT_EQUAL_INT(-EINVAL, ep_ctl(instance, EPOLL_CTL_ADD, ep, &event));
+  TEST_ASSERT_EQUAL_INT(0, ep_ctl(instance, EPOLL_CTL_ADD, p[0], &event));
+  TEST_ASSERT_EQUAL_INT(-EEXIST, ep_ctl(instance, EPOLL_CTL_ADD, p[0], &event));
+  cycles=action=0;
+  TEST_ASSERT_EQUAL_INT(0, ep_test_wait(ep, &out, 1));
+  action=1; event_fd=p[1];
+  TEST_ASSERT_EQUAL_INT(1, ep_test_wait(ep, &out, -1));
+  TEST_ASSERT_EQUAL_UINT64(12345, out.data.u64);
+  TEST_ASSERT_EQUAL_UINT(EPOLLIN, out.events);
+  TEST_ASSERT_EQUAL_INT(1, file_write(current->files[p[1]].file, "y", 1));
+  TEST_ASSERT_EQUAL_INT(0, ep_test_wait(ep, &out, 0));
+  char bytes[2];
+  TEST_ASSERT_EQUAL_INT(2, file_read(current->files[p[0]].file, bytes, 2));
+  int alias = proc_file_dup(current, p[0], -1, false);
+  proc_file_close(current, p[0]);
+  TEST_ASSERT_EQUAL_INT(1, file_write(current->files[p[1]].file, "z", 1));
+  TEST_ASSERT_EQUAL_INT(1, ep_test_wait(ep, &out, 0));
+  proc_file_close(current, alias);
+  pair(p);
+  TEST_ASSERT_EQUAL_INT(-ENOENT, ep_ctl(instance, EPOLL_CTL_MOD, p[0], &event));
+  event.events = EPOLLOUT;
+  TEST_ASSERT_EQUAL_INT(0, ep_ctl(instance, EPOLL_CTL_ADD, p[1], &event));
+  TEST_ASSERT_EQUAL_INT(1, ep_test_wait(ep, &out, 0));
+  TEST_ASSERT_EQUAL_INT(1, ep_test_wait(ep, &out, 0));
+  TEST_ASSERT_EQUAL_INT(0, ep_ctl(instance, EPOLL_CTL_DEL, p[1], NULL));
+  action=2;
+  TEST_ASSERT_EQUAL_INT(-EINTR, ep_test_wait(ep, &out, -1)); pending=false;
+  event_fd=ep; action=3;
+  TEST_ASSERT_EQUAL_INT(-EBADF, ep_test_wait(ep, &out, -1));
+}
+
+static void test_epoll_bounds_and_allocation_rollback(void) {
+  fail_at=allocations+2;
+  TEST_ASSERT_EQUAL_INT(-ENOMEM, ep_create(0));
+  TEST_ASSERT_EQUAL_INT(0, live);
+  int ep=ep_create(0), p[2]; pair(p);
+  struct epoll_event event = {.events=EPOLLIN};
+  for(unsigned i=0; i<EPOLL_LIMIT; ++i) {
+    int fd=proc_file_dup(current,p[0],-1,false);
+    TEST_ASSERT_EQUAL_INT(0,ep_ctl(current->files[ep].file,EPOLL_CTL_ADD,fd,&event));
+  }
+  TEST_ASSERT_EQUAL_INT(-ENOSPC,ep_ctl(current->files[ep].file,EPOLL_CTL_ADD,p[0],&event));
+  TEST_ASSERT_EQUAL_INT(0,proc_file_close(current,ep));
+  TEST_ASSERT_NULL(current->files[p[0]].file->subscriptions);
+}
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_epoll_edges_aliases_and_levels);
+  RUN_TEST(test_epoll_bounds_and_allocation_rollback);
   RUN_TEST(test_masked_waits_and_select_sets);
   RUN_TEST(test_targeted_wakes_and_descriptor_aliases);
   RUN_TEST(test_poll_regular_files_and_unsupported_devices);

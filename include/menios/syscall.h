@@ -101,6 +101,9 @@ extern "C" {
 #define SYS_PPOLL 139
 #define SYS_PSELECT 140
 #define SYS_SELECT 141
+#define SYS_EPOLL_CREATE1 142
+#define SYS_EPOLL_CTL 143
+#define SYS_EPOLL_WAIT 144
 
 #ifdef __cplusplus
 }

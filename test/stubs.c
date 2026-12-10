@@ -926,9 +926,11 @@ void fb_console_size(unsigned short* rows, unsigned short* cols) {
 
 #ifndef MENIOS_TEST_REAL_POLL
 void poll_file_notify(file_t* file, short events) { (void)file; (void)events; }
+void poll_file_final(file_t* file) { (void)file; }
 void poll_fd_closed(proc_info_p group, int fd, file_t* file) { (void)group; (void)fd; (void)file; }
 #endif
 void poll_tick(void) {}
+uint64_t epoll_syscall(syscall_frame_t* frame) { return (frame->rax = -ENOSYS); }
 uint64_t poll_syscall(syscall_frame_t* frame) { return (frame->rax = -ENOSYS); }
 
 __attribute__((weak)) void lapic_timer_deadline_us(uint64_t delay_us) { (void)delay_us; }
