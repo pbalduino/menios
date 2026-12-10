@@ -246,3 +246,10 @@ their sleep and ready lists are empty. A retiring task publishes completion
 after switching off its stack, so a joiner can reclaim it. Use `kthread_yield`,
 `ksleep`, TLS and IRQ-safe locks in AP threads. User address spaces and blocking
 operations that use the process-wide wait lists are still scheduled on the BSP.
+
+For a native TLS regression, build with `TIMER_SELFTEST=1` and run
+`python3 scripts/qemu_smp_validation.py --calls`. A BSP thread and AP threads
+bind different values to the same key. A higher-priority AP task preempts a
+busy thread pinned to the same CPU. The tasks check their bindings after
+preemption, sleep and yield, and the joiner verifies all three destructors.
+The guest prints `SMP threads spinner=0 high=0 mobile=0 destructors=3 status=PASS`.
