@@ -48,11 +48,14 @@ static unsigned notify(struct futex_key key, unsigned count, struct futex_key* m
   for(size_t i = 0; i < PROC_MAX; ++i) {
     proc_info_p t = procs[i];
     struct futex_wait* wait = t ? t->futex_wait : NULL;
-    if(!wait || wait->woken || !same(wait->key, key)) { continue; }
+    // A timeout, signal or cancellation can dequeue a task before its
+    // suspended syscall has cleared the stack-backed registration.
+    if(!wait || wait->woken || !same(wait->key, key) ||
+       (t->state != PROC_STATE_SLEEPING && t->state != PROC_STATE_WAITING)) { continue; }
     if(woke < count) {
       wait->woken = true;
       t->wait_owner = NULL;
-      if(t->state == PROC_STATE_WAITING || t->state == PROC_STATE_SLEEPING) { proc_mark_ready(t); }
+      proc_mark_ready(t);
       ++woke;
     } else if(move && moved < limit && !t->wait_owner) {
       wait->key = *move;

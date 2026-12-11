@@ -103,3 +103,18 @@ and reports timings for comparison across runs.
 The host PMM test maps 64 pages from four workers in one address space.
 The workers share the intermediate page tables. It verifies every frame and
 checks that unmapping returns both leaf frames and empty tables to the pool.
+
+The BSP serializes futex word comparison, waiter publication, wake and exit
+with local IRQs masked. Each registration lives on the waiting task's kernel
+stack. A wake can claim a sleeping or blocked waiter only once. Cancellation,
+signals and timer expiry remove it from contention as soon as it becomes
+runnable. Syscall return clears the registration before delivering a handler
+or terminating the task. Join reserves its target until the caller releases
+the join link. Stack retirement follows the switch to a live stack and CR3.
+
+Run `make vm-check-payload` and `python3 scripts/qemu_vm_validation.py --cpus 2`.
+The futex lifetime case cancels a requeued waiter while a forked child checks
+and unmaps a private page, joins the waiter, and repeats. The heap cases
+compare free-frame counts before allocation and after waitpid. Console/TTY,
+keyboard, storage and network completion paths that wake BSP waiters continue
+to use BSP interrupt affinity.
