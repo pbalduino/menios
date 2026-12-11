@@ -172,11 +172,24 @@ arena entirely in userspace.
   points to the saved frame. `sigreturn` restores the interrupted stack pointer.
   [Stack layout](../diagrams/signal_stack_frame.png) · [AMD64 System V ABI, §3.2.2](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex)
 
+  The handler starts with the interrupted thread's mask plus `sa_mask`. The
+  kernel also blocks the delivered signal until the handler returns. With
+  `SA_NODEFER`, that signal can enter the handler again unless it is explicitly
+  in `sa_mask`. `SIGKILL` and `SIGSTOP` remain unblockable. Each nested delivery
+  saves its own return mask. [Signal action flags](https://man7.org/linux/man-pages/man2/sigaction.2.html)
+
   `make test` checks both layouts at every stack alignment modulo 16.
   `make check-vm` fills all 128 bytes in a leaf function and checks them after
   delivery and return for both handler types.
 - **`SYS_SIGPROCMASK` (68)** — `int sigprocmask(int how, const sigset_t *set, sigset_t *oldset);`
-  Adjusts or queries the calling process's signal mask.
+  Adjusts or queries the calling thread's signal mask.
+- **`SYS_SIGSUSPEND` (98)** — `int sigsuspend(const sigset_t *mask);`
+  Temporarily replaces the calling thread's mask while waiting. A handler
+  entered from `sigsuspend`, `ppoll` or `pselect` uses the temporary mask as
+  its base when one was supplied. On handler return, the thread recovers its
+  pre-wait mask. An interrupted `sigsuspend` returns `-1` with `errno = EINTR`.
+  `make check-vm` verifies ordinary and nested delivery, an already pending
+  signal, and a timer signal during suspension.
 
 ### Filesystem utilities
 

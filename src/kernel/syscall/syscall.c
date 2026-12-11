@@ -2466,44 +2466,16 @@ static uint64_t syscall_sigsuspend_handler(syscall_frame_t* frame) {
     return frame->rax;
   }
 
-  uint32_t new_mask = ((uint32_t)mask_value) & SIGNAL_ALLOWED_MASK;
-  new_mask &= ~(sigbit(SIGKILL) | sigbit(SIGSTOP));
-
-  uint32_t old_mask = caller->signal_blocked;
-  proc_signal_set_blocked(caller, new_mask);
-
-  caller->signal_sigsuspend_active = true;
-  caller->signal_sigsuspend_oldmask = old_mask;
-
-  uint64_t flags;
-  __asm__ volatile("pushfq; pop %0" : "=r"(flags));
-  bool interrupts_were_enabled = (flags & (1ull << 9)) != 0;
-  disable_interrupts();
-
-  if(proc_signal_has_unblocked(caller)) {
-    if(interrupts_were_enabled) {
-      enable_interrupts();
-    }
-    goto sigsuspend_restore;
+  uint64_t flags = interrupts_save_disable();
+  caller->masked_wait_oldmask = caller->signal_blocked;
+  proc_signal_set_blocked(caller, mask_value);
+  while(!proc_signal_has_unblocked(caller)) {
+    proc_park_until(0);
+    proc_wait_parked();
   }
-
-  caller->state = PROC_STATE_WAITING;
-  proc_request_block();
-
-  if(interrupts_were_enabled) {
-    enable_interrupts();
-  }
-
-  do {
-    frame = (syscall_frame_t*)proc_switch((cpu_state_p)frame);
-  } while(current != caller);
-
-  caller->state = PROC_STATE_RUNNING;
-
-sigsuspend_restore:
-  proc_signal_set_blocked(caller, caller->signal_sigsuspend_oldmask);
-  caller->signal_sigsuspend_active = false;
-  caller->signal_sigsuspend_oldmask = 0;
+  // Delivery uses the temporary mask. sigreturn restores the pre-wait mask.
+  caller->masked_wait_interrupted = true;
+  interrupts_restore(flags);
 
   caller->err_no = EINTR;
   frame->rax = (uint64_t)(-EINTR);

@@ -140,6 +140,7 @@ static void check_handler_stack(bool with_info, size_t offset) {
   uintptr_t top = (uintptr_t)storage + sizeof(storage) - offset;
   cpu_state_t frame = {.rsp=top, .rip=0x1234};
   current = &proc;
+  proc_signal_state_initialize(&proc);
   proc.pid = 42;
   struct sigaction action = {.sa_handler=(sighandler_t)0x2340, .sa_restorer=(sigrestorer_t)0x3450,
                              .sa_flags=with_info ? SA_SIGINFO : 0};
@@ -177,6 +178,35 @@ void test_signal_handle_pending_invokes_handler(void) {
     check_handler_stack(false, offset);
     check_handler_stack(true, offset);
   }
+}
+
+static void check_handler_mask(unsigned flags, sigset_t action_mask, bool masked_wait,
+                               sigset_t expected_additions) {
+  uint8_t storage[768] __attribute__((aligned(16)));
+  cpu_state_t frame = {.rsp=(uintptr_t)(storage + sizeof(storage)), .rip=0x1234};
+  current = &proc;
+  proc_signal_state_initialize(&proc);
+  proc_signal_set_blocked(&proc, sigbit(SIGPIPE));
+  proc.signal_actions[SIGTERM] = (struct sigaction){
+    .sa_handler=(sighandler_t)0x2340, .sa_restorer=(sigrestorer_t)0x3450,
+    .sa_flags=flags, .sa_mask=action_mask | sigbit(SIGKILL) | sigbit(SIGSTOP)
+  };
+  proc.masked_wait_interrupted = masked_wait;
+  proc.masked_wait_oldmask = sigbit(SIGALRM);
+  proc_signal_enqueue(&proc, SIGTERM);
+  TEST_ASSERT_EQUAL_INT(PROC_SIGNAL_DELIVERY_HANDLED, proc_signal_handle_pending(&proc, &frame));
+  menios_signal_frame_t* saved = (menios_signal_frame_t*)(frame.rsp + sizeof(uint64_t));
+  TEST_ASSERT_EQUAL_UINT64(masked_wait ? sigbit(SIGALRM) : sigbit(SIGPIPE), saved->signal_mask);
+  TEST_ASSERT_EQUAL_UINT32(sigbit(SIGPIPE) | expected_additions, proc.signal_blocked);
+  TEST_ASSERT_FALSE(proc.masked_wait_interrupted);
+}
+
+static void test_caught_signal_mask(void) {
+  sigset_t both = sigbit(SIGTERM) | sigbit(SIGINT);
+  check_handler_mask(0, sigbit(SIGINT), false, both);
+  check_handler_mask(SA_NODEFER, sigbit(SIGINT), false, sigbit(SIGINT));
+  check_handler_mask(SA_NODEFER, both, false, both);
+  check_handler_mask(0, sigbit(SIGINT), true, both);
 }
 
 void test_signal_handle_pending_honors_block_mask(void) {
@@ -334,6 +364,7 @@ int main(void) {
   RUN_TEST(test_signal_modify_mask_blocks_and_unblocks);
   RUN_TEST(test_signal_send_validates_signo);
   RUN_TEST(test_signal_handle_pending_invokes_handler);
+  RUN_TEST(test_caught_signal_mask);
   RUN_TEST(test_signal_handle_pending_honors_block_mask);
   RUN_TEST(test_signal_handle_pending_default_terminates);
   RUN_TEST(test_signal_handle_pending_default_stops_process);

@@ -103,8 +103,6 @@ void proc_signal_state_initialize(proc_info_p proc) {
   memset(&proc->signal_wait_info, 0, sizeof(proc->signal_wait_info));
   proc->signal_wait_result = 0;
   proc->masked_wait_interrupted = false;
-  proc->signal_sigsuspend_active = false;
-  proc->signal_sigsuspend_oldmask = 0;
   for(int signo = 0; signo < SIG_MAX; signo++) {
     proc->signal_actions[signo].sa_handler = SIG_DFL;
     proc->signal_actions[signo].sa_mask = 0;
@@ -133,8 +131,7 @@ void proc_signal_state_copy(proc_info_p dst, proc_info_p src) {
   dst->signal_wait_mask = 0;
   memset(&dst->signal_wait_info, 0, sizeof(dst->signal_wait_info));
   dst->signal_wait_result = 0;
-  dst->signal_sigsuspend_active = false;
-  dst->signal_sigsuspend_oldmask = 0;
+  dst->masked_wait_interrupted = false;
 }
 
 void proc_signal_reset_on_exec(proc_info_p proc) {
@@ -445,12 +442,10 @@ proc_signal_delivery_t proc_signal_handle_pending(proc_info_p proc,
                   (unsigned long)restorer_slot,
                   (unsigned long)sizeof(delivery.saved));
 
-    if(proc->masked_wait_interrupted) {
-      uint32_t handler_mask = proc->signal_blocked | action.sa_mask;
-      if(!(action.sa_flags & SA_NODEFER)) { handler_mask |= sigbit(signo); }
-      proc_signal_set_blocked(proc, handler_mask);
-      proc->masked_wait_interrupted = false;
-    }
+    uint32_t handler_mask = proc->signal_blocked | action.sa_mask;
+    if(!(action.sa_flags & SA_NODEFER)) { handler_mask |= sigbit(signo); }
+    proc_signal_set_blocked(proc, handler_mask);
+    proc->masked_wait_interrupted = false;
     frame->rsp = restorer_slot;
     frame->rip = use_siginfo
                    ? (uint64_t)action.sa_sigaction

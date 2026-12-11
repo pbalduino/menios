@@ -350,6 +350,15 @@ static int framebuffer_map_cycle(void) {
   return munmap(pixels, PAGE) == 0 && released == 0 && ok;
 }
 
+int user_signal_mask_check(void);
+int user_sigsuspend_mask_check(void);
+
+static int child_check(int (*run)(void)) {
+  pid_t child = fork();
+  if(child == 0) { _exit(run() ? 0 : 1); }
+  return wait_code(child, 0);
+}
+
 extern int signal_red_zone_probe(pid_t pid, int signo);
 static volatile int delivered_signo;
 static pid_t expected_signal_pid;
@@ -415,6 +424,8 @@ int main(int argc, char** argv) {
   check(online > 0, "cpu-activity-snapshot");
   check(tmpfs_gap_check(), "tmpfs-zero-filled-gap");
   check(file_buffer_permissions(), "file-buffer-permissions");
+  check(child_check(user_signal_mask_check), "signal-handler-mask");
+  check(child_check(user_sigsuspend_mask_check), "sigsuspend-handler-mask");
   check(signal_red_zone_check(), "signal-red-zone");
   check(exec_page_boundaries(), "exec-user-page-boundaries");
   check(framebuffer_mode_queries(), "framebuffer-mode-queries");

@@ -232,8 +232,6 @@ typedef struct proc_info_t {
   bool         preserve_wait_result;
   bool         masked_wait_interrupted;
   uint32_t     masked_wait_oldmask;
-  bool         signal_sigsuspend_active;
-  uint32_t     signal_sigsuspend_oldmask;
   bool         fp_saved;
   unsigned char fp_storage[512 + 15];
 } proc_info_t;

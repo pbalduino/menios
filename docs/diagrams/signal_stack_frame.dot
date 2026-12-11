@@ -8,7 +8,7 @@ digraph signal_stack_frame {
         <TR><TD BGCOLOR="#d7eddf">128-byte red zone preserved</TD></TR>
         <TR><TD>Alignment padding (0 to 15 bytes)</TD></TR>
         <TR><TD PORT="info">siginfo_t (SA_SIGINFO only)</TD></TR>
-        <TR><TD PORT="frame">Saved signal frame</TD></TR>
+        <TR><TD PORT="frame">Saved context and mask<BR/>restored by sigreturn</TD></TR>
         <TR><TD PORT="ret">Restorer return address (lower address)</TD></TR>
         </TABLE>>];
     entry [shape=plaintext, label="Handler RSP"];
