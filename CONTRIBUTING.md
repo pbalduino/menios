@@ -137,7 +137,7 @@ We welcome various types of contributions:
    - Follow the coding standards in [`CODING.md`](CODING.md)
    - Write tests for new functionality
    - Add comments explaining complex logic
-   - Update documentation as needed
+   - Update documentation as needed. When a change affects a diagram, update its DOT source and regenerate its PNG in the same commit. See the [diagram guide](docs/DEPENDENCY_DIAGRAMS.md).
 
 3. **Test Thoroughly**
    ```bash

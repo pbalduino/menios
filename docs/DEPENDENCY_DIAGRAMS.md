@@ -20,7 +20,14 @@ focused views. Issue labels give the status explicitly so they remain readable
 in monochrome. The [SMP roadmap](road/road_to_smp.md) describes the execution
 paths shown in the dispatch diagram.
 
-Regenerate all PNGs from the repository root with Graphviz. Each source
+After editing documentation, check which diagrams describe the changed facts.
+For a change to an issue's status or dependencies, review both the full graph
+and any focused view that includes the issue. For an architecture change,
+review diagrams that show the affected components or execution paths.
+Update each affected DOT source and regenerate its PNG in the same commit
+as the documentation.
+
+To regenerate all PNGs, run Graphviz from the repository root. Each source
 specifies its layout where it differs from the default.
 
 ```sh
