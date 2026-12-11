@@ -15,6 +15,10 @@ Full termios (#336) remains open; it is not a hard dependency of moe's initial
 raw-console implementation. See [network usage](userspace/network.md),
 [moe](userspace/moe.md) and [milestone updates](MILESTONES.md).
 
+## Kernel scheduling and timing
+
+The [dispatch diagram](diagrams/kernel_dispatch.png) follows a user worker between processors and identifies the operations owned by the BSP. Its [Graphviz source](diagrams/kernel_dispatch.dot) accompanies the historical dependency snapshots.
+
 ## Available Diagrams
 
 ### 1. Critical Path (`issue_dependencies_critical.png`) 🔴
@@ -165,7 +169,8 @@ Diagrams are generated from Graphviz `.dot` files:
 
 To regenerate:
 ```bash
-cd docs
+cd docs/diagrams
+dot -Tpng kernel_dispatch.dot -o kernel_dispatch.png
 dot -Tpng issue_dependencies_critical.dot -o issue_dependencies_critical.png
 dot -Tpng issue_dependencies_libc.dot -o issue_dependencies_libc.png
 dot -Tpng issue_dependencies_hardware.dot -o issue_dependencies_hardware.png

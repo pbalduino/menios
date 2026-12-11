@@ -1,5 +1,7 @@
 # Writing multithreaded programs for Menios
 
+A worker can run on a secondary CPU and migrate during a syscall or page fault. Use pthread synchronization for shared data and thread-local storage for per-thread values. A thread ID stays valid across migration. The [scheduler documentation](../architecture/scheduler.md) describes placement and wakeups.
+
 Build with the SDK compiler and include `<pthread.h>`. The default stack is
 1 MiB. Worker return values and pthread errors are independent of `errno`.
 

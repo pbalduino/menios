@@ -1,5 +1,9 @@
 # meniOS Milestones
 
+## Kernel integration (2026-12-11)
+
+The SMP integration pass (#42) ran the SDK suite on 1, 2, 4, 8 and 16 virtual CPUs, including user pthread migration, futex lifetime and descriptor replacement. See the [SMP validation results](road/road_to_smp.md). The next kernel review covers heap reclamation (#99), orphan adoption (#146) and the user VM layout (#55), in that order.
+
 This document tracks the major milestones for meniOS development.
 
 > **Release v0.1.666 "DOOM READY" (2025-10-20):** Completes the Doom milestone with all infrastructure for running the classic 1993 Doom game in userland. This release achieves 97.8% overall completion (87/89 issues) with three milestones at 100%.

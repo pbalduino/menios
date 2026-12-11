@@ -26,6 +26,7 @@ optional profiling are described in [allocator diagnostics](allocator_diagnostic
 
 `make test-heap-lifecycle test-arena-retirement` covers heap growth and retirement
 in the host environment. The broader allocator tests run through `make test`.
-Per-CPU arenas and SMP synchronization remain future work.
+The heap lock serializes callers across CPUs. Unmapping waits for remote TLB
+acknowledgements before backing frames can be reused. See the [SMP lock order](../road/road_to_smp.md#ownership-and-lock-order).
 
 _Last updated: 2026-12-09_

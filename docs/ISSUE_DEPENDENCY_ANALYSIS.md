@@ -1,5 +1,7 @@
 # meniOS Issue Dependency Analysis
 
+The issue counts and tiers below describe the October 2025 backlog. For the December 2026 kernel priorities and the SMP integration results, see the [milestones](MILESTONES.md).
+
 This document provides a comprehensive analysis of dependencies between open issues in the meniOS project, helping prioritize development efforts.
 
 **Last Updated**: 2025-10-13

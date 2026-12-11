@@ -1,0 +1,10 @@
+digraph dispatch {
+    rankdir=LR;
+    node [shape=box];
+    bsp [label="BSP scheduler"];
+    ap [label="AP user pthread"];
+    services [label="BSP process services\nwait queues, signals, VM faults"];
+    bsp -> ap [label="dispatch eligible worker"];
+    ap -> services [label="request BSP service"];
+    services -> bsp [label="ready after service or wake"];
+}

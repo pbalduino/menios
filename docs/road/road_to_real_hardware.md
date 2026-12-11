@@ -1,5 +1,9 @@
 # Road to Real Hardware: Running meniOS on Physical Laptops
 
+## Timing measurements on the first physical x86 boot
+
+Record the timer source, CPU topology and load alongside BSP dispatch latency and AP mutex expiry. Compare host-clock and instruction-counted QEMU samples only within their respective configurations. Issues #100 and #101 track the physical measurements. The [timing decision and measurement procedure](../architecture/timing.md) describe the baseline.
+
 🎯 **Goal**: Boot and run meniOS on real hardware, specifically targeting three test laptops from 2008-2012 era.
 
 ## 📊 **Target Hardware**
