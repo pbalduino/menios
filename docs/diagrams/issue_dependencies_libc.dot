@@ -1,216 +1,88 @@
-digraph LibcEcosystem {
-    // Graph styling
-    rankdir=TB;
-    ranksep=1.0;
-    nodesep=0.6;
-    bgcolor="white";
-    node [shape=box, style=filled, fontname="Arial", fontsize=10];
-    edge [fontname="Arial", fontsize=8];
+digraph Issues {
+    graph [label="Userspace libraries and descriptor readiness | 2026-12-11", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
+    node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, color="#475569"];
+    edge [color="#475569", arrowsize=0.65];
+    rankdir=LR;
+    issue71 [label="#71  closed\nTrack BSD socket API and libc\nintegration", fillcolor="#d7eddf"];
+    issue96 [label="#96  closed\nImplement file descriptor\nmanagement and pipes", fillcolor="#d7eddf"];
+    issue109 [label="#109  closed\nImplement pthread API and POSIX\nthreading support", fillcolor="#d7eddf"];
+    issue193 [label="#193  closed\nBuild minimal userland libc", fillcolor="#d7eddf"];
+    issue208 [label="#208  closed\nIntegrate pipes into mosh shell\nfor command pipelines", fillcolor="#d7eddf"];
+    issue211 [label="#211  closed\nExpose signal syscalls and\nuserspace API", fillcolor="#d7eddf"];
+    issue212 [label="#212  closed\nImplement basic signal delivery\npath with user handlers", fillcolor="#d7eddf"];
+    issue213 [label="#213  closed\nIntegrate signals into mosh shell\nfor Ctrl+C and process control", fillcolor="#d7eddf"];
+    issue304 [label="#304  closed\nImplement sscanf() and vsscanf()\nin libc", fillcolor="#d7eddf"];
+    issue305 [label="#305  closed\nFile stdio support (fopen/fclose,\nbuffered I/O)", fillcolor="#d7eddf"];
+    issue306 [label="#306  closed\nFilesystem helpers (mkdir, remove,\nrename)", fillcolor="#d7eddf"];
+    issue307 [label="#307  closed\nEnvironment variable access\n(getenv/putenv)", fillcolor="#d7eddf"];
+    issue308 [label="#308  closed\nString utilities (strdup,\nstrcasecmp, strncasecmp)", fillcolor="#d7eddf"];
+    issue309 [label="#309  closed\nExpose snprintf/vsnprintf/vsprintf\nproperly", fillcolor="#d7eddf"];
+    issue310 [label="#310  closed\nMath library (fabs and clean up\nmath.h)", fillcolor="#d7eddf"];
+    issue317 [label="#317  closed\nImplement utime() syscall for file\ntimestamp modification", fillcolor="#d7eddf"];
+    issue336 [label="#336  open\nAdd termios support for TTY line\ndiscipline", fillcolor="#fff0c5"];
+    issue337 [label="#337  closed\nlibc signal handling", fillcolor="#d7eddf"];
+    issue338 [label="#338  closed\nFloating-point parsing and math\nhelpers", fillcolor="#d7eddf"];
+    issue339 [label="#339  closed\nImplement thread-safe libc with\nproper locking", fillcolor="#d7eddf"];
+    issue340 [label="#340  open\nImplement extended stdio functions\n(popen, tmpfile, setvbuf)", fillcolor="#fff0c5"];
+    issue341 [label="#341  closed\nSocket API tracker (duplicate of\n#71)", fillcolor="#d7eddf"];
+    issue342 [label="#342  open\nImplement locale and\ninternationalization support", fillcolor="#fff0c5"];
+    issue343 [label="#343  open\nImplement wide-character and\nmultibyte string support", fillcolor="#fff0c5"];
+    issue344 [label="#344  open\nImplement extended math library\nfunctions", fillcolor="#fff0c5"];
+    issue345 [label="#345  open\nImplement regex and POSIX pattern\nmatching", fillcolor="#fff0c5"];
+    issue346 [label="#346  open\nImplement dynamic loader (dlopen,\ndlsym, dlclose)", fillcolor="#fff0c5"];
+    issue347 [label="#347  closed\nImplement TTY helper functions\n(ttyname, isatty, ctermid)", fillcolor="#d7eddf"];
+    issue348 [label="#348  closed\nImplement poll() and bounded\ndescriptor readiness", fillcolor="#d7eddf"];
+    issue363 [label="#363  open\nSeparate debug messages from\nstderr using serial port file\ndescriptor", fillcolor="#fff0c5"];
+    issue364 [label="#364  closed\nImplement stubbed libc functions", fillcolor="#d7eddf"];
+    issue365 [label="#365  closed\nImplement chmod/fchmod syscalls\nfor file permission modification", fillcolor="#d7eddf"];
+    issue366 [label="#366  closed\nAdd .stat support to pseudo-\nfilesystems (tmpfs, procfs, devfs,\npipes)", fillcolor="#d7eddf"];
+    issue367 [label="#367  closed\nParse rich FAT32 metadata\n(timestamps, DOS attributes, LFN)", fillcolor="#d7eddf"];
+    issue368 [label="#368  closed\nComplete pathconf() implementation\nfor all POSIX queries", fillcolor="#d7eddf"];
+    issue369 [label="#369  closed\nImplement system() function for\nshell command execution", fillcolor="#d7eddf"];
+    issue370 [label="#370  closed\nImplement stat command for file\ninformation display", fillcolor="#d7eddf"];
+    issue372 [label="#372  closed\nImplement shutdown command for\nACPI power-off", fillcolor="#d7eddf"];
+    issue373 [label="#373  closed\nImplement realpath command for\npath canonicalization", fillcolor="#d7eddf"];
+    issue423 [label="#423  closed\nImplement brk/sbrk compatibility\nshim over mmap", fillcolor="#d7eddf"];
+    issue432 [label="#432  closed\nImplement shared socket\ninfrastructure and libc address\nhelpers", fillcolor="#d7eddf"];
+    issue433 [label="#433  closed\nExpose UDP datagram sockets\nthrough syscalls and libc", fillcolor="#d7eddf"];
+    issue435 [label="#435  closed\nExpose TCP stream sockets and\nconnection lifecycle to userspace", fillcolor="#d7eddf"];
+    issue458 [label="#458  closed\nAdd select() compatibility over\ndescriptor readiness", fillcolor="#d7eddf"];
+    issue459 [label="#459  closed\nAdd pselect() and ppoll() with\natomic signal-mask waits", fillcolor="#d7eddf"];
+    issue460 [label="#460  closed\nAdd targeted readiness\nsubscriptions for descriptor\nwaiters", fillcolor="#d7eddf"];
+    issue461 [label="#461  closed\nAdd epoll interest sets, ready\nqueues and trigger modes", fillcolor="#d7eddf"];
+    issue462 [label="#462  closed\nExtend poll readiness to console,\nTTY and raw devices", fillcolor="#d7eddf"];
 
-    // Title
-    labelloc="t";
-    label="libc Ecosystem - Standard Library Implementation";
-    fontsize=16;
-    fontname="Arial Bold";
-
-    // Foundation
-    subgraph cluster_foundation {
-        label="Foundation ✅ COMPLETE";
-        style=filled;
-        fillcolor="#E8F8E8";
-
-        issue193 [label="#193: Minimal libc\nBASIC FUNCTIONALITY", fillcolor="#90EE90", style="filled,dashed"];
-        issue213 [label="#213: Signal delivery", fillcolor="#90EE90", style="filled,dashed"];
-        issue109 [label="#109: pthread API", fillcolor="#B3E5FC"];
-        issue208 [label="#208: Pipes", fillcolor="#90EE90", style="filled,dashed"];
-        issue336 [label="#336: termios\nline discipline", fillcolor="#FFE4B5"];
-    }
-
-    // Doom libc (complete)
-    subgraph cluster_doom_libc {
-        label="Doom libc Gaps ✅ ALL COMPLETE";
-        style=filled;
-        fillcolor="#E8FFE8";
-
-        issue304 [label="#304: scanf family", fillcolor="#90EE90", style="filled,dashed"];
-        issue305 [label="#305: File stdio", fillcolor="#90EE90", style="filled,dashed"];
-        issue306 [label="#306: Filesystem helpers", fillcolor="#90EE90", style="filled,dashed"];
-        issue307 [label="#307: Environment", fillcolor="#90EE90", style="filled,dashed"];
-        issue308 [label="#308: String utilities", fillcolor="#90EE90", style="filled,dashed"];
-        issue309 [label="#309: Formatted I/O", fillcolor="#90EE90", style="filled,dashed"];
-        issue310 [label="#310: Basic math (fabs)", fillcolor="#90EE90", style="filled,dashed"];
-    }
-
-    // TCC blockers - NOW COMPLETE!
-    subgraph cluster_tcc_blockers {
-        label="TCC Blockers ✅ COMPLETE!";
-        style=filled;
-        fillcolor="#E8F8E8";
-
-        issue337 [label="#337: Signal API\nsigaction/sigemptyset\n\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];
-        issue338 [label="#338: Float parsing\nstrtod/ldexp\n\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];
-    }
-
-    // Stubbed functions (mostly complete)
-    subgraph cluster_stubbed {
-        label="Stubbed Functions ✅ MOSTLY COMPLETE";
-        style=filled;
-        fillcolor="#E8FFE8";
-
-        issue364 [label="#364: Stubbed functions\n(parent tracker)\n✅ CLOSED", fillcolor="#90EE90", style="filled,dashed"];
-        issue423 [label="#423: brk/sbrk shim\nmmap-backed\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];
-
-        // File metadata (complete for FAT32)
-        subgraph cluster_metadata {
-            label="File Metadata";
-            style=filled;
-            fillcolor="#E8FFE8";
-
-            stat_done [label="✅ stat/fstat/lstat\n✅ access()\n✅ realpath()", fillcolor="#90EE90", style="filled,dashed"];
-        issue366 [label="#366: Pseudo-fs metadata\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];
-            issue367 [label="#367: Rich FAT32 metadata\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];
-        }
-
-        // File mutation
-        issue365 [label="#365: chmod/fchmod\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];
-        issue317 [label="#317: utime\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];
-
-        // Other stubs
-        issue368 [label="#368: pathconf()\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue369 [label="#369: system()\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue363 [label="#363: Serial port FD\ndebug logging", fillcolor="#FFE4B5"];
-    }
-
-    // Userland tools (use stat infrastructure)
-    subgraph cluster_userland_tools {
-        label="Userland Tools";
-        style=filled;
-        fillcolor="#F0F8FF";
-
-        issue370 [label="#370: stat command\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];
-        issue372 [label="#372: shutdown command\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue373 [label="#373: realpath command\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];
-    }
-
-    // Thread safety
-    subgraph cluster_thread {
-        label="Threading & Concurrency";
-        style=filled;
-        fillcolor="#E6F3FF";
-
-        issue339 [label="#339: Thread-safe libc\nLocking & TLS\n\n6-8 weeks", fillcolor="#B3E5FC"];
-    }
-
-    // Extended features
-    subgraph cluster_extended {
-        label="Extended Features";
-        style=filled;
-        fillcolor="#FFF8E1";
-
-        issue340 [label="#340: Extended stdio\npopen/tmpfile/setvbuf\n\n4-6 weeks", fillcolor="#FFE4B5"];
-        issue344 [label="#344: Extended math\nsin/cos/exp/log\n\n12-16 weeks", fillcolor="#FFE4B5"];
-        issue345 [label="#345: Regex\nregcomp/fnmatch\n\n10-14 weeks", fillcolor="#FFE4B5"];
-        issue347 [label="#347: TTY helpers\nisatty/ttyname\n\n2-3 weeks", fillcolor="#FFE4B5"];
-        issue348 [label="#348: Multiplexing\nselect/poll/epoll\n\n8-12 weeks", fillcolor="#FFE4B5"];
-    }
-
-    // Future work
-    subgraph cluster_future {
-        label="Future / Nice to Have";
-        style=filled;
-        fillcolor="#F0F0FF";
-
-        issue341 [label="#341: Sockets\nsocket/bind/connect\n\n12+ weeks", fillcolor="#E6E6FA"];
-        issue342 [label="#342: Locale/i18n\nsetlocale\n\n8-10 weeks", fillcolor="#E6E6FA"];
-        issue343 [label="#343: Wide-char\nwchar_t/mbstate_t\n\n10-12 weeks", fillcolor="#E6E6FA"];
-        issue346 [label="#346: Dynamic loader\ndlopen/dlsym\n\n16+ weeks", fillcolor="#E6E6FA"];
-    }
-
-    // Dependencies - Foundation
-    issue193 -> issue304 [style=dashed, color=gray];
-    issue193 -> issue305 [style=dashed, color=gray];
-    issue193 -> issue306 [style=dashed, color=gray];
-    issue193 -> issue307 [style=dashed, color=gray];
-    issue193 -> issue308 [style=dashed, color=gray];
-    issue193 -> issue309 [style=dashed, color=gray];
-    issue193 -> issue310 [style=dashed, color=gray];
-
-    // TCC blockers (now complete)
-    issue213 -> issue337 [style=dashed, color=gray, label="kernel"];
-    issue193 -> issue337 [style=dashed, color=gray];
-    issue310 -> issue338 [style=dashed, color=gray, label="fabs"];
-    issue193 -> issue338 [style=dashed, color=gray];
-
-    // Stubbed functions dependencies
-    issue193 -> issue364 [color=orange, penwidth=2];
-    issue364 -> stat_done [style=dashed, color=green];
-    issue364 -> issue366 [color=orange, label="HIGH"];
-    issue364 -> issue367 [color=orange];
-    issue364 -> issue365 [color=orange];
-    issue364 -> issue317 [color=orange];
-    issue364 -> issue368 [color=orange, style=dotted, label="LOW"];
-    issue364 -> issue369 [color=orange];
-    issue364 -> issue363 [color=orange, style=dotted];
-    issue364 -> issue423 [color=green, style=dashed, label="brk/sbrk ✅"];
-    stat_done -> issue365 [color=brown, style=dashed, label="uses stat"];
-    stat_done -> issue317 [color=brown, style=dashed, label="uses stat"];
-
-    // Userland tools dependencies
-    stat_done -> issue370 [color=green, penwidth=2, label="stat syscalls ✅"];
-    issue193 -> issue370 [color=green, style=dashed, label="libc"];
-    issue366 -> issue370 [color=blue, style=dotted, label="improves output"];
-    issue367 -> issue370 [color=blue, style=dotted, label="improves output"];
-
-    issue193 -> issue372 [color=green, style=dashed, label="libc"];
-    issue213 -> issue372 [color=green, style=dotted, label="ACPI power button"];
-
-    stat_done -> issue373 [color=green, penwidth=2, label="realpath() ✅"];
-    issue193 -> issue373 [color=green, style=dashed, label="libc"];
-
-    // Thread safety
-    issue109 -> issue339 [color=blue, penwidth=2, label="pthread"];
-    issue193 -> issue339 [color=blue];
-
-    // Extended features
-    issue193 -> issue340 [color=orange];
-    issue208 -> issue340 [color=orange, label="for popen"];
-
-    issue193 -> issue344 [color=orange];
-    issue338 -> issue344 [color=orange, label="ldexp"];
-
-    issue193 -> issue345 [color=orange];
-
-    issue193 -> issue347 [color=brown];
-    issue336 -> issue347 [color=brown, label="termios"];
-
-    issue193 -> issue348 [color=brown];
-
-    // Future
-    issue193 -> issue341 [color=purple, style=dotted];
-    issue193 -> issue342 [color=purple, style=dotted];
-    issue193 -> issue343 [color=purple, style=dotted];
-    issue193 -> issue346 [color=purple, style=dotted];
-
-    // Legend
-    subgraph cluster_legend {
-        label="Legend";
-        style=filled;
-        fillcolor="#F9F9F9";
-
-        legend_complete [label="Complete ✅", fillcolor="#90EE90", style="filled,dashed"];
-        legend_blocker [label="TCC Blocker ⚠️", fillcolor="#FFB6C1"];
-        legend_thread [label="Threading", fillcolor="#B3E5FC"];
-        legend_extended [label="Extended Features", fillcolor="#FFE4B5"];
-        legend_future [label="Future", fillcolor="#E6E6FA"];
-    }
-
-    // Priority annotation
-    subgraph cluster_priority {
-        label="Implementation Priority";
-        style=filled;
-        fillcolor="#FFFACD";
-
-        priority [label="✅ COMPLETE: Signal API (#337), Float parsing (#338), FAT32 metadata (#367), pathconf (#368), system() (#369), brk/sbrk (#423)\n\nCURRENT PRIORITIES:\n1. TTY helpers (#347) - isatty implementation (2-3 weeks)\n2. Thread-safe libc (#339) - After pthread\n3. Extended stdio (#340) - Medium priority\n4. Extended math (#344) - Medium priority\n5. Regex (#345) - Needed for text tools\n6. Multiplexing (#348) - High for servers\n\nCOMPLETED:\n✅ stat family, chmod, utime - All filesystems\n✅ pathconf - Full POSIX support\n✅ system() - Shell command execution\n✅ brk/sbrk - Userland shim via mmap\n✅ stat/shutdown/realpath commands\n✅ Stubbed functions tracker (#364) - CLOSED",
-                 shape=note, fillcolor="#FFFACD", style=filled];
-    }
+    issue96 -> issue305;
+    issue96 -> issue348;
+    issue109 -> issue339;
+    issue193 -> issue305;
+    issue193 -> issue306;
+    issue193 -> issue307;
+    issue193 -> issue308;
+    issue193 -> issue309;
+    issue193 -> issue310;
+    issue193 -> issue317;
+    issue193 -> issue337;
+    issue193 -> issue338;
+    issue193 -> issue339;
+    issue193 -> issue347;
+    issue193 -> issue372;
+    issue193 -> issue373;
+    issue211 -> issue337;
+    issue212 -> issue337;
+    issue304 -> issue309;
+    issue310 -> issue338;
+    issue341 -> issue71 [style=dotted, label="duplicate"];
+    issue348 -> issue458;
+    issue348 -> issue459;
+    issue348 -> issue460;
+    issue348 -> issue461;
+    issue348 -> issue462;
+    issue432 -> issue71 [style=dashed, color="#3b76a0"];
+    issue432 -> issue433;
+    issue432 -> issue435;
+    issue433 -> issue71 [style=dashed, color="#3b76a0"];
+    issue435 -> issue71 [style=dashed, color="#3b76a0"];
+    issue458 -> issue459;
+    issue460 -> issue461;
 }

@@ -1,10 +1,14 @@
 digraph dispatch {
     rankdir=LR;
-    node [shape=box];
-    bsp [label="BSP scheduler"];
-    ap [label="AP user pthread"];
-    services [label="BSP process services\nwait queues, signals, VM faults"];
+    graph [label="User pthread dispatch on x86-64", labelloc=t, fontname="Helvetica"];
+    node [shape=box, style=rounded, fontname="Helvetica"];
+    bsp [label="Bootstrap processor\nprocess scheduler"];
+    ap [label="Application processor\nrun user pthread"];
+    service [label="BSP service\nsyscall, fault or signal delivery"];
+    wait [label="BSP wait queue"];
     bsp -> ap [label="dispatch eligible worker"];
-    ap -> services [label="request BSP service"];
-    services -> bsp [label="ready after service or wake"];
+    ap -> service [label="enter kernel for service"];
+    service -> bsp [label="ready to return"];
+    service -> wait [label="blocking operation"];
+    wait -> bsp [label="wake, interrupt or timeout"];
 }

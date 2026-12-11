@@ -1,138 +1,74 @@
-digraph HardwareInfrastructure {
-    // Graph styling
-    rankdir=TB;
-    ranksep=1.2;
-    nodesep=0.7;
-    bgcolor="white";
-    node [shape=box, style=filled, fontname="Arial", fontsize=10];
-    edge [fontname="Arial", fontsize=8];
+digraph Issues {
+    graph [label="Hardware, network and audio | 2026-12-11", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
+    node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, color="#475569"];
+    edge [color="#475569", arrowsize=0.65];
+    rankdir=LR;
+    issue33 [label="#33  open\nImplement audio subsystem for\nuserspace", fillcolor="#fff0c5"];
+    issue67 [label="#67  closed\nImplement network device driver\n(e1000/virtio-net)", fillcolor="#d7eddf"];
+    issue68 [label="#68  closed\nImplement Ethernet II dispatch and\nbounded IPv4 ARP", fillcolor="#d7eddf"];
+    issue69 [label="#69  closed\nImplement host IPv4, static\nrouting, ICMP and loopback", fillcolor="#d7eddf"];
+    issue70 [label="#70  closed\nImplement bounded IPv4 UDP\ntransport", fillcolor="#d7eddf"];
+    issue71 [label="#71  closed\nTrack BSD socket API and libc\nintegration", fillcolor="#d7eddf"];
+    issue72 [label="#72  closed\nDeliver network tools and\nregression tests alongside each\nprotocol", fillcolor="#d7eddf"];
+    issue73 [label="#73  open\nTrack DHCP, DNS and deferred\nnetworking extensions", fillcolor="#fff0c5"];
+    issue276 [label="#276  closed\nReview and implement UACPI kernel\ninterface functions using current\nmultitasking primitives", fillcolor="#d7eddf"];
+    issue278 [label="#278  closed\nImplement kernel work queue system\nfor deferred work execution", fillcolor="#d7eddf"];
+    issue279 [label="#279  closed\nImplement dynamic IRQ handler\nregistration/unregistration API", fillcolor="#d7eddf"];
+    issue280 [label="#280  closed\nImplement PCI configuration space\naccess API", fillcolor="#d7eddf"];
+    issue281 [label="#281  closed\nImplement I/O port resource\nmanagement system", fillcolor="#d7eddf"];
+    issue335 [label="#335  closed\nCreate PNP0A08 PCI host bridge\ndriver", fillcolor="#d7eddf"];
+    issue336 [label="#336  open\nAdd termios support for TTY line\ndiscipline", fillcolor="#fff0c5"];
+    issue382 [label="#382  open\nPCI audio driver (AC'97 or Intel\nHDA)", fillcolor="#fff0c5"];
+    issue383 [label="#383  open\nKernel audio core (PCM buffer\nmanager and mixer)", fillcolor="#fff0c5"];
+    issue430 [label="#430  closed\nExpose detected Ethernet\ninterfaces through /dev/ethN", fillcolor="#d7eddf"];
+    issue431 [label="#431  open\nTrack staged implementation of the\nnetworking subsystem", fillcolor="#fff0c5"];
+    issue432 [label="#432  closed\nImplement shared socket\ninfrastructure and libc address\nhelpers", fillcolor="#d7eddf"];
+    issue433 [label="#433  closed\nExpose UDP datagram sockets\nthrough syscalls and libc", fillcolor="#d7eddf"];
+    issue434 [label="#434  closed\nImplement bounded TCP transport\nwith reliable stream delivery", fillcolor="#d7eddf"];
+    issue435 [label="#435  closed\nExpose TCP stream sockets and\nconnection lifecycle to userspace", fillcolor="#d7eddf"];
+    issue436 [label="#436  closed\nImplement a DHCPv4 client with\nbounded lease management", fillcolor="#d7eddf"];
+    issue437 [label="#437  closed\nImplement a libc DNS stub resolver\nwith UDP and TCP fallback", fillcolor="#d7eddf"];
+    issue444 [label="#444  closed\nGenerate and apply\n/etc/network.conf during system\nstartup", fillcolor="#d7eddf"];
 
-    // Title
-    labelloc="t";
-    label="Hardware Infrastructure - ACPI, PCI, Drivers & Networking";
-    fontsize=16;
-    fontname="Arial Bold";
-
-    // PCI Foundation (complete)
-    subgraph cluster_pci_complete {
-        label="PCI Infrastructure ✅ COMPLETE";
-        style=filled;
-        fillcolor="#E8F8E8";
-
-        issue335 [label="#335: PNP0A08\nPCI host bridge", fillcolor="#90EE90", style="filled,dashed"];
-        issue280 [label="#280: PCI config\nspace API", fillcolor="#90EE90", style="filled,dashed"];
-    }
-
-    // ACPI/UACPI
-    subgraph cluster_acpi {
-        label="ACPI & uACPI Integration";
-        style=filled;
-        fillcolor="#E6F3FF";
-
-        issue276 [label="#276: UACPI kernel interface\n22/22 complete (100%)\n\n✅ Events, sleep, ticks\n✅ PCI / IO / memory accessors\n✅ SCI interrupts & deferred work", fillcolor="#90EE90", style="filled,dashed"];
-    }
-
-    // Kernel Infrastructure (complete)
-    subgraph cluster_missing {
-        label="Kernel Infrastructure ✅";
-        style=filled;
-        fillcolor="#E8F8E8";
-
-        issue278 [label="#278: Work queue system\n✅ deferred work", fillcolor="#90EE90", style="filled,dashed"];
-        issue279 [label="#279: Dynamic IRQ\n✅ handler registration", fillcolor="#90EE90", style="filled,dashed"];
-        issue281 [label="#281: I/O port\n✅ resource manager", fillcolor="#90EE90", style="filled,dashed"];
-    }
-
-    // Drivers
-    subgraph cluster_drivers {
-        label="Device Drivers";
-        style=filled;
-        fillcolor="#FFF8E1";
-
-        issue67 [label="#67: e1000 network driver\nInterrupt-driven NIC\n\nReady to implement\n10-12 weeks", fillcolor="#FFE4B5"];
-        issue336 [label="#336: termios\nTTY line discipline\n\n✅ Ready to implement\n9-13 weeks", fillcolor="#B3E5FC"];
-    }
-
-    // Audio Subsystem
-    subgraph cluster_audio {
-        label="Audio Subsystem (Doom)";
-        style=filled;
-        fillcolor="#FFE4F0";
-
-        issue33 [label="#33: Audio subsystem\nParent issue\n\nReady after driver/core\n9-12 weeks", fillcolor="#FFB6E8"];
-        issue382 [label="#382: AC'97 audio driver\nDMA interrupts\n\nReady to implement\n2-3 weeks", fillcolor="#FFE4B5"];
-        issue383 [label="#383: Kernel audio core\nInterrupt notification\n\nReady to implement\n2-3 weeks", fillcolor="#FFE4B5"];
-    }
-
-    // Future networking
-    subgraph cluster_network {
-        label="Networking Stack (Future)";
-        style=filled;
-        fillcolor="#F0F0FF";
-
-        tcpip [label="TCP/IP Stack\n(not yet tracked)", fillcolor="#E6E6FA"];
-        issue341 [label="#341: Socket API\nsocket/bind/connect", fillcolor="#E6E6FA"];
-    }
-
-    // PCI dependencies
-    issue335 -> issue280 [label="PCI root → config", color=green, penwidth=2, style=dashed];
-    issue280 -> issue276 [label="config → UACPI", color=green, penwidth=2, style=dashed];
-
-    // UACPI blockers
-    issue278 -> issue276 [label="work queue\nfor schedule_work", color=green, penwidth=2, style=dashed];
-    issue279 -> issue276 [label="IRQ handlers\nfor interrupts", color=green, penwidth=2, style=dashed];
-    issue281 -> issue276 [label="I/O port mgmt\nfor I/O ops", color=green, penwidth=2, style=dashed];
-
-    // e1000 dependencies
-    issue335 -> issue67 [label="PCI enumeration ✅", color=green, penwidth=2, style=dashed];
-    issue280 -> issue67 [label="PCI config ✅", color=green, penwidth=2, style=dashed];
-    issue279 -> issue67 [label="IRQ support\navailable", color=green, penwidth=2, style=dashed];
-
-    // Audio subsystem dependencies
-    issue335 -> issue382 [label="PCI enumeration ✅", color=green, penwidth=2, style=dashed];
-    issue280 -> issue382 [label="PCI config ✅", color=green, penwidth=2, style=dashed];
-    issue279 -> issue382 [label="IRQ support\navailable", color=green, penwidth=2, style=dashed];
-    issue279 -> issue383 [label="IRQ support\navailable", color=green, penwidth=2, style=dashed];
-    issue382 -> issue33 [label="driver ready", color=purple, penwidth=2];
-    issue383 -> issue33 [label="core ready", color=purple, penwidth=2];
-
-    // Networking stack
-    issue67 -> tcpip [label="NIC driver → TCP/IP", color=purple, style=dotted];
-    tcpip -> issue341 [label="TCP/IP → sockets", color=purple, style=dotted];
-
-    // termios (ready now)
-    // No blockers shown - all dependencies satisfied
-
-    // Status summary
-    subgraph cluster_status {
-        label="Current Status";
-        style=filled;
-        fillcolor="#FFFACD";
-
-        status [label="✅ PCI Infrastructure: COMPLETE (#335, #280)\n✅ UACPI kernel interface: COMPLETE (#276)\n✅ Work queue / deferred execution: COMPLETE (#278)\n✅ Dynamic IRQ subsystem: COMPLETE (#279)\n✅ I/O port manager: COMPLETE (#281)\n\nNext focus:\n• #67 e1000 network driver\n• #33 Audio subsystem (AC'97 + core)\n• #336 termios line discipline",
-               shape=note, fillcolor="#FFFACD", style=filled];
-    }
-
-    // Priority
-    subgraph cluster_priority {
-        label="Implementation Priority";
-        style=filled;
-        fillcolor="#E8F8FF";
-
-        priority [label="Current Priorities:\n\n1. #67 (e1000 driver) - 10-12 weeks\n   → Networking enablement, now unblocked\n\n2. Audio stack (#382 + #383 + #33) - 9-12 weeks\n   → Doom audio milestone\n\n3. #336 (termios) - 9-13 weeks\n   → Improves TTY UX\n\nFoundation complete:\n• Work queue (#278)\n• Dynamic IRQ (#279)\n• I/O port manager (#281)",
-                shape=note, fillcolor="#E8F8FF", style=filled];
-    }
-
-    // Legend
-    subgraph cluster_legend {
-        label="Legend";
-        style=filled;
-        fillcolor="#F9F9F9";
-
-        legend_complete [label="Complete ✅", fillcolor="#90EE90", style="filled,dashed"];
-        legend_ready [label="Ready to Start", fillcolor="#B3E5FC"];
-        legend_blocker [label="Blocking Issue ⚠️", fillcolor="#FFB6C1"];
-        legend_progress [label="In Progress", fillcolor="#FFE4B5"];
-        legend_future [label="Future", fillcolor="#E6E6FA"];
-    }
+    issue67 -> issue68;
+    issue68 -> issue69;
+    issue68 -> issue431 [style=dashed, color="#3b76a0"];
+    issue69 -> issue70;
+    issue69 -> issue431 [style=dashed, color="#3b76a0"];
+    issue69 -> issue434;
+    issue69 -> issue444;
+    issue70 -> issue431 [style=dashed, color="#3b76a0"];
+    issue70 -> issue433;
+    issue71 -> issue431 [style=dashed, color="#3b76a0"];
+    issue72 -> issue431 [style=dashed, color="#3b76a0"];
+    issue73 -> issue431 [style=dashed, color="#3b76a0"];
+    issue278 -> issue276;
+    issue279 -> issue67;
+    issue279 -> issue276;
+    issue279 -> issue382;
+    issue279 -> issue383;
+    issue280 -> issue67;
+    issue280 -> issue276;
+    issue280 -> issue382;
+    issue281 -> issue276;
+    issue281 -> issue382;
+    issue335 -> issue382;
+    issue382 -> issue383;
+    issue430 -> issue68;
+    issue432 -> issue70;
+    issue432 -> issue71 [style=dashed, color="#3b76a0"];
+    issue432 -> issue433;
+    issue432 -> issue434;
+    issue432 -> issue435;
+    issue433 -> issue71 [style=dashed, color="#3b76a0"];
+    issue433 -> issue436;
+    issue433 -> issue437;
+    issue434 -> issue431 [style=dashed, color="#3b76a0"];
+    issue434 -> issue435;
+    issue435 -> issue71 [style=dashed, color="#3b76a0"];
+    issue435 -> issue437;
+    issue436 -> issue73 [style=dashed, color="#3b76a0"];
+    issue436 -> issue444;
+    issue437 -> issue73 [style=dashed, color="#3b76a0"];
+    issue444 -> issue73 [style=dashed, color="#3b76a0"];
 }

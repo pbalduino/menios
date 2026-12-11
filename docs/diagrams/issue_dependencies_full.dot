@@ -1,782 +1,797 @@
-digraph IssueDependencies {
-    // Graph styling
-    rankdir=TB;
-    ranksep=1.5;
-    nodesep=0.5;
-    bgcolor="white";
-    node [shape=box, style=filled, fontname="Arial", fontsize=10];
-    edge [fontname="Arial", fontsize=8];
-
-    // Color coding by category
-    subgraph cluster_foundation {
-        label="Foundation & Core";
-        style=filled;
-        fillcolor="#E8F4FD";
-
-        // Memory Management (some completed)
-        issue35 [label="#35: kmalloc\nimplementation", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue57 [label="#57: VM manager\n(vm_map/vm_unmap)", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue89 [label="#89: mmap/munmap\nsyscalls", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue97 [label="#97: Architecture\nabstraction layer", fillcolor="#E6F3FF"];
-
-        // Process Management (some completed)
-        issue93 [label="#93: fork/exec\nprocess creation", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue34 [label="#34: Preemptive\nscheduler", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue148 [label="#148: Environment\nvariables support", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue147 [label="#147: getcwd/chdir\nsyscalls", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-    }
-
-    subgraph cluster_sync {
-        label="Synchronization";
-        style=filled;
-        fillcolor="#F0F8E8";
-
-        issue36 [label="#36: mutex\nimplementation", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue37 [label="#37: semaphore", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue39 [label="#39: read-write locks", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue40 [label="#40: condition variables", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-    }
-
-    subgraph cluster_threading {
-        label="Threading Support (3 issues)";
-        style=filled;
-        fillcolor="#E6F7FF";
-
-        issue108 [label="#108: kernel threading\ninfrastructure", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue109 [label="#109: pthread API\nand POSIX threading", fillcolor="#B3E5FC"];
-        issue110 [label="#110: thread-safe\nC library (libc)", fillcolor="#B3E5FC"];
-        issue113 [label="#113: thread-aware\nsystem calls", fillcolor="#B3E5FC"];
-    }
-
-    subgraph cluster_shell {
-        label="Shell & Utilities";
-        style=filled;
-        fillcolor="#FFF5EE";
-
-        // Core shell functionality
-        issue54 [label="#54: mosh as\ndefault shell", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue161 [label="#161: Basic REPL\nand parsing", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue162 [label="#162: Command\nexecution", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue163 [label="#163: Built-in\ncommands", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue224 [label="#224: unset\nbuilt-in", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-
-        // I/O and pipelines
-        issue164 [label="#164: Basic I/O\nredirection", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue159 [label="#159: Advanced\nredirection", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue204 [label="#204: Logical\noperators", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-
-        // Environment and utilities
-        issue180 [label="#180: Environment\nseeding in init", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue181 [label="#181: tmpfs\nvalidation", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue182 [label="#182: waitpid\nregression test", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue183 [label="#183: /bin\nutilities", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue184 [label="#184: Line editor\ncoverage", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue185 [label="#185: PATH\nsearch", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue186 [label="#186: Pipeline\nplaceholders", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue187 [label="#187: ps/kill\nutilities", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue188 [label="#188: env\nutility", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-
-        // Advanced features
-        issue155 [label="#155: Scripting\nsupport", fillcolor="#DDA0DD"];
-        issue158 [label="#158: Job control\nbg/fg/Ctrl-Z", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue166 [label="#166: Virtual\nterminal I/O", fillcolor="#DDA0DD"];
-    }
-
-    subgraph cluster_shell_ux {
-        label="Shell UX Features";
-        style=filled;
-        fillcolor="#F0FFFF";
-
-        issue160 [label="#160: Line editing\nkeys", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue197 [label="#197: Tab\ncompletion", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue198 [label="#198: Ctrl+A/E\nline nav", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue199 [label="#199: Ctrl+R\nreverse search", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue200 [label="#200: Ctrl+L\nclear screen", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue201 [label="#201: Mouse\nselection", fillcolor="#E0FFFF"];
-        issue222 [label="#222: Current dir\nin prompt", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-    }
-
-    subgraph cluster_memory {
-        label="Memory Management - Buddy Allocator";
-        style=filled;
-        fillcolor="#E8F5E9";
-
-        issue245 [label="#245: Survey\nCurrent Heap", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue246 [label="#246: Define Buddy\nOrders", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue247 [label="#247: Rewrite Arena\nSetup", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue248 [label="#248: Buddy Split/\nCoalesce", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue249 [label="#249: malloc/free\nIntegration", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue250 [label="#250: realloc\nAdaptation", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue251 [label="#251: Direct mmap\nPath", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue252 [label="#252: Diagnostics\n& Tests", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue253 [label="#253: Cleanup &\nDocs", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue95 [label="#95: userspace\nmalloc", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-    }
-
-    subgraph cluster_toolchain {
-        label="Toolchain & Compilation";
-        style=filled;
-        fillcolor="#FFFAEF";
-
-        issue29 [label="#29: Cross-compiler\ntoolchain", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue192 [label="#192: crt0\nruntime", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue193 [label="#193: Minimal\nlibc", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue194 [label="#194: Syscall\nABI docs", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue195 [label="#195: Userland\nbuild system", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue190 [label="#190: TCC\nport", fillcolor="#DDA0DD"];
-        issue191 [label="#191: binutils\nport\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-    }
-
-    subgraph cluster_libc_gaps {
-        label="libc Gaps for Doom";
-        style=filled;
-        fillcolor="#FFF8E1";
-
-        issue304 [label="#304: scanf family\nsscanf/scanf/fscanf", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue305 [label="#305: File stdio\nfopen/fclose/fread/fwrite", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue306 [label="#306: Filesystem helpers\nmkdir/remove/rename", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue307 [label="#307: Environment access\ngetenv/putenv", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue308 [label="#308: String utilities\nstrdup/strcasecmp", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue309 [label="#309: Formatted I/O\nsnprintf/vsnprintf", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue310 [label="#310: Math library\nfabs/fabsf/fabsl", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED - ALL LIBC GAPS COMPLETE!
-    }
-
-    subgraph cluster_libc_extended {
-        label="Extended libc (TCC & Beyond)";
-        style=filled;
-        fillcolor="#FFF4E6";
-
-        // TCC blockers (NOW COMPLETE!)
-        issue337 [label="#337: Signal API\nsigaction/sigemptyset\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];  // UNBLOCKED TCC
-        issue338 [label="#338: Float parsing\nstrtod/ldexp\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];  // UNBLOCKED TCC
-
-        // Stubbed functions tracker and sub-issues
-        issue364 [label="#364: Stubbed functions\n(parent tracker)\n✅ CLOSED", fillcolor="#90EE90", style="filled,dashed"];
-        issue423 [label="#423: brk/sbrk shim\nmmap-backed\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];
-        stat_done [label="✅ stat/fstat/lstat\naccess/realpath", fillcolor="#90EE90", style="filled,dashed"];
-        issue365 [label="#365: chmod/fchmod\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];
-        issue366 [label="#366: Pseudo-fs metadata\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];
-        issue367 [label="#367: Rich FAT32 metadata\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue368 [label="#368: pathconf()\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue369 [label="#369: system()\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-
-        // Thread safety
-        issue339 [label="#339: Thread-safe\nlibc", fillcolor="#FFE4B5"];
-
-        // Extended features
-        issue340 [label="#340: Extended stdio\npopen/tmpfile/setvbuf", fillcolor="#FFE4B5"];
-        issue344 [label="#344: Extended math\nsin/cos/exp/log", fillcolor="#FFE4B5"];
-        issue345 [label="#345: Regex\nregcomp/fnmatch", fillcolor="#FFE4B5"];
-        issue347 [label="#347: TTY helpers\nisatty/ttyname", fillcolor="#FFE4B5"];
-        issue348 [label="#348: Multiplexing\nselect/poll/epoll", fillcolor="#FFE4B5"];
-
-        // Future/nice to have
-        issue341 [label="#341: Sockets\nsocket/bind/connect", fillcolor="#E6E6FA"];
-        issue342 [label="#342: Locale/i18n\nsetlocale", fillcolor="#E6E6FA"];
-        issue343 [label="#343: Wide-char\nwchar_t/mbstate_t", fillcolor="#E6E6FA"];
-        issue346 [label="#346: Dynamic loader\ndlopen/dlsym", fillcolor="#E6E6FA"];
-    }
-
-    subgraph cluster_io {
-        label="I/O & File System";
-        style=filled;
-        fillcolor="#FFF8DC";
-
-        issue96 [label="#96: File descriptor\nmanagement", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue60 [label="#60: Filesystem\nsyscalls", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue65 [label="#65: VFS layer", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue189 [label="#189: FAT32\nwrite support (parent)", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED - ALL PHASES COMPLETE!
-        issue291 [label="#291: FAT32 create/\ntruncate primitives", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue292 [label="#292: VFS O_CREAT/\nO_TRUNC/O_EXCL", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue293 [label="#293: FAT32\nregression tests", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue205 [label="#205: Elevator\nI/O scheduler", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-
-        // VFS streaming I/O and buffer cache (parent and breakdown) - ALL COMPLETE ✅
-        issue294 [label="#294: VFS streaming I/O\nand buffer cache (parent)", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue295 [label="#295: Block cache\ninfrastructure", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue296 [label="#296: FAT32 block-level\nI/O", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue297 [label="#297: VFS streaming\nread/write", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue298 [label="#298: Read-ahead\nwrite-behind", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-    }
-
-    subgraph cluster_ipc {
-        label="IPC Mechanisms";
-        style=filled;
-        fillcolor="#F5F0FF";
-
-        // Pipes (parent and breakdown)
-        issue102 [label="#102: Pipes/FIFOs\n(parent)", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue206 [label="#206: Pipe data\nstructure", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue207 [label="#207: Pipe\nsyscall API", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue208 [label="#208: Shell\npipelines", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue209 [label="#209: Named\nFIFOs", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-
-        // Signals (parent and breakdown) - ALL COMPLETE! 🎉
-        issue103 [label="#103: UNIX signals\n(parent)", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue211 [label="#211: Signal\nsyscalls", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue212 [label="#212: Signal\ndelivery", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue213 [label="#213: Shell\nCtrl+C", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED - ALL 4 SIGNAL ISSUES IN DOOM COMPLETE!
-
-        // Shared Memory (broken down)
-        issue215 [label="#215: Shared mem\nmanager", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue216 [label="#216: Shared mem\nsyscalls", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue217 [label="#217: Shared mem\ncleanup", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue218 [label="#218: Shared mem\ntests", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue219 [label="#219: Shared mem\ndocs", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-
-        // Other IPC
-        issue220 [label="#220: ioctl\nsyscall", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue221 [label="#221: Fast syscall\ninstruction", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-    }
-
-    subgraph cluster_hardware {
-        label="Hardware Infrastructure";
-        style=filled;
-        fillcolor="#E8F8FF";
-
-        // ACPI & PCI
-        issue276 [label="#276: UACPI kernel\ninterface (22/22)", fillcolor="#90EE90", style="filled,dashed"];
-        issue278 [label="#278: Kernel work\nqueue system", fillcolor="#90EE90", style="filled,dashed"];
-        issue279 [label="#279: Dynamic IRQ\nhandler registration", fillcolor="#90EE90", style="filled,dashed"];
-        issue280 [label="#280: PCI config\nspace API", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue281 [label="#281: I/O port\nresource mgmt", fillcolor="#90EE90", style="filled,dashed"];
-        issue335 [label="#335: PNP0A08 PCI\nhost bridge", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-
-        // Network
-        issue67 [label="#67: e1000 network\ndriver", fillcolor="#E0FFFF"];
-    }
-
-    subgraph cluster_tty {
-        label="TTY & Terminal Control";
-        style=filled;
-        fillcolor="#FFF9F0";
-
-        issue336 [label="#336: termios support\nline discipline", fillcolor="#FFE4B5"];
-    }
-
-    subgraph cluster_graphics {
-        label="Graphics & Audio (Doom)";
-        style=filled;
-        fillcolor="#FFE4F0";
-
-        issue31 [label="#31: Userspace\ngraphics interface", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue32 [label="#32: Input\nsubsystem", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue33 [label="#33: Audio\nsubsystem", fillcolor="#FFB6E8"];
-        issue136 [label="#136: Device filesystem\n/dev infrastructure", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue140 [label="#140: /dev/kbd0 and\n/dev/fb0 devices", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue143 [label="#143: Mouse\ndriver", fillcolor="#FFB6E8"];
-    }
-
-    subgraph cluster_doom_integration {
-        label="Doom Integration";
-        style=filled;
-        fillcolor="#FFE4F0";
-
-        issue300 [label="#300: meniOS port layer\ndoomgeneric_menios.c", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue301 [label="#301: Framebuffer mmap\n/dev/fb0 pixel access", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue302 [label="#302: Real key events\nscan codes, up/down", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue303 [label="#303: Doom build\nintegration", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED (superseded)
-        issue311 [label="#311: Doom Makefile.menios\nbuild system", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue312 [label="#312: Integrate Doom\ninto meniOS build", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-    }
-
-    subgraph cluster_system_services {
-        label="System Services";
-        style=filled;
-        fillcolor="#FFF9E6";
-
-        issue225 [label="#225: Cron job\nscheduling", fillcolor="#FFE4B5"];
-        issue226 [label="#226: RTC and time\nmanagement (parent)", fillcolor="#FFE4B5"];
-        issue238 [label="#238: rand() and time()\nsupport (parent)", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue239 [label="#239: Kernel time\nsyscalls", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue240 [label="#240: time() in\nlibc", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue241 [label="#241: rand() in\nlibc", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue244 [label="#244: /proc\nfilesystem", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue286 [label="#286: Kernel RTC driver\nand time mgmt", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue287 [label="#287: nanosleep()\nand sleep queue", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue288 [label="#288: Interval timers\nsetitimer()", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue290 [label="#290: Time conversions\ngmtime/mktime/strftime", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue299 [label="#299: Timezone support\nIANA tz database", fillcolor="#E6E6FA"];  // Long term (needs network)
-
-        // New time management child issues
-        issue325 [label="#325: RTC boot-time\nsynchronization", fillcolor="#FFE4B5"];
-        issue326 [label="#326: Centralized\ntimekeeper abstraction", fillcolor="#FFE4B5"];
-        issue327 [label="#327: clock_nanosleep()\nand timerfd", fillcolor="#FFE4B5"];
-        issue328 [label="#328: ITIMER_VIRTUAL\nand ITIMER_PROF", fillcolor="#FFE4B5"];
-        issue329 [label="#329: Extended clock IDs\nMONOTONIC_RAW/BOOTTIME", fillcolor="#FFE4B5"];
-        issue330 [label="#330: Basic timezone\nTZ environment variable", fillcolor="#FFE4B5"];
-    }
-
-    subgraph cluster_utilities {
-        label="Utilities & Tools";
-        style=filled;
-        fillcolor="#F5F5DC";
-
-        issue234 [label="#234: grep\nutility", fillcolor="#E0FFFF"];
-        issue235 [label="#235: xargs\nutility", fillcolor="#E0FFFF"];
-        issue237 [label="#237: Shell\nvalidation script", fillcolor="#E0FFFF"];
-        issue242 [label="#242: PATH tab\ncompletion", fillcolor="#E0FFFF"];
-        issue243 [label="#243: /bin/mem\nutility", fillcolor="#90EE90", style="filled,dashed"];
-        issue313 [label="#313: Filesystem hierarchy\norganization (FHS)", fillcolor="#E0FFFF"];
-        issue314 [label="#314: Shell startup scripts\n.moshrc support", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue315 [label="#315: Message of the day\nmotd command", fillcolor="#E0FFFF"];
-        issue316 [label="#316: touch command\nfile creation", fillcolor="#E0FFFF"];
-        issue317 [label="#317: utime() syscall\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];
-        issue318 [label="#318: uname command\nsystem information", fillcolor="#E0FFFF"];
-        issue363 [label="#363: Serial port FD\ndebug logging", fillcolor="#FFE4B5"];
-        issue370 [label="#370: stat command\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];
-        issue372 [label="#372: shutdown command\n✅ COMPLETE", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue373 [label="#373: realpath command\npath canonicalization", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-    }
-
-    subgraph cluster_hibernation {
-        label="Hibernation (Suspend-to-Disk)";
-        style=filled;
-        fillcolor="#E8E0FF";
-
-        issue254 [label="#254: Hibernation\nInfrastructure", fillcolor="#E6E6FA"];
-        issue255 [label="#255: Process State\nSerialization", fillcolor="#E6E6FA"];
-        issue256 [label="#256: Memory\nSnapshot/Restore", fillcolor="#E6E6FA"];
-        issue257 [label="#257: SQLite Hibernate\nMetadata", fillcolor="#E6E6FA"];
-        issue258 [label="#258: Resume from\nHibernation", fillcolor="#E6E6FA"];
-    }
-
-    subgraph cluster_sqlite {
-        label="SQLite Integration";
-        style=filled;
-        fillcolor="#FFF0F5";
-
-        issue259 [label="#259: Package Mgmt\nDatabase", fillcolor="#E6E6FA"];
-        issue260 [label="#260: Structured\nLogging", fillcolor="#E6E6FA"];
-    }
-
-    subgraph cluster_bugs {
-        label="Bug Fixes & Stability";
-        style=filled;
-        fillcolor="#FFE4E4";
-
-        issue202 [label="#202: /dev/zero\nEOF bug", fillcolor="#FFB6C1"];
-        issue203 [label="#203: Pipeline\nhang bug", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue236 [label="#236: Delete key\nnot working", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue262 [label="#262: User-mode\npage fault handling", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue274 [label="#274: Init process\ncrash fix", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue319 [label="#319: Doom null\npointer crash", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue320 [label="#320: Shell hang\nafter Doom crash", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue322 [label="#322: Shell alarm\ncrash (stack)", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue323 [label="#323: Shell crash\nafter Doom exit", fillcolor="#90EE90", style="filled,dashed"];  // CLOSED
-        issue371 [label="#371: ld freeze bug\nversion queries hang", fillcolor="#FFB6C1"];
-    }
-
-    // Foundation dependencies
-    issue35 -> issue57 [style=dashed, color=gray];
-    issue57 -> issue89 [style=dashed, color=gray];
-    issue57 -> issue93 [style=dashed, color=gray];
-    issue89 -> issue95 [style=dashed, color=gray];
-
-    // Buddy Allocator migration chain (green for memory management)
-    issue245 -> issue246 [color=green, penwidth=2, label="survey→config", style=dashed];
-    issue246 -> issue247 [color=green, penwidth=2, label="config→arena", style=dashed];
-    issue247 -> issue248 [color=green, penwidth=2, label="arena→split/coalesce", style=dashed];
-    issue248 -> issue249 [color=green, penwidth=2, label="core→API", style=dashed];
-    issue249 -> issue250 [color=green, penwidth=2, label="malloc→realloc", style=dashed];
-    issue249 -> issue251 [color=green, penwidth=2, label="malloc→mmap", style=dashed];
-    issue248 -> issue252 [color=green, label="core→tests", style=dashed];
-    issue249 -> issue252 [color=green, label="API→tests", style=dashed];
-    issue252 -> issue253 [color=green, penwidth=2, label="tests→cleanup", style=dashed];
-
-    // Threading dependencies
-    issue34 -> issue108 [color=blue, penwidth=2, style=dashed];
-    issue36 -> issue108 [color=blue, penwidth=2, style=dashed];
-    issue57 -> issue108 [color=blue, penwidth=2, style=dashed];
-    issue108 -> issue109 [color=blue, penwidth=2, style=dashed];
-    issue109 -> issue110 [color=blue, penwidth=2];
-    issue108 -> issue113 [color=blue, penwidth=2, style=dashed];
-
-    // Shell milestone dependencies (some complete)
-    issue148 -> issue180 [color=green, penwidth=2, style=dashed];
-    issue148 -> issue185 [color=green, penwidth=2, style=dashed];
-    issue148 -> issue188 [color=green, penwidth=2, style=dashed];
-    issue148 -> issue193 [color=green, penwidth=2, style=dashed];
-    issue145 -> issue182 [label="#145: waitpid", color=green];
-    issue149 -> issue182 [label="#149: init", color=green];
-    issue151 -> issue181 [label="#151: tmpfs", color=green];
-
-    // Toolchain dependencies (some complete)
-    issue192 -> issue193 [color=orange, penwidth=2, style=dashed];
-    issue148 -> issue193 [color=orange, style=dashed];
-    issue192 -> issue195 [color=orange, style=dashed];
-    issue193 -> issue195 [color=orange, penwidth=2, style=dashed];
-    issue192 -> issue29 [color=orange, style=dashed];
-    issue193 -> issue29 [color=orange, style=dashed];
-    issue194 -> issue29 [color=orange];
-    issue195 -> issue29 [color=orange, penwidth=2];
-    issue193 -> issue304 [color=orange, style=dashed, label="libc"];  // libc -> scanf family
-
-    // Native compilation dependencies - FULLY UNBLOCKED! ✅
-    issue29 -> issue190 [color=purple, style=dashed];
-    issue193 -> issue190 [color=purple, style=dashed];
-    issue208 -> issue190 [color=purple, label="pipes", style=dashed];
-    issue189 -> issue190 [color=purple, style=dashed];  // FAT32 write ✅ COMPLETE!
-    issue205 -> issue190 [color=teal, label="I/O perf", style=dashed];
-    issue253 -> issue190 [color=green, penwidth=3, label="BUDDY\nCOMPLETE ✅", style=dashed];  // Buddy milestone complete!
-
-    issue29 -> issue191 [color=purple, style=dashed];
-    issue193 -> issue191 [color=purple, style=dashed];
-    issue189 -> issue191 [color=purple, style=dashed];  // FAT32 write ✅ COMPLETE!
-    issue205 -> issue191 [color=teal, label="I/O perf", style=dashed];
-    issue253 -> issue191 [color=green, penwidth=3, label="BUDDY\nCOMPLETE ✅", style=dashed];  // Buddy milestone complete!
-    issue371 -> issue191 [color=red, penwidth=3, label="BLOCKS\nBUG", style=bold];  // ld freeze bug blocks binutils
-
-    // Shell UX dependencies (some complete)
-    issue148 -> issue197 [color=cyan, style=dashed];
-    issue147 -> issue197 [color=cyan];
-    issue147 -> issue222 [color=cyan];
-    issue156 -> issue199 [label="#156: history", color=cyan, style=dashed];
-    issue143 -> issue201 [label="#143: PS/2 mouse", color=cyan];
-    issue144 -> issue201 [label="#144: USB mouse", color=cyan];
-
-    // Process tools dependencies
-    issue213 -> issue187 [color=brown, label="signals for kill", style=dashed];
-
-    // Bug fix relationships
-    issue137 -> issue202 [label="#137: /dev/zero", style=dotted];
-    issue208 -> issue203 [label="shell pipelines", style=dotted];
-    issue165 -> issue203 [label="#165: pipeline", style=dotted];
-
-    // File system write support - FAT32 breakdown (ALL COMPLETE ✅)
-    issue60 -> issue189 [style=dashed, color=gray];
-    issue189 -> issue291 [color=purple, style=dashed, label="breakdown"];  // parent -> primitives ✅
-    issue189 -> issue292 [color=purple, style=dashed, label="breakdown"];  // parent -> VFS integration ✅
-    issue189 -> issue293 [color=purple, style=dashed, label="breakdown"];  // parent -> tests ✅
-    issue291 -> issue292 [color=purple, penwidth=2, style=dashed];  // primitives -> VFS integration ✅
-    issue291 -> issue293 [color=purple, style=dashed];  // primitives -> tests ✅
-    issue292 -> issue293 [color=purple, style=dashed];  // VFS integration -> tests ✅
-
-    // VFS streaming I/O and buffer cache - breakdown (ALL COMPLETE ✅)
-    issue65 -> issue294 [style=dashed, color=gray, label="VFS layer"];  // VFS -> streaming I/O parent
-    issue205 -> issue294 [style=dashed, color=gray, label="I/O scheduler"];  // I/O scheduler -> streaming I/O parent
-    issue294 -> issue295 [color=teal, style=dashed, label="breakdown"];  // parent -> block cache ✅
-    issue294 -> issue296 [color=teal, style=dashed, label="breakdown"];  // parent -> FAT32 block I/O ✅
-    issue294 -> issue297 [color=teal, style=dashed, label="breakdown"];  // parent -> VFS streaming ✅
-    issue294 -> issue298 [color=teal, style=dashed, label="breakdown"];  // parent -> read-ahead/write-behind ✅
-    issue295 -> issue296 [color=teal, penwidth=2, style=dashed, label="cache→FAT32"];  // block cache -> FAT32 block I/O ✅
-    issue296 -> issue297 [color=teal, penwidth=2, style=dashed, label="FAT32→VFS"];  // FAT32 block I/O -> VFS streaming ✅
-    issue297 -> issue298 [color=teal, penwidth=2, style=dashed, label="streaming→perf"];  // VFS streaming -> read-ahead/write-behind ✅
-
-    // Streaming I/O benefits ext2 (COMPLETE ✅)
-    issue298 -> issue60 [color=teal, label="enables ext2", style=dashed];  // read-ahead/write-behind -> ext2 (ready now!)
-
-    // I/O scheduler dependencies (✅ COMPLETE)
-    issue114 -> issue205 [label="#114: block device", style=dashed, color=gray];
-    issue62 -> issue205 [label="#62: AHCI", style=dashed, color=gray];
-    issue63 -> issue205 [label="#63: cache", style=dashed, color=gray];
-    issue205 -> issue189 [color=teal, style=dashed];
-    issue205 -> issue190 [color=teal, style=dashed];
-    issue205 -> issue191 [color=teal, style=dashed];
-
-    // Pipes dependencies (sequential)
-    issue96 -> issue206 [label="#96: fd mgmt", style=dashed, color=gray];
-    issue40 -> issue206 [label="#40: condvar", style=dashed, color=gray];
-    issue206 -> issue207 [color=purple, penwidth=2, style=dashed];
-    issue207 -> issue208 [color=purple, penwidth=2, style=dashed];
-    issue208 -> issue209 [color=purple, style=dashed];
-    issue65 -> issue209 [label="#65: VFS", style=dashed, color=gray];
-
-    // Signals dependencies (sequential) - ALL COMPLETE! ✅
-    issue93 -> issue211 [label="#93: fork/exec", style=dashed, color=gray];
-    issue34 -> issue211 [label="#34: scheduler", style=dashed, color=gray];
-    issue211 -> issue212 [color=gray, penwidth=2, style=dashed];
-    issue212 -> issue213 [color=gray, penwidth=2, style=dashed];
-    issue213 -> issue103 [color=gray, penwidth=2, style=dashed, label="complete"];
-
-    // Shared Memory dependencies (sequential) - ALL COMPLETE! ✅
-    issue57 -> issue215 [label="#57: VM", style=dashed, color=gray];
-    issue89 -> issue215 [label="#89: mmap", style=dashed, color=gray];
-    issue215 -> issue216 [color=gray, penwidth=2, style=dashed];
-    issue216 -> issue217 [color=gray, penwidth=2, style=dashed];
-    issue217 -> issue218 [color=gray, penwidth=2, style=dashed];
-    issue218 -> issue219 [color=gray, style=dashed];
-
-    // IPC integration (removed #105-#107 from Doom milestone)
-
-    // ioctl dependencies
-    issue96 -> issue220 [label="#96: fd mgmt", style=dashed, color=gray];
-    issue60 -> issue220 [label="#60: file syscalls", style=dashed, color=gray];
-
-    // Parent issue relationships (pipes and signals)
-    issue102 -> issue206 [color=purple, style=dashed, label="breakdown"];
-    issue103 -> issue211 [color=purple, style=dashed, label="breakdown"];
-
-    // Shell core dependencies
-    issue148 -> issue163 [color=green, style=dashed];  // env vars -> built-ins
-    issue148 -> issue224 [color=green];  // env vars -> unset
-    issue163 -> issue224 [color=green];  // built-ins -> unset
-    issue162 -> issue54 [color=green, style=dashed];  // command exec -> mosh default
-    issue161 -> issue162 [color=green, style=dashed];  // REPL -> command exec
-    issue164 -> issue159 [color=green];  // basic I/O -> advanced I/O
-    issue208 -> issue204 [color=green, style=dashed];  // pipelines -> logical operators
-    issue158 -> issue187 [color=green, style=dashed];  // job control -> ps/kill
-
-    // Shell UX line editing progression
-    issue160 -> issue198 [color=cyan, style=dashed];  // line editing keys -> Ctrl+A/E
-
-    // Cron dependencies
-    issue226 -> issue225 [color=brown, penwidth=2, label="time syscalls"];  // RTC/time -> cron
-    issue213 -> issue225 [color=brown, label="signals"];  // Ctrl+C signals -> cron
-    issue96 -> issue225 [color=brown, label="file I/O"];  // fd mgmt -> cron
-    issue148 -> issue225 [color=brown, label="env vars"];  // env -> cron
-
-    // Graphics/Audio dependencies (for Doom)
-    issue96 -> issue31 [color=purple, style=dashed];  // fd mgmt -> graphics
-    issue32 -> issue31 [color=purple];  // input -> graphics
-    issue65 -> issue136 [color=purple, style=dashed, label="VFS"];  // VFS -> devfs
-    issue136 -> issue140 [color=purple, style=dashed];  // devfs -> /dev/kbd0 and /dev/fb0
-    issue31 -> issue140 [color=purple, style=dashed];  // graphics infra -> /dev/fb0
-    issue32 -> issue140 [color=purple, style=dashed];  // input infra -> /dev/kbd0
-
-    // Doom Integration dependencies
-    issue31 -> issue301 [color=red, penwidth=2, style=dashed];  // graphics infra -> framebuffer mmap
-    issue89 -> issue301 [color=red, style=dashed];  // mmap syscall -> framebuffer mmap
-    issue220 -> issue301 [color=red, style=dashed];  // ioctl -> framebuffer geometry
-    issue136 -> issue301 [color=red, style=dashed];  // devfs -> /dev/fb0
-    issue32 -> issue302 [color=red, penwidth=2, style=dashed];  // input infra -> key events
-    issue220 -> issue302 [color=red, style=dashed];  // ioctl -> keyboard control
-    issue301 -> issue300 [color=red, penwidth=3, label="DOOM", style=dashed];  // framebuffer -> port layer
-    issue302 -> issue300 [color=red, penwidth=3, label="DOOM", style=dashed];  // key events -> port layer
-    issue287 -> issue300 [color=red, style=dashed];  // nanosleep -> DG_SleepMs
-    issue240 -> issue300 [color=red, style=dashed];  // gettimeofday -> DG_GetTicksMs
-    issue288 -> issue300 [color=red, style=dashed];  // setitimer -> game timing
-    issue304 -> issue300 [color=red, penwidth=2, label="config\nparsing", style=dashed];  // scanf -> config parsing
-
-    // libc gaps dependencies for Doom
-    issue96 -> issue305 [color=gray, style=dashed, label="fd"];  // fd mgmt -> file stdio ✅ CLOSED
-    issue189 -> issue305 [color=gray, style=dashed, label="FAT32"];  // FAT32 write -> file stdio ✅ CLOSED
-    issue294 -> issue305 [color=gray, style=dashed, label="streaming"];  // VFS streaming -> file stdio ✅ CLOSED
-    issue193 -> issue305 [color=gray, style=dashed];  // libc -> file stdio ✅ CLOSED
-    issue193 -> issue306 [color=gray, style=dashed];  // libc -> filesystem helpers ✅ CLOSED
-    issue60 -> issue306 [color=gray, style=dashed];  // filesystem syscalls -> helpers ✅ CLOSED
-    issue65 -> issue306 [color=gray, style=dashed];  // VFS -> helpers ✅ CLOSED
-    issue148 -> issue307 [color=gray, style=dashed];  // env vars -> getenv/putenv ✅ CLOSED
-    issue193 -> issue307 [color=gray, style=dashed];  // libc -> getenv/putenv ✅ CLOSED
-    issue95 -> issue308 [color=gray, style=dashed];  // malloc -> strdup ✅ CLOSED
-    issue193 -> issue308 [color=gray, style=dashed];  // libc -> string utilities ✅ CLOSED
-    issue193 -> issue309 [color=gray, style=dashed];  // libc -> formatted I/O ✅ CLOSED
-    issue304 -> issue309 [color=gray, style=dashed];  // scanf -> snprintf family ✅ CLOSED
-    issue193 -> issue310 [color=gray, style=dashed];  // libc -> math library ✅ CLOSED
-
-    // Doom build system dependencies - ALL COMPLETE! 🎉
-    issue305 -> issue311 [color=gray, penwidth=2, style=dashed];  // file stdio -> Doom build ✅ CLOSED
-    issue306 -> issue311 [color=gray, penwidth=2, style=dashed];  // filesystem helpers -> Doom build ✅ CLOSED
-    issue307 -> issue311 [color=gray, penwidth=2, style=dashed];  // environment -> Doom build ✅ CLOSED
-    issue308 -> issue311 [color=gray, penwidth=2, style=dashed];  // string utilities -> Doom build ✅ CLOSED
-    issue309 -> issue311 [color=gray, penwidth=2, style=dashed];  // formatted I/O -> Doom build ✅ CLOSED
-    issue310 -> issue311 [color=gray, penwidth=2, style=dashed];  // math library -> Doom build ✅ CLOSED
-    issue300 -> issue311 [color=gray, penwidth=3, label="DOOM", style=dashed];  // port layer -> build system ✅ CLOSED
-
-    issue311 -> issue312 [color=gray, penwidth=3, label="DOOM\nCOMPLETE ✅", style=dashed];  // Doom build -> integration ✅ CLOSED
-    issue192 -> issue312 [color=gray, style=dashed];  // crt0 -> integration ✅ CLOSED
-    issue193 -> issue312 [color=gray, style=dashed];  // libc -> integration ✅ CLOSED
-    issue195 -> issue312 [color=gray, style=dashed];  // userland build -> integration ✅ CLOSED
-    issue29 -> issue312 [color=gray, style=dashed];  // cross-compiler -> integration ✅ CLOSED
-
-    // Old build integration (superseded)
-    issue312 -> issue303 [color=gray, style=dotted, label="superseded by\n#311/#312"];
-
-    // Time/Random dependencies - Partial complete
-    issue238 -> issue239 [color=brown, style=dashed, label="breakdown"];  // parent -> kernel time
-    issue238 -> issue240 [color=brown, style=dashed, label="breakdown"];  // parent -> libc time
-    issue238 -> issue241 [color=brown, style=dashed, label="breakdown"];  // parent -> rand
-    issue286 -> issue239 [color=brown, style=dashed];  // RTC driver -> kernel time syscalls ✅
-    issue239 -> issue240 [color=brown, style=dashed];  // kernel time syscalls -> libc time ✅
-    issue239 -> issue226 [color=brown];  // kernel time syscalls -> RTC management
-    issue239 -> issue287 [color=brown, style=dashed];  // kernel time syscalls -> nanosleep ✅
-    issue239 -> issue288 [color=brown, style=dashed];  // kernel time syscalls -> setitimer ✅
-    issue286 -> issue226 [color=brown];  // RTC driver -> RTC management (part of #226 breakdown)
-    issue287 -> issue226 [color=brown];  // nanosleep -> RTC management (part of #226 breakdown)
-    issue288 -> issue226 [color=brown];  // setitimer -> RTC management (part of #226 breakdown)
-    issue193 -> issue241 [label="libc", color=brown, style=dashed];  // libc -> rand() ✅
-    issue239 -> issue290 [color=brown, style=dashed];  // kernel time syscalls -> time conversions ✅
-    issue290 -> issue299 [color=brown];  // time conversions -> timezone support (foundation)
-    issue189 -> issue299 [color=brown, style=dashed];  // FAT32 writes -> timezone (needs /usr/share/zoneinfo)
-
-    // New time management child issue dependencies
-    issue226 -> issue325 [color=brown, penwidth=2, label="breakdown"];  // parent -> RTC boot sync
-    issue226 -> issue326 [color=brown, penwidth=2, label="breakdown"];  // parent -> timekeeper
-    issue226 -> issue327 [color=brown, penwidth=2, label="breakdown"];  // parent -> clock_nanosleep
-    issue226 -> issue328 [color=brown, penwidth=2, label="breakdown"];  // parent -> ITIMER_VIRTUAL/PROF
-    issue226 -> issue329 [color=brown, penwidth=2, label="breakdown"];  // parent -> extended clocks
-    issue226 -> issue330 [color=brown, penwidth=2, label="breakdown"];  // parent -> TZ support
-
-    issue286 -> issue325 [color=brown];  // RTC driver -> RTC boot sync
-    issue239 -> issue325 [color=brown];  // kernel time syscalls -> RTC boot sync
-    issue286 -> issue326 [color=brown];  // RTC driver -> timekeeper
-    issue325 -> issue326 [color=brown, penwidth=2];  // RTC boot sync -> timekeeper
-    issue287 -> issue327 [color=brown];  // nanosleep -> clock_nanosleep
-    issue326 -> issue327 [color=brown, penwidth=2];  // timekeeper -> clock_nanosleep
-    issue96 -> issue327 [color=brown];  // fd mgmt -> timerfd
-    issue288 -> issue328 [color=brown];  // setitimer -> ITIMER_VIRTUAL/PROF
-    issue213 -> issue328 [color=brown];  // signal delivery -> timer signals
-    issue34 -> issue328 [color=brown];  // scheduler -> CPU time tracking
-    issue328 -> issue329 [color=brown, penwidth=2];  // CPU time -> extended clocks
-    issue326 -> issue329 [color=brown];  // timekeeper -> extended clocks
-    issue109 -> issue329 [color=brown];  // threading -> THREAD_CPUTIME_ID
-    issue290 -> issue330 [color=brown];  // time conversions -> TZ support
-    issue307 -> issue330 [color=brown];  // getenv/putenv -> TZ support
-    issue330 -> issue299 [color=brown, penwidth=2];  // basic TZ -> full IANA database
-
-    // Procfs dependencies
-    issue65 -> issue244 [label="VFS", style=dashed, color=gray];  // VFS -> procfs
-    issue93 -> issue244 [label="fork/exec", style=dashed, color=gray];  // process mgmt -> procfs
-
-    // Utility dependencies
-    issue193 -> issue234 [label="libc", color=brown];  // libc -> grep
-    issue193 -> issue235 [label="libc", color=brown];  // libc -> xargs
-    issue234 -> issue235 [label="grep", color=brown];  // grep -> xargs
-    issue185 -> issue242 [label="PATH search", color=cyan];  // PATH search -> PATH tab completion
-    issue244 -> issue243 [label="procfs", color=brown];  // procfs -> /bin/mem utility
-
-    // New utility dependencies
-    issue193 -> issue313 [label="libc", color=brown];  // libc -> filesystem organization
-    issue193 -> issue314 [label="libc", color=gray, style=dashed];  // libc -> .moshrc ✅ CLOSED
-    issue162 -> issue314 [label="command exec", color=gray, style=dashed];  // command execution -> .moshrc ✅ CLOSED
-    issue313 -> issue315 [label="/etc", color=brown];  // filesystem org -> motd
-    issue193 -> issue315 [label="libc", color=brown];  // libc -> motd
-    issue193 -> issue316 [label="libc", color=brown];  // libc -> touch
-    issue193 -> issue317 [label="libc", color=brown];  // libc -> utime
-    issue193 -> issue318 [label="libc", color=brown];  // libc -> uname
-    issue193 -> issue363 [label="libc", color=brown];  // libc -> serial port FD
-    issue96 -> issue363 [label="fd mgmt", color=brown];  // fd mgmt -> serial port FD
-
-    // Stubbed functions dependencies
-    issue193 -> issue364 [color=orange, penwidth=2];  // libc -> stubbed functions tracker
-    issue364 -> stat_done [style=dashed, color=green];  // tracker -> stat family (complete)
-    issue364 -> issue365 [color=orange];  // tracker -> chmod/fchmod
-    issue364 -> issue366 [color=orange];  // tracker -> pseudo-fs metadata
-    issue364 -> issue367 [color=orange];  // tracker -> rich FAT32 metadata
-    issue364 -> issue368 [color=orange, style=dotted];  // tracker -> pathconf (low priority)
-    issue364 -> issue369 [color=orange];  // tracker -> system()
-    issue364 -> issue423 [color=green, style=dashed, label="brk/sbrk ✅"];  // tracker -> brk/sbrk shim (complete)
-    issue89 -> issue423 [color=green, style=dashed, label="uses mmap"];  // mmap syscalls -> brk/sbrk shim
-    stat_done -> issue365 [color=brown, style=dashed, label="uses stat"];  // stat -> chmod
-    stat_done -> issue317 [color=brown, style=dashed, label="uses stat"];  // stat -> utime
-    issue54 -> issue369 [label="mosh -c", color=brown];  // mosh shell -> system()
-
-    // stat command dependencies
-    stat_done -> issue370 [color=green, penwidth=2, label="stat syscalls"];  // stat infrastructure -> stat command
-    issue193 -> issue370 [color=green, style=dashed];  // libc -> stat command
-    issue366 -> issue370 [color=blue, style=dotted, label="improves output"];  // pseudo-fs metadata -> stat command
-    issue367 -> issue370 [color=blue, style=dotted, label="improves output"];  // rich FAT32 metadata -> stat command
-
-    // shutdown command dependencies
-    issue193 -> issue372 [color=green, style=dashed];  // libc -> shutdown command
-    issue276 -> issue372 [color=teal, style=dotted, label="ACPI infra"];  // UACPI -> shutdown (ACPI already exists)
-
-    // realpath command dependencies
-    issue193 -> issue373 [color=green, style=dashed];  // libc -> realpath command
-    stat_done -> issue373 [color=green, penwidth=2, label="realpath() ✅"];  // realpath() function -> realpath command
-
-    // Hibernation dependencies
-    issue93 -> issue254 [label="fork/exec"];  // process mgmt -> hibernation infra
-    issue57 -> issue254 [label="VM"];  // VM -> hibernation infra
-    issue189 -> issue254 [label="FAT32 write"];  // FAT32 write -> hibernation infra
-    issue254 -> issue255 [color=purple, penwidth=2];  // infra -> process serialization
-    issue254 -> issue256 [color=purple, penwidth=2];  // infra -> memory snapshot
-    issue254 -> issue257 [color=purple, penwidth=2];  // infra -> SQLite metadata
-    issue193 -> issue257 [label="libc"];  // libc -> SQLite
-    issue255 -> issue258 [color=purple];  // process serialization -> resume
-    issue256 -> issue258 [color=purple];  // memory snapshot -> resume
-    issue257 -> issue258 [color=purple];  // SQLite metadata -> resume
-
-    // SQLite dependencies
-    issue257 -> issue259 [color=purple, penwidth=2];  // SQLite integration -> package mgmt
-    issue189 -> issue259 [label="FAT32 write"];  // FAT32 write -> package mgmt
-    issue257 -> issue260 [color=purple, penwidth=2];  // SQLite integration -> structured logging
-
-    // ACPI and PCI infrastructure dependencies
-    issue335 -> issue280 [color=teal, penwidth=2, style=dashed, label="PCI root"];  // PCI host bridge -> config API ✅
-    issue280 -> issue276 [color=teal, penwidth=2, style=dashed];  // PCI config -> UACPI (for pci_read/write) ✅
-    issue278 -> issue276 [color=green, penwidth=2, style=dashed];  // work queue -> UACPI (for schedule_work)
-    issue279 -> issue276 [color=green, penwidth=2, style=dashed];  // IRQ handlers -> UACPI (for install/uninstall interrupt)
-    issue281 -> issue276 [color=green, penwidth=2, style=dashed];  // I/O port mgmt -> UACPI (for io_map/unmap/read/write)
-
-    // Network driver dependencies
-    issue335 -> issue67 [color=teal, style=dashed, label="PCI enum"];  // PCI enumeration -> e1000 ✅
-    issue280 -> issue67 [color=teal, style=dashed];  // PCI config -> e1000 ✅
-    issue279 -> issue67 [color=green, penwidth=2, style=dashed, label="IRQ"];  // IRQ handlers -> e1000 (for interrupt-driven I/O)
-
-    // TTY termios dependencies
-    issue220 -> issue336 [color=brown, style=dashed, label="ioctl"];  // ioctl syscall -> termios ✅
-    issue96 -> issue336 [color=brown, style=dashed, label="fd"];  // fd mgmt -> termios ✅
-    issue136 -> issue336 [color=brown, style=dashed, label="devfs"];  // devfs -> termios ✅
-    issue140 -> issue336 [color=brown, style=dashed, label="/dev/tty0"];  // /dev/tty0 -> termios ✅
-    issue193 -> issue336 [color=brown, style=dashed, label="libc"];  // libc -> termios ✅
-    issue213 -> issue336 [color=brown, style=dotted, label="signals"];  // signal delivery -> ISIG (nice to have) ✅
-    issue158 -> issue336 [color=brown, style=dotted, label="job control"];  // job control -> TIOCGPGRP (nice to have) ✅
-
-    // Extended libc dependencies - TCC BLOCKERS NOW COMPLETE
-    issue213 -> issue337 [color=green, penwidth=2, style=dashed, label="signal delivery ✅"];  // signal delivery -> sigaction API ✅
-    issue193 -> issue337 [color=green, penwidth=2, style=dashed];  // libc -> signal API ✅
-    issue337 -> issue190 [color=green, penwidth=2, style=dashed, label="signals ✅"];  // signal API -> TCC ✅ UNBLOCKED
-
-    issue310 -> issue338 [color=green, penwidth=2, style=dashed, label="fabs ✅"];  // basic math -> float parsing ✅
-    issue193 -> issue338 [color=green, penwidth=2, style=dashed];  // libc -> float parsing ✅
-    issue338 -> issue190 [color=green, penwidth=2, style=dashed, label="float parsing ✅"];  // float parsing -> TCC ✅ UNBLOCKED
-
-    // Thread-safe libc
-    issue109 -> issue339 [color=blue, penwidth=2];  // pthread -> thread-safe libc
-
-    // Extended stdio
-    issue193 -> issue340 [color=orange, style=dashed];  // libc -> extended stdio ✅
-    issue208 -> issue340 [color=orange, style=dashed];  // pipes -> popen ✅
-
-    // Extended math
-    issue193 -> issue344 [color=orange, style=dashed];  // libc -> extended math ✅
-    issue338 -> issue344 [color=green, style=dashed, label="ldexp ✅"];  // float parsing -> extended math ✅
-
-    // Regex
-    issue193 -> issue345 [color=orange, style=dashed];  // libc -> regex ✅
-
-    // TTY helpers
-    issue193 -> issue347 [color=brown, style=dashed];  // libc -> TTY helpers ✅
-    issue336 -> issue347 [color=brown];  // termios -> TTY helpers
-
-    // Multiplexing
-    issue193 -> issue348 [color=brown, style=dashed];  // libc -> multiplexing ✅
-    issue96 -> issue348 [color=brown, style=dashed];  // fd mgmt -> multiplexing ✅
-
-    // Sockets
-    issue67 -> issue341 [color=teal];  // e1000 driver -> sockets (needs TCP/IP stack)
-    issue193 -> issue341 [color=teal, style=dashed];  // libc -> sockets ✅
-
-    // Locale
-    issue193 -> issue342 [color=orange, style=dashed];  // libc -> locale ✅
-
-    // Wide-char
-    issue193 -> issue343 [color=orange, style=dashed];  // libc -> wide-char ✅
-
-    // Dynamic loader
-    issue193 -> issue346 [color=purple, style=dashed];  // libc -> dlopen ✅
-
-    // Critical path highlighting
-    edge [color=red, penwidth=3];
-    issue192 -> issue193 [label="TOOLCHAIN\nCRITICAL", style=dashed];
-    issue193 -> issue29 [label="TOOLCHAIN\nCRITICAL", style=dashed];
-    issue245 -> issue246 [label="BUDDY\nCOMPLETE ✅", style=dashed];
-    issue248 -> issue249 [label="BUDDY\nCOMPLETE ✅", style=dashed];
-    issue252 -> issue253 [label="BUDDY\nCOMPLETE ✅", style=dashed];
-
-    // Legend
-    subgraph cluster_legend {
-        label="Legend";
-        style=filled;
-        fillcolor="#F9F9F9";
-
-        legend_open [label="Open Issue", fillcolor="#FFE6E6"];
-        legend_closed [label="Closed Issue", fillcolor="#90EE90", style="filled,dashed"];
-        legend_buddy [label="Buddy Allocator", fillcolor="#C8E6C9"];
-        legend_shell [label="Shell Milestone", fillcolor="#FFE4B5"];
-        legend_toolchain [label="Toolchain", fillcolor="#FFE4B5"];
-        legend_ux [label="UX Features", fillcolor="#E0FFFF"];
-        legend_bugs [label="Bugs", fillcolor="#FFB6C1"];
-    }
+digraph Issues {
+    graph [label="Project issue map | 2026-12-11", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
+    node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, color="#475569"];
+    edge [color="#475569", arrowsize=0.65];
+    graph [layout=sfdp, overlap=prism, pack=true, sep="+12", K=2, start=42];
+    issue1 [label="#1  closed\nIs this OS buildable, if yes, can\nI get build instructions?", fillcolor="#d7eddf"];
+    issue4 [label="#4  closed\nFix the PF handler to show the\nright data", fillcolor="#d7eddf"];
+    issue5 [label="#5  closed\nFix the GPF handler to show the\nright data", fillcolor="#d7eddf"];
+    issue6 [label="#6  closed\nFix kmalloc to get memory from the\nvirtual memory", fillcolor="#d7eddf"];
+    issue7 [label="#7  closed\nFix virtual_to_physical\ncalculation", fillcolor="#d7eddf"];
+    issue8 [label="#8  closed\nAdd ANSI and scrolling to the\nconsole", fillcolor="#d7eddf"];
+    issue9 [label="#9  closed\nComplete the vsprintk function and\nadd tests", fillcolor="#d7eddf"];
+    issue10 [label="#10  closed\nAlign kernel thread sleep state\nwith scheduler enums", fillcolor="#d7eddf"];
+    issue11 [label="#11  closed\nPropagate kernel thread\ntermination status for joins", fillcolor="#d7eddf"];
+    issue12 [label="#12  closed\nCalibrate TSC timekeeping and\ninitialise boot time", fillcolor="#d7eddf"];
+    issue17 [label="#17  closed\nUpdate Limine bootloader to v10\nbinary release", fillcolor="#d7eddf"];
+    issue18 [label="#18  closed\nStabilise kernel thread scheduling\nstack", fillcolor="#d7eddf"];
+    issue19 [label="#19  closed\nPublish and refresh Docker build\nimage", fillcolor="#d7eddf"];
+    issue20 [label="#20  closed\nRefine kthread termination flow", fillcolor="#d7eddf"];
+    issue21 [label="#21  closed\nDecode PS/2 keyboard input\ncorrectly", fillcolor="#d7eddf"];
+    issue22 [label="#22  closed\nImplement proper hardware probing\nand driver connection", fillcolor="#d7eddf"];
+    issue23 [label="#23  closed\nRefactor code structure to make it\nmore organized", fillcolor="#d7eddf"];
+    issue24 [label="#24  open\nOptimize screen font definition\nand storage", fillcolor="#fff0c5"];
+    issue25 [label="#25  closed\nFix caret rendering to prevent\ncharacter erasure", fillcolor="#d7eddf"];
+    issue26 [label="#26  closed\nImplement ELF loader for userland\nprograms", fillcolor="#d7eddf"];
+    issue27 [label="#27  closed\nImplement syscall ABI and\ndispatcher", fillcolor="#d7eddf"];
+    issue28 [label="#28  closed\nImplement per-process virtual\nmemory management", fillcolor="#d7eddf"];
+    issue29 [label="#29  closed\nCreate cross-compiler toolchain\nfor userland", fillcolor="#d7eddf"];
+    issue30 [label="#30  closed\nImplement filesystem support and\nVFS layer", fillcolor="#d7eddf"];
+    issue31 [label="#31  closed\nImplement userspace\ngraphics/framebuffer interface", fillcolor="#d7eddf"];
+    issue32 [label="#32  closed\nImplement userspace input\nsubsystem", fillcolor="#d7eddf"];
+    issue33 [label="#33  open\nImplement audio subsystem for\nuserspace", fillcolor="#fff0c5"];
+    issue34 [label="#34  closed\nImplement preemptive userland\nscheduler", fillcolor="#d7eddf"];
+    issue35 [label="#35  closed\nImprove kmalloc implementation", fillcolor="#d7eddf"];
+    issue36 [label="#36  closed\nImprove kmutex implementation", fillcolor="#d7eddf"];
+    issue37 [label="#37  closed\nImplement semaphore\nsynchronization primitive", fillcolor="#d7eddf"];
+    issue38 [label="#38  closed\nImplement spinlock synchronization\nprimitive", fillcolor="#d7eddf"];
+    issue39 [label="#39  closed\nImplement read-write locks\n(rwlock)", fillcolor="#d7eddf"];
+    issue40 [label="#40  closed\nImplement condition variables", fillcolor="#d7eddf"];
+    issue41 [label="#41  closed\nImplement atomic operations and\nmemory barriers", fillcolor="#d7eddf"];
+    issue42 [label="#42  closed\nEnable SMP (Symmetric\nMultiprocessing) support", fillcolor="#d7eddf"];
+    issue43 [label="#43  closed\nImplement GDT user segments for\nRing 3 support", fillcolor="#d7eddf"];
+    issue44 [label="#44  closed\nImplement TSS for privilege level\ntransitions", fillcolor="#d7eddf"];
+    issue45 [label="#45  closed\nImplement user/kernel memory\nprotection", fillcolor="#d7eddf"];
+    issue46 [label="#46  closed\nImplement Ring 0/Ring 3 transition\nmechanism", fillcolor="#d7eddf"];
+    issue47 [label="#47  closed\nCreate basic user mode test\nprogram", fillcolor="#d7eddf"];
+    issue48 [label="#48  closed\nImplement basic syscall interface\n(exit and write)", fillcolor="#d7eddf"];
+    issue50 [label="#50  closed\nImplement SYS_WRITE (1) syscall", fillcolor="#d7eddf"];
+    issue51 [label="#51  closed\nImplement SYS_EXIT (60) syscall", fillcolor="#d7eddf"];
+    issue52 [label="#52  closed\nImplement syscall dispatcher and\nentry path", fillcolor="#d7eddf"];
+    issue53 [label="#53  closed\nUpdate README to reflect Limine\nbootloader v10", fillcolor="#d7eddf"];
+    issue54 [label="#54  closed\nEvolve mosh shell to be the\ndefault userland shell for meniOS", fillcolor="#d7eddf"];
+    issue55 [label="#55  open\nDesign formal per-process virtual\nmemory layout system", fillcolor="#fff0c5"];
+    issue56 [label="#56  closed\nImplement lazy allocation with\nguard pages and on-demand paging", fillcolor="#d7eddf"];
+    issue57 [label="#57  closed\nBuild lightweight virtual memory\nmanager (vm_map/vm_unmap/vm_clone)", fillcolor="#d7eddf"];
+    issue58 [label="#58  closed\nIntegrate VM manager with loader\nand scheduler", fillcolor="#d7eddf"];
+    issue59 [label="#59  closed\nAdd regression tests for virtual\nmemory management", fillcolor="#d7eddf"];
+    issue60 [label="#60  closed\nImplement filesystem syscalls\n(open/read/write/lseek/close)", fillcolor="#d7eddf"];
+    issue61 [label="#61  closed\nUpdate userspace integration for\nfilesystem operations", fillcolor="#d7eddf"];
+    issue62 [label="#62  closed\nImplement block device driver with\nDMA and interrupt support", fillcolor="#d7eddf"];
+    issue63 [label="#63  closed\nImplement block cache and buffer\nmanagement system", fillcolor="#d7eddf"];
+    issue64 [label="#64  closed\nImplement filesystem library\n(FAT32/ext2/simple FS)", fillcolor="#d7eddf"];
+    issue65 [label="#65  closed\nImplement VFS (Virtual File\nSystem) layer", fillcolor="#d7eddf"];
+    issue66 [label="#66  open\nCreate filesystem tooling and\ndocumentation", fillcolor="#fff0c5"];
+    issue67 [label="#67  closed\nImplement network device driver\n(e1000/virtio-net)", fillcolor="#d7eddf"];
+    issue68 [label="#68  closed\nImplement Ethernet II dispatch and\nbounded IPv4 ARP", fillcolor="#d7eddf"];
+    issue69 [label="#69  closed\nImplement host IPv4, static\nrouting, ICMP and loopback", fillcolor="#d7eddf"];
+    issue70 [label="#70  closed\nImplement bounded IPv4 UDP\ntransport", fillcolor="#d7eddf"];
+    issue71 [label="#71  closed\nTrack BSD socket API and libc\nintegration", fillcolor="#d7eddf"];
+    issue72 [label="#72  closed\nDeliver network tools and\nregression tests alongside each\nprotocol", fillcolor="#d7eddf"];
+    issue73 [label="#73  open\nTrack DHCP, DNS and deferred\nnetworking extensions", fillcolor="#fff0c5"];
+    issue74 [label="#74  closed\nRelocate build artifacts outside\nrepository", fillcolor="#d7eddf"];
+    issue75 [label="#75  closed\nGroup x86_64 assembly under arch\ndirectory", fillcolor="#d7eddf"];
+    issue76 [label="#76  closed\nDocument the source layout for\nembedded user programs", fillcolor="#d7eddf"];
+    issue77 [label="#77  closed\nAdd docs for tools directory", fillcolor="#d7eddf"];
+    issue78 [label="#78  closed\nPlan filesystem integration\nroadmap", fillcolor="#d7eddf"];
+    issue79 [label="#79  closed\nDraft networking roadmap (driver\nto TCP/IP)", fillcolor="#d7eddf"];
+    issue80 [label="#80  closed\nImplement per-CPU data\ninfrastructure", fillcolor="#d7eddf"];
+    issue81 [label="#81  closed\nImplement APIC/MADT CPU\nenumeration", fillcolor="#d7eddf"];
+    issue82 [label="#82  closed\nImplement AP startup and BSP → AP\nbring-up", fillcolor="#d7eddf"];
+    issue83 [label="#83  closed\nExtend scheduler for SMP with per-\nCPU runqueues", fillcolor="#d7eddf"];
+    issue84 [label="#84  closed\nImplement interrupt distribution\nand IPIs", fillcolor="#d7eddf"];
+    issue85 [label="#85  closed\nAudit kernel structures for SMP\nsafety", fillcolor="#d7eddf"];
+    issue86 [label="#86  closed\nAdd SMP testing and diagnostics", fillcolor="#d7eddf"];
+    issue87 [label="#87  open\nResearch and evaluate jemalloc\nintegration for meniOS", fillcolor="#fff0c5"];
+    issue88 [label="#88  closed\nImplement thread-local storage\n(TLS) infrastructure for jemalloc", fillcolor="#d7eddf"];
+    issue89 [label="#89  closed\nImplement memory mapping syscalls\n(mmap/munmap) for jemalloc", fillcolor="#d7eddf"];
+    issue90 [label="#90  open\nImplement jemalloc-inspired memory\nallocator", fillcolor="#fff0c5"];
+    issue91 [label="#91  open\nPort jemalloc to meniOS kernel\nenvironment", fillcolor="#fff0c5"];
+    issue92 [label="#92  open\nCreate jemalloc integration\nbenchmarking and validation suite", fillcolor="#fff0c5"];
+    issue93 [label="#93  closed\nImplement fork/exec process\ncreation system", fillcolor="#d7eddf"];
+    issue94 [label="#94  closed\nImplement signal handling and\ndelivery system", fillcolor="#d7eddf"];
+    issue95 [label="#95  closed\nImplement userspace memory\nallocator (malloc/free)", fillcolor="#d7eddf"];
+    issue96 [label="#96  closed\nImplement file descriptor\nmanagement and pipes", fillcolor="#d7eddf"];
+    issue97 [label="#97  open\nDesign architecture abstraction\nlayer for multi-platform support", fillcolor="#fff0c5"];
+    issue98 [label="#98  open\nPort meniOS to ARM64/AArch64\narchitecture", fillcolor="#fff0c5"];
+    issue99 [label="#99  closed\nExtend heap arena with page\nunmapping and diagnostics", fillcolor="#d7eddf"];
+    issue100 [label="#100  open\nImplement advanced mutex features\n(timeouts, debugging, priority\ninheritance)", fillcolor="#fff0c5"];
+    issue101 [label="#101  open\nAdd LAPIC/HPET fallback for TSC\ncalibration and timer interrupt\nintegration", fillcolor="#fff0c5"];
+    issue102 [label="#102  closed\nImplement pipes (pipe/mkfifo) for\ninter-process communication", fillcolor="#d7eddf"];
+    issue103 [label="#103  closed\nImplement UNIX signals for process\ncontrol and communication", fillcolor="#d7eddf"];
+    issue104 [label="#104  closed\nImplement shared memory\n(shmget/shmat/shmdt) for high-\nperformance IPC", fillcolor="#d7eddf"];
+    issue105 [label="#105  open\nImplement Unix domain sockets for\nlocal IPC", fillcolor="#fff0c5"];
+    issue106 [label="#106  open\nImplement microkernel message\npassing IPC for kernel-server\ncommunication", fillcolor="#fff0c5"];
+    issue107 [label="#107  open\nImplement capability-based\nsecurity system for microkernel\nIPC", fillcolor="#fff0c5"];
+    issue108 [label="#108  closed\nImplement kernel threading\ninfrastructure", fillcolor="#d7eddf"];
+    issue109 [label="#109  closed\nImplement pthread API and POSIX\nthreading support", fillcolor="#d7eddf"];
+    issue110 [label="#110  closed\nImplement thread-safe C library\n(libc)", fillcolor="#d7eddf"];
+    issue111 [label="#111  closed\nImplement advanced pthread\nsynchronization primitives", fillcolor="#d7eddf"];
+    issue112 [label="#112  closed\nImplement thread debugging and\nprofiling support", fillcolor="#d7eddf"];
+    issue113 [label="#113  closed\nImplement thread-aware system\ncalls and kernel integration", fillcolor="#d7eddf"];
+    issue114 [label="#114  closed\nImplement kernel block device\nabstraction layer", fillcolor="#d7eddf"];
+    issue115 [label="#115  closed\nImplement DMA-friendly allocation\nhelpers", fillcolor="#d7eddf"];
+    issue116 [label="#116  closed\nImplement PCI/AHCI controller\ndiscovery and initialization", fillcolor="#d7eddf"];
+    issue117 [label="#117  closed\nImplement AHCI interrupt service\npath", fillcolor="#d7eddf"];
+    issue118 [label="#118  open\nImplement IDE/PATA controller\ndriver", fillcolor="#fff0c5"];
+    issue119 [label="#119  open\nImplement IDE device\ninitialization and identification", fillcolor="#fff0c5"];
+    issue120 [label="#120  open\nImplement IDE interrupt handling\nand I/O completion", fillcolor="#fff0c5"];
+    issue121 [label="#121  open\nImplement USB host controller\ninfrastructure (xHCI/EHCI)", fillcolor="#fff0c5"];
+    issue122 [label="#122  open\nImplement USB core device\nmanagement and enumeration", fillcolor="#fff0c5"];
+    issue123 [label="#123  open\nImplement USB transfer management\nand URB processing", fillcolor="#fff0c5"];
+    issue124 [label="#124  open\nImplement USB hub driver and port\nmanagement", fillcolor="#fff0c5"];
+    issue125 [label="#125  open\nImplement USB HID class driver for\nkeyboards and mice", fillcolor="#fff0c5"];
+    issue126 [label="#126  open\nImplement USB mass storage class\ndriver", fillcolor="#fff0c5"];
+    issue127 [label="#127  open\nImplement UTF-8 decoding and\nencoding utilities", fillcolor="#fff0c5"];
+    issue128 [label="#128  open\nConvert BDF fonts to Unicode-\ncapable font system", fillcolor="#fff0c5"];
+    issue129 [label="#129  open\nImplement Unicode text rendering\nin framebuffer", fillcolor="#fff0c5"];
+    issue130 [label="#130  open\nAdd Unicode support to keyboard\ninput processing", fillcolor="#fff0c5"];
+    issue131 [label="#131  open\nAdd Unicode normalization and text\nprocessing utilities", fillcolor="#fff0c5"];
+    issue132 [label="#132  open\nUpdate filesystem and VFS for\nUnicode filename support", fillcolor="#fff0c5"];
+    issue133 [label="#133  open\nAdd locale and\ninternationalization (i18n)\nframework", fillcolor="#fff0c5"];
+    issue134 [label="#134  open\nCreate comprehensive Unicode test\nsuite and validation", fillcolor="#fff0c5"];
+    issue135 [label="#135  closed\nAdd code coverage reporting to\nunit tests with Gcov integration", fillcolor="#d7eddf"];
+    issue136 [label="#136  closed\nImplement device filesystem\ninfrastructure and /dev directory", fillcolor="#d7eddf"];
+    issue137 [label="#137  closed\nImplement /dev/null and /dev/zero\nvirtual devices", fillcolor="#d7eddf"];
+    issue138 [label="#138  closed\nImplement /dev/console and\nterminal device interfaces", fillcolor="#d7eddf"];
+    issue139 [label="#139  open\nImplement a kernel CSPRNG with\ngetrandom() and random devices", fillcolor="#fff0c5"];
+    issue140 [label="#140  closed\nImplement /dev/kbd0 and /dev/fb0\nhardware device interfaces", fillcolor="#d7eddf"];
+    issue141 [label="#141  open\nImplement /dev/sda and block\ndevice interfaces for storage", fillcolor="#fff0c5"];
+    issue142 [label="#142  open\nImplement /dev/ttyS0 serial device\ninterface", fillcolor="#fff0c5"];
+    issue143 [label="#143  open\nImplement PS/2 mouse driver and\ninput support", fillcolor="#fff0c5"];
+    issue144 [label="#144  open\nImplement USB mouse support\nthrough HID class driver", fillcolor="#fff0c5"];
+    issue145 [label="#145  closed\nImplement wait/waitpid syscall for\nprocess synchronization", fillcolor="#d7eddf"];
+    issue146 [label="#146  closed\nImplement zombie process state and\norphan reparenting to init", fillcolor="#d7eddf"];
+    issue147 [label="#147  closed\nImplement getcwd and chdir\nsyscalls for working directory\nmanagement", fillcolor="#d7eddf"];
+    issue148 [label="#148  closed\nImplement environment variables\nsupport (getenv/setenv/environ)", fillcolor="#d7eddf"];
+    issue149 [label="#149  closed\nImplement barebone init program\n(PID 1) for process supervision", fillcolor="#d7eddf"];
+    issue150 [label="#150  closed\nIntegrate init into boot sequence\nand update user_demo_launch", fillcolor="#d7eddf"];
+    issue151 [label="#151  closed\nImplement tmpfs/ramfs in-memory\nfilesystem for /tmp", fillcolor="#d7eddf"];
+    issue152 [label="#152  closed\nImplement devfs device filesystem\nfor /dev hierarchy", fillcolor="#d7eddf"];
+    issue153 [label="#153  closed\nImplement procfs process\ninformation filesystem for /proc", fillcolor="#d7eddf"];
+    issue154 [label="#154  open\nImplement ext2 filesystem support\n(read-only initially)", fillcolor="#fff0c5"];
+    issue155 [label="#155  closed\nAdd scripting support to mosh\nshell (if/while/for/functions)", fillcolor="#d7eddf"];
+    issue156 [label="#156  closed\nAdd command history to mosh shell\n(up/down arrows)", fillcolor="#d7eddf"];
+    issue157 [label="#157  closed\nAdd tab completion to mosh shell", fillcolor="#d7eddf"];
+    issue158 [label="#158  closed\nAdd job control to mosh shell\n(bg/fg/Ctrl-Z)", fillcolor="#d7eddf"];
+    issue159 [label="#159  closed\nAdd advanced redirection to mosh\nshell (2>&1, here-docs, etc)", fillcolor="#d7eddf"];
+    issue160 [label="#160  closed\nAdd line editing keys to mosh\nshell (Ctrl+L/K/U/A/E/R/etc)", fillcolor="#d7eddf"];
+    issue161 [label="#161  closed\nImplement basic REPL and command\nparsing for mosh shell", fillcolor="#d7eddf"];
+    issue162 [label="#162  closed\nImplement command execution\n(fork/exec/wait) for mosh shell", fillcolor="#d7eddf"];
+    issue163 [label="#163  closed\nImplement built-in commands for\nmosh shell (cd/pwd/exit/export)", fillcolor="#d7eddf"];
+    issue164 [label="#164  closed\nImplement basic I/O redirection\nfor mosh shell (> and <)", fillcolor="#d7eddf"];
+    issue165 [label="#165  closed\nImplement pipe support for mosh\nshell (|)", fillcolor="#d7eddf"];
+    issue166 [label="#166  open\nHook shell I/O to virtual\nterminals/VGA", fillcolor="#fff0c5"];
+    issue167 [label="#167  closed\nImplement /dev/zero device", fillcolor="#d7eddf"];
+    issue168 [label="#168  closed\nConsole/VGA driver infrastructure", fillcolor="#d7eddf"];
+    issue169 [label="#169  open\nTTY subsystem", fillcolor="#fff0c5"];
+    issue170 [label="#170  closed\nCharacter device infrastructure", fillcolor="#d7eddf"];
+    issue171 [label="#171  open\nImplement serial port interrupt-\ndriven input", fillcolor="#fff0c5"];
+    issue172 [label="#172  open\nGetty/login on serial console", fillcolor="#fff0c5"];
+    issue173 [label="#173  closed\nBLOCKER: Keyboard input broken\nafter /dev/console implementation", fillcolor="#d7eddf"];
+    issue174 [label="#174  closed\nBLOCKER: Blank screen at boot\nafter serial additions", fillcolor="#d7eddf"];
+    issue175 [label="#175  open\nPhase 1: Init configuration for\nmultiple TTY spawns", fillcolor="#fff0c5"];
+    issue176 [label="#176  open\nPhase 2: Getty on serial ports", fillcolor="#fff0c5"];
+    issue177 [label="#177  open\nPhase 3: Login integration with\nserial TTY", fillcolor="#fff0c5"];
+    issue178 [label="#178  open\nPhase 4: Multi-console support\n(VGA + serial)", fillcolor="#fff0c5"];
+    issue179 [label="#179  closed\nInvestigate how to add support to\nturnstiles", fillcolor="#d7eddf"];
+    issue180 [label="#180  closed\nSeed shell environment variables\n(PATH, HOME, PWD) in init", fillcolor="#d7eddf"];
+    issue181 [label="#181  closed\nValidate tmpfs from shell\n(create/read files in /tmp)", fillcolor="#d7eddf"];
+    issue182 [label="#182  closed\nAdd waitpid regression test for\ninit supervision loop", fillcolor="#d7eddf"];
+    issue183 [label="#183  closed\nImplement /bin utility set (echo,\ncat, env, true, false)", fillcolor="#d7eddf"];
+    issue184 [label="#184  closed\nExtend test_mosh_line coverage\n(delete, history, newline)", fillcolor="#d7eddf"];
+    issue185 [label="#185  closed\nImplement PATH search order\nconfiguration for shell", fillcolor="#d7eddf"];
+    issue186 [label="#186  closed\nAdd pipeline placeholder\nrecognition (|, >, <) to shell\nparser", fillcolor="#d7eddf"];
+    issue187 [label="#187  closed\nImplement /bin/ps and /bin/kill\nutilities", fillcolor="#d7eddf"];
+    issue188 [label="#188  closed\nImplement /bin/env utility", fillcolor="#d7eddf"];
+    issue189 [label="#189  closed\nFAT32 write support", fillcolor="#d7eddf"];
+    issue190 [label="#190  open\nPort TCC to meniOS", fillcolor="#fff0c5"];
+    issue191 [label="#191  closed\nNative binutils", fillcolor="#d7eddf"];
+    issue192 [label="#192  closed\nImplement crt0 runtime startup\ncode for userland", fillcolor="#d7eddf"];
+    issue193 [label="#193  closed\nBuild minimal userland libc", fillcolor="#d7eddf"];
+    issue194 [label="#194  closed\nDocument meniOS userland syscall\nABI specification", fillcolor="#d7eddf"];
+    issue195 [label="#195  closed\nSeparate userland build system\nfrom kernel", fillcolor="#d7eddf"];
+    issue196 [label="#196  open\nResearch: Port Fish shell to\nmeniOS", fillcolor="#fff0c5"];
+    issue197 [label="#197  closed\nImplement tab completion for files\nand directories in mosh", fillcolor="#d7eddf"];
+    issue198 [label="#198  closed\nAdd Emacs-style line editing\nshortcuts to mosh (Ctrl+A, Ctrl+E)", fillcolor="#d7eddf"];
+    issue199 [label="#199  closed\nImplement reverse command search\nin mosh (Ctrl+R)", fillcolor="#d7eddf"];
+    issue200 [label="#200  closed\nAdd clear screen command in mosh\n(Ctrl+L)", fillcolor="#d7eddf"];
+    issue201 [label="#201  open\nImplement mouse selection, copy\nand paste in console/terminal", fillcolor="#fff0c5"];
+    issue202 [label="#202  closed\nBug: cat /dev/zero finishes\ninstantly instead of running\ncontinuously", fillcolor="#d7eddf"];
+    issue203 [label="#203  closed\nBug: echo hi | cat hangs and shows\ngarbled output on Ctrl+C", fillcolor="#d7eddf"];
+    issue204 [label="#204  closed\nImplement || (OR) operator for\nmosh shell", fillcolor="#d7eddf"];
+    issue205 [label="#205  closed\nImplement Elevator-Based Block I/O\nScheduler", fillcolor="#d7eddf"];
+    issue206 [label="#206  closed\nImplement pipe data structure and\nkernel control path", fillcolor="#d7eddf"];
+    issue207 [label="#207  closed\nExpose pipe syscall and userspace\nAPI", fillcolor="#d7eddf"];
+    issue208 [label="#208  closed\nIntegrate pipes into mosh shell\nfor command pipelines", fillcolor="#d7eddf"];
+    issue209 [label="#209  closed\nImplement named FIFOs (mkfifo)\nwith VFS integration", fillcolor="#d7eddf"];
+    issue210 [label="#210  closed\nImplement signal bookkeeping\nscaffold in kernel", fillcolor="#d7eddf"];
+    issue211 [label="#211  closed\nExpose signal syscalls and\nuserspace API", fillcolor="#d7eddf"];
+    issue212 [label="#212  closed\nImplement basic signal delivery\npath with user handlers", fillcolor="#d7eddf"];
+    issue213 [label="#213  closed\nIntegrate signals into mosh shell\nfor Ctrl+C and process control", fillcolor="#d7eddf"];
+    issue214 [label="#214  open\nImplement advanced signal features\n(SIGCHLD, SA_RESTART, vDSO, RT\nsignals)", fillcolor="#fff0c5"];
+    issue215 [label="#215  closed\nImplement kernel shared memory\nregion manager", fillcolor="#d7eddf"];
+    issue216 [label="#216  closed\nExpose shared memory syscalls and\nuserspace API", fillcolor="#d7eddf"];
+    issue217 [label="#217  closed\nImplement shared memory reference\ncounting and cleanup", fillcolor="#d7eddf"];
+    issue218 [label="#218  closed\nCreate comprehensive shared memory\ntest suite", fillcolor="#d7eddf"];
+    issue219 [label="#219  closed\nDocument shared memory and provide\nexample programs", fillcolor="#d7eddf"];
+    issue220 [label="#220  closed\nImplement ioctl syscall for\ndevice-specific operations", fillcolor="#d7eddf"];
+    issue221 [label="#221  closed\nMigrate from int 0x80 to syscall\ninstruction for fast system calls", fillcolor="#d7eddf"];
+    issue222 [label="#222  closed\nMosh: show the current directory\nin the prompt", fillcolor="#d7eddf"];
+    issue223 [label="#223  open\nResearch: Userland driver\ninfrastructure and migration path", fillcolor="#fff0c5"];
+    issue224 [label="#224  closed\nImplement unset built-in command\nfor mosh shell", fillcolor="#d7eddf"];
+    issue225 [label="#225  open\nImplement cron job scheduling\nsystem", fillcolor="#fff0c5"];
+    issue226 [label="#226  closed\nImplement RTC and time management\nsyscalls", fillcolor="#d7eddf"];
+    issue227 [label="#227  open\nImplement ext2 filesystem support", fillcolor="#fff0c5"];
+    issue228 [label="#228  open\nMount FAT32 boot drive as /boot\nand ext2 as root /", fillcolor="#fff0c5"];
+    issue229 [label="#229  open\nMigrate /bin utilities from FAT32\nto ext2 partition", fillcolor="#fff0c5"];
+    issue230 [label="#230  open\nImplement GPT and MBR partition\ntable parsing", fillcolor="#fff0c5"];
+    issue231 [label="#231  open\nImplement mount and umount\nsyscalls", fillcolor="#fff0c5"];
+    issue232 [label="#232  closed\nImplement chmod and chown syscalls\nfor file permissions", fillcolor="#d7eddf"];
+    issue233 [label="#233  closed\nbug:\ntest_while_loops_until_counter_limit\ncauses infinite loop", fillcolor="#d7eddf"];
+    issue234 [label="#234  open\nPort grep utility to meniOS", fillcolor="#fff0c5"];
+    issue235 [label="#235  open\nPort xargs utility to meniOS", fillcolor="#fff0c5"];
+    issue236 [label="#236  closed\nbug: Delete key not working in\nmosh shell", fillcolor="#d7eddf"];
+    issue237 [label="#237  closed\nCreate end-to-end shell validation\nscript for meniOS", fillcolor="#d7eddf"];
+    issue238 [label="#238  closed\nAdd rand() and time() support to\nmeniOS libc", fillcolor="#d7eddf"];
+    issue239 [label="#239  closed\nImplement kernel time syscalls\n(SYS_TIME, SYS_GETTIMEOFDAY)", fillcolor="#d7eddf"];
+    issue240 [label="#240  closed\nImplement time() and\ngettimeofday() in userland libc", fillcolor="#d7eddf"];
+    issue241 [label="#241  closed\nImplement rand() and srand() in\nuserland libc", fillcolor="#d7eddf"];
+    issue242 [label="#242  closed\nTab completion should search\nexecutables in PATH, not just\ncurrent directory", fillcolor="#d7eddf"];
+    issue243 [label="#243  closed\nAdd /bin/mem utility to inspect\nmeniOS memory status", fillcolor="#d7eddf"];
+    issue244 [label="#244  closed\nImplement /proc filesystem\n(procfs)", fillcolor="#d7eddf"];
+    issue245 [label="#245  closed\nSurvey Current Heap Implementation", fillcolor="#d7eddf"];
+    issue246 [label="#246  closed\nDefine Buddy Allocator Orders and\nConfiguration", fillcolor="#d7eddf"];
+    issue247 [label="#247  closed\nRewrite Arena Setup for Buddy\nAllocator", fillcolor="#d7eddf"];
+    issue248 [label="#248  closed\nImplement Buddy Split and Coalesce\nOperations", fillcolor="#d7eddf"];
+    issue249 [label="#249  closed\nIntegrate Buddy Allocator with\nmalloc/free", fillcolor="#d7eddf"];
+    issue250 [label="#250  closed\nAdapt realloc/reallocarray for\nBuddy Allocator", fillcolor="#d7eddf"];
+    issue251 [label="#251  closed\nUpdate Direct mmap Path for Large\nAllocations", fillcolor="#d7eddf"];
+    issue252 [label="#252  closed\nAdd Buddy Allocator Diagnostics\nand Tests", fillcolor="#d7eddf"];
+    issue253 [label="#253  closed\nCleanup and Document Buddy\nAllocator Migration", fillcolor="#d7eddf"];
+    issue254 [label="#254  open\nHibernation Infrastructure and\nFramework", fillcolor="#fff0c5"];
+    issue255 [label="#255  open\nProcess State Serialization for\nHibernation", fillcolor="#fff0c5"];
+    issue256 [label="#256  open\nMemory Snapshot and Restore for\nHibernation", fillcolor="#fff0c5"];
+    issue257 [label="#257  open\nSQLite-based Hibernate Metadata\nManagement", fillcolor="#fff0c5"];
+    issue258 [label="#258  open\nResume from Hibernation", fillcolor="#fff0c5"];
+    issue259 [label="#259  open\nPackage Management Database with\nSQLite", fillcolor="#fff0c5"];
+    issue260 [label="#260  open\nStructured System Logging with\nSQLite", fillcolor="#fff0c5"];
+    issue261 [label="#261  closed\nStructured System Logging with\nSQLite", fillcolor="#d7eddf"];
+    issue262 [label="#262  closed\nImprove user-mode page fault\nhandling - kill process instead of\nhalting OS", fillcolor="#d7eddf"];
+    issue263 [label="#263  closed\nKernel heap leaves stale virtual\nmappings after region release", fillcolor="#d7eddf"];
+    issue264 [label="#264  closed\nKernel heap: partial mapping\nfailures leak virtual address\naliases", fillcolor="#d7eddf"];
+    issue265 [label="#265  closed\nUser buddy allocator lacks thread\nsafety", fillcolor="#d7eddf"];
+    issue266 [label="#266  closed\nBuddy allocator: improve double-\nfree detection and diagnostics", fillcolor="#d7eddf"];
+    issue267 [label="#267  closed\nBuddy allocator: missing NULL\ncheck in grow_heap leaves dangling\narena pointer", fillcolor="#d7eddf"];
+    issue268 [label="#268  closed\nBuddy allocator: direct mmap\nalignment calculation error for\nlarge alignments", fillcolor="#d7eddf"];
+    issue269 [label="#269  closed\nBuddy allocator: O(A×O) linear\nsearch across all arenas degrades\nperformance", fillcolor="#d7eddf"];
+    issue270 [label="#270  closed\nKernel heap: O(n²) coalescing in\nkfree causes severe performance\ndegradation", fillcolor="#d7eddf"];
+    issue271 [label="#271  closed\nBuddy allocator: freelist linear\nsearch during coalescing is O(F)", fillcolor="#d7eddf"];
+    issue272 [label="#272  closed\nKernel heap: virtual address\nexhaustion due to monotonic\naddress consumption", fillcolor="#d7eddf"];
+    issue273 [label="#273  closed\nBuddy allocator: use-after-free\nrisk in buddy_coalesce_block", fillcolor="#d7eddf"];
+    issue274 [label="#274  closed\n[Blocker] Boot failure: init\nprocess crashes with page fault at\n0x40bac8, preventing mosh from\nstarting", fillcolor="#d7eddf"];
+    issue276 [label="#276  closed\nReview and implement UACPI kernel\ninterface functions using current\nmultitasking primitives", fillcolor="#d7eddf"];
+    issue277 [label="#277  open\nCreate boot protocol abstraction\nlayer for multi-platform support", fillcolor="#fff0c5"];
+    issue278 [label="#278  closed\nImplement kernel work queue system\nfor deferred work execution", fillcolor="#d7eddf"];
+    issue279 [label="#279  closed\nImplement dynamic IRQ handler\nregistration/unregistration API", fillcolor="#d7eddf"];
+    issue280 [label="#280  closed\nImplement PCI configuration space\naccess API", fillcolor="#d7eddf"];
+    issue281 [label="#281  closed\nImplement I/O port resource\nmanagement system", fillcolor="#d7eddf"];
+    issue283 [label="#283  open\nImproved ps command to match Linux\nbehavior", fillcolor="#fff0c5"];
+    issue284 [label="#284  closed\nImplement RTC (Real-Time Clock)\nhardware driver", fillcolor="#d7eddf"];
+    issue285 [label="#285  closed\nImplement kernel timekeeper and\nsystem time management", fillcolor="#d7eddf"];
+    issue286 [label="#286  closed\nImplement clock_gettime(),\nclock_settime(), and\nclock_getres() syscalls", fillcolor="#d7eddf"];
+    issue287 [label="#287  closed\nImplement nanosleep() syscall and\nsleep queue management", fillcolor="#d7eddf"];
+    issue288 [label="#288  closed\nImplement interval timers\n(setitimer/getitimer syscalls)", fillcolor="#d7eddf"];
+    issue289 [label="#289  closed\nImplement alarm() syscall", fillcolor="#d7eddf"];
+    issue290 [label="#290  closed\nAdd time conversion utilities\n(mktime, gmtime, localtime)", fillcolor="#d7eddf"];
+    issue291 [label="#291  closed\nExpose FAT32 create/truncate\nprimitives", fillcolor="#d7eddf"];
+    issue292 [label="#292  closed\nTeach vfs_open to honour\nO_CREAT/O_TRUNC/O_EXCL", fillcolor="#d7eddf"];
+    issue293 [label="#293  closed\nRegression tests for FAT32\ncreate/overwrite", fillcolor="#d7eddf"];
+    issue294 [label="#294  closed\nVFS: Streaming I/O and buffer\ncache", fillcolor="#d7eddf"];
+    issue295 [label="#295  closed\nBlock cache infrastructure\n(bread/bwrite/LRU)", fillcolor="#d7eddf"];
+    issue296 [label="#296  closed\nRefactor FAT32 to use block cache\n(bread/bwrite)", fillcolor="#d7eddf"];
+    issue297 [label="#297  closed\nVFS streaming read/write\noperations (replace slurp-and-\nflush)", fillcolor="#d7eddf"];
+    issue298 [label="#298  closed\nRead-ahead and write-behind\noptimization", fillcolor="#d7eddf"];
+    issue299 [label="#299  open\nTimezone support using IANA tz\ndatabase", fillcolor="#fff0c5"];
+    issue300 [label="#300  closed\nWire up meniOS port layer\n(doomgeneric_menios.c)", fillcolor="#d7eddf"];
+    issue301 [label="#301  closed\nExpose pixel-addressable\nframebuffer (/dev/fb0)", fillcolor="#d7eddf"];
+    issue302 [label="#302  closed\nDeliver real key events (scan\ncodes, key up/down)", fillcolor="#d7eddf"];
+    issue303 [label="#303  closed\nBuild integration for Doom\nuserland binary", fillcolor="#d7eddf"];
+    issue304 [label="#304  closed\nImplement sscanf() and vsscanf()\nin libc", fillcolor="#d7eddf"];
+    issue305 [label="#305  closed\nFile stdio support (fopen/fclose,\nbuffered I/O)", fillcolor="#d7eddf"];
+    issue306 [label="#306  closed\nFilesystem helpers (mkdir, remove,\nrename)", fillcolor="#d7eddf"];
+    issue307 [label="#307  closed\nEnvironment variable access\n(getenv/putenv)", fillcolor="#d7eddf"];
+    issue308 [label="#308  closed\nString utilities (strdup,\nstrcasecmp, strncasecmp)", fillcolor="#d7eddf"];
+    issue309 [label="#309  closed\nExpose snprintf/vsnprintf/vsprintf\nproperly", fillcolor="#d7eddf"];
+    issue310 [label="#310  closed\nMath library (fabs and clean up\nmath.h)", fillcolor="#d7eddf"];
+    issue311 [label="#311  closed\nDoom meniOS-specific build system\n(Makefile.menios)", fillcolor="#d7eddf"];
+    issue312 [label="#312  closed\nIntegrate Doom into meniOS build\nand packaging", fillcolor="#d7eddf"];
+    issue313 [label="#313  open\nOrganize filesystem hierarchy\nfollowing Unix FHS conventions", fillcolor="#fff0c5"];
+    issue314 [label="#314  closed\nShell startup script support\n(.moshrc)", fillcolor="#d7eddf"];
+    issue315 [label="#315  open\nMessage of the Day (motd) support", fillcolor="#fff0c5"];
+    issue316 [label="#316  closed\nImplement touch command for file\ncreation and timestamp updates", fillcolor="#d7eddf"];
+    issue317 [label="#317  closed\nImplement utime() syscall for file\ntimestamp modification", fillcolor="#d7eddf"];
+    issue318 [label="#318  open\nImplement uname command for system\ninformation", fillcolor="#fff0c5"];
+    issue319 [label="#319  closed\nDoom crashes with null pointer\ndereference at 0xf0", fillcolor="#d7eddf"];
+    issue320 [label="#320  closed\nShell becomes unresponsive after\nDoom crashes", fillcolor="#d7eddf"];
+    issue321 [label="#321  closed\nPage fault handler prints\nduplicate error messages", fillcolor="#d7eddf"];
+    issue322 [label="#322  closed\nmosh crashes with page fault when\nalarm triggers (stack overflow\nsuspected)", fillcolor="#d7eddf"];
+    issue323 [label="#323  closed\nShell crashes with GPF/PF after\nDoom exits normally", fillcolor="#d7eddf"];
+    issue324 [label="#324  closed\nstdio: printf family doesn't\nhandle field widths or leading-\nzero flags", fillcolor="#d7eddf"];
+    issue325 [label="#325  open\nRTC boot-time synchronization", fillcolor="#fff0c5"];
+    issue326 [label="#326  open\nCentralized timekeeper abstraction", fillcolor="#fff0c5"];
+    issue327 [label="#327  open\nclock_nanosleep() and timerfd\nsupport", fillcolor="#fff0c5"];
+    issue328 [label="#328  open\nITIMER_VIRTUAL and ITIMER_PROF\nsupport", fillcolor="#fff0c5"];
+    issue329 [label="#329  closed\nExtended clock IDs (MONOTONIC_RAW,\nBOOTTIME, CPU clocks)", fillcolor="#d7eddf"];
+    issue330 [label="#330  open\nBasic timezone support (TZ\nenvironment variable)", fillcolor="#fff0c5"];
+    issue331 [label="#331  closed\nAdd framebuffer stubs for host\ntest build", fillcolor="#d7eddf"];
+    issue332 [label="#332  closed\nAdd FAT32 adapter stubs for host\ntest build", fillcolor="#d7eddf"];
+    issue333 [label="#333  closed\nAdd VM and keyboard stubs for host\ntest build", fillcolor="#d7eddf"];
+    issue334 [label="#334  closed\nFix host test build linker errors\n(make test)", fillcolor="#d7eddf"];
+    issue335 [label="#335  closed\nCreate PNP0A08 PCI host bridge\ndriver", fillcolor="#d7eddf"];
+    issue336 [label="#336  open\nAdd termios support for TTY line\ndiscipline", fillcolor="#fff0c5"];
+    issue337 [label="#337  closed\nlibc signal handling", fillcolor="#d7eddf"];
+    issue338 [label="#338  closed\nFloating-point parsing and math\nhelpers", fillcolor="#d7eddf"];
+    issue339 [label="#339  closed\nImplement thread-safe libc with\nproper locking", fillcolor="#d7eddf"];
+    issue340 [label="#340  open\nImplement extended stdio functions\n(popen, tmpfile, setvbuf)", fillcolor="#fff0c5"];
+    issue341 [label="#341  closed\nSocket API tracker (duplicate of\n#71)", fillcolor="#d7eddf"];
+    issue342 [label="#342  open\nImplement locale and\ninternationalization support", fillcolor="#fff0c5"];
+    issue343 [label="#343  open\nImplement wide-character and\nmultibyte string support", fillcolor="#fff0c5"];
+    issue344 [label="#344  open\nImplement extended math library\nfunctions", fillcolor="#fff0c5"];
+    issue345 [label="#345  open\nImplement regex and POSIX pattern\nmatching", fillcolor="#fff0c5"];
+    issue346 [label="#346  open\nImplement dynamic loader (dlopen,\ndlsym, dlclose)", fillcolor="#fff0c5"];
+    issue347 [label="#347  closed\nImplement TTY helper functions\n(ttyname, isatty, ctermid)", fillcolor="#d7eddf"];
+    issue348 [label="#348  closed\nImplement poll() and bounded\ndescriptor readiness", fillcolor="#d7eddf"];
+    issue349 [label="#349  closed\nFix Arch Linux build failures\n(doomtype.h enum error,\nATOMIC_FLAG_INIT deprecation)", fillcolor="#d7eddf"];
+    issue350 [label="#350  closed\nImplement time command for mosh\nshell", fillcolor="#d7eddf"];
+    issue352 [label="#352  open\nRefactor monolithic Makefile into\nmodular domain-focused structure", fillcolor="#fff0c5"];
+    issue353 [label="#353  open\nExtract environment and toolchain\nconfiguration to mk/core/config.mk", fillcolor="#fff0c5"];
+    issue354 [label="#354  open\nExtract Docker helpers and\nhost/Docker branching to\nmk/core/docker.mk", fillcolor="#fff0c5"];
+    issue355 [label="#355  open\nExtract SDK staging rules to\nmk/sdk/sdk.mk", fillcolor="#fff0c5"];
+    issue356 [label="#356  open\nExtract kernel build logic to\nmk/kernel/build.mk", fillcolor="#fff0c5"];
+    issue357 [label="#357  open\nExtract userland application build\nto mk/userland/apps.mk", fillcolor="#fff0c5"];
+    issue358 [label="#358  open\nExtract runtime and launch targets\nto mk/runtime/run.mk", fillcolor="#fff0c5"];
+    issue359 [label="#359  open\nExtract host-test harness to\nmk/testing/host.mk", fillcolor="#fff0c5"];
+    issue360 [label="#360  open\nExtract assets download and\nbundling to mk/assets/doom.mk", fillcolor="#fff0c5"];
+    issue361 [label="#361  open\nExtract external toolchain build\nto mk/external/binutils.mk", fillcolor="#fff0c5"];
+    issue362 [label="#362  open\nCreate optional\nmk/helpers/macros.mk for reusable\nrecipes", fillcolor="#fff0c5"];
+    issue363 [label="#363  open\nSeparate debug messages from\nstderr using serial port file\ndescriptor", fillcolor="#fff0c5"];
+    issue364 [label="#364  closed\nImplement stubbed libc functions", fillcolor="#d7eddf"];
+    issue365 [label="#365  closed\nImplement chmod/fchmod syscalls\nfor file permission modification", fillcolor="#d7eddf"];
+    issue366 [label="#366  closed\nAdd .stat support to pseudo-\nfilesystems (tmpfs, procfs, devfs,\npipes)", fillcolor="#d7eddf"];
+    issue367 [label="#367  closed\nParse rich FAT32 metadata\n(timestamps, DOS attributes, LFN)", fillcolor="#d7eddf"];
+    issue368 [label="#368  closed\nComplete pathconf() implementation\nfor all POSIX queries", fillcolor="#d7eddf"];
+    issue369 [label="#369  closed\nImplement system() function for\nshell command execution", fillcolor="#d7eddf"];
+    issue370 [label="#370  closed\nImplement stat command for file\ninformation display", fillcolor="#d7eddf"];
+    issue371 [label="#371  closed\nBug: ld crashes/freezes on simple\nversion queries", fillcolor="#d7eddf"];
+    issue372 [label="#372  closed\nImplement shutdown command for\nACPI power-off", fillcolor="#d7eddf"];
+    issue373 [label="#373  closed\nImplement realpath command for\npath canonicalization", fillcolor="#d7eddf"];
+    issue374 [label="#374  closed\nImplement head command - display\nfirst lines of files", fillcolor="#d7eddf"];
+    issue375 [label="#375  open\nImplement uptime command - display\nsystem uptime and load averages", fillcolor="#fff0c5"];
+    issue376 [label="#376  closed\nprintf: Support dynamic field\nwidth and precision specifiers (*)", fillcolor="#d7eddf"];
+    issue382 [label="#382  open\nPCI audio driver (AC'97 or Intel\nHDA)", fillcolor="#fff0c5"];
+    issue383 [label="#383  open\nKernel audio core (PCM buffer\nmanager and mixer)", fillcolor="#fff0c5"];
+    issue384 [label="#384  open\nAudio syscalls and /dev/dsp device\ninterface", fillcolor="#fff0c5"];
+    issue385 [label="#385  open\nUserland audio API and libc\nsupport", fillcolor="#fff0c5"];
+    issue386 [label="#386  open\nAudio validation and tooling (WAV\nplayer, tests)", fillcolor="#fff0c5"];
+    issue387 [label="#387  closed\nDisplay PCI device list on boot\nscreen", fillcolor="#d7eddf"];
+    issue394 [label="#394  open\nTerminal scrollback with mouse\nwheel support", fillcolor="#fff0c5"];
+    issue396 [label="#396  open\nPort Cairo 2D graphics library to\nmeniOS", fillcolor="#fff0c5"];
+    issue397 [label="#397  open\nPort Pixman pixel manipulation\nlibrary to meniOS", fillcolor="#fff0c5"];
+    issue398 [label="#398  open\nPort FreeType font rendering\nlibrary to meniOS", fillcolor="#fff0c5"];
+    issue399 [label="#399  open\nImplement GUI input event system", fillcolor="#fff0c5"];
+    issue400 [label="#400  open\nImplement mouse cursor rendering", fillcolor="#fff0c5"];
+    issue401 [label="#401  open\nImplement shared memory (POSIX\nshm) for GUI", fillcolor="#fff0c5"];
+    issue402 [label="#402  closed\nImplement Unix domain sockets\n(AF_UNIX) for IPC", fillcolor="#d7eddf"];
+    issue403 [label="#403  open\nImplement compositor core", fillcolor="#fff0c5"];
+    issue404 [label="#404  open\nDefine window protocol for client-\ncompositor communication", fillcolor="#fff0c5"];
+    issue405 [label="#405  open\nImplement composition engine with\ndamage tracking", fillcolor="#fff0c5"];
+    issue406 [label="#406  open\nImplement window manager core", fillcolor="#fff0c5"];
+    issue407 [label="#407  open\nImplement focus management for\nwindows", fillcolor="#fff0c5"];
+    issue408 [label="#408  open\nImplement window decorations\n(title bar, borders, buttons)", fillcolor="#fff0c5"];
+    issue409 [label="#409  open\nImplement desktop shell (panel,\nwallpaper, launcher)", fillcolor="#fff0c5"];
+    issue410 [label="#410  open\nDevelop core GUI applications\n(terminal, editor, file manager)", fillcolor="#fff0c5"];
+    issue411 [label="#411  open\nAdd standard headers to all meniOS\nsource files", fillcolor="#fff0c5"];
+    issue412 [label="#412  closed\nAudit and harden user pointer\nvalidation across all syscalls", fillcolor="#d7eddf"];
+    issue413 [label="#413  closed\nEnhance page fault handler to\nsupport all region types and lazy\nallocation", fillcolor="#d7eddf"];
+    issue414 [label="#414  open\nMigrate NASM code to GAS", fillcolor="#fff0c5"];
+    issue415 [label="#415  open\nCreate bootable USB/physical\ndevice image for real hardware\ndeployment", fillcolor="#fff0c5"];
+    issue417 [label="#417  closed\nBug: ls /tmp shows mount points\n(/dev, /proc, /tmp) instead of its\ncontents", fillcolor="#d7eddf"];
+    issue418 [label="#418  closed\nImplement MSR-backed LAPIC\noperations for x2APIC systems", fillcolor="#d7eddf"];
+    issue420 [label="#420  closed\nImplement partition table parsing\n(GPT and MBR)", fillcolor="#d7eddf"];
+    issue421 [label="#421  open\nImplement VFS mount point support", fillcolor="#fff0c5"];
+    issue423 [label="#423  closed\nImplement brk/sbrk compatibility\nshim over mmap", fillcolor="#d7eddf"];
+    issue425 [label="#425  closed\nBug: ready queue updates are not\natomic", fillcolor="#d7eddf"];
+    issue426 [label="#426  closed\nBug: process PID table is not\npopulated", fillcolor="#d7eddf"];
+    issue427 [label="#427  closed\nBug: scheduler process cleanup\nleaks resources", fillcolor="#d7eddf"];
+    issue428 [label="#428  closed\nBug: boot stalls after \"Enabling\ninterrupts\" with timer IRQ left in\nservice", fillcolor="#d7eddf"];
+    issue429 [label="#429  closed\nBug: exec retains shell signal\nhandlers and faults on\nCtrl+Z/Ctrl+C", fillcolor="#d7eddf"];
+    issue430 [label="#430  closed\nExpose detected Ethernet\ninterfaces through /dev/ethN", fillcolor="#d7eddf"];
+    issue431 [label="#431  open\nTrack staged implementation of the\nnetworking subsystem", fillcolor="#fff0c5"];
+    issue432 [label="#432  closed\nImplement shared socket\ninfrastructure and libc address\nhelpers", fillcolor="#d7eddf"];
+    issue433 [label="#433  closed\nExpose UDP datagram sockets\nthrough syscalls and libc", fillcolor="#d7eddf"];
+    issue434 [label="#434  closed\nImplement bounded TCP transport\nwith reliable stream delivery", fillcolor="#d7eddf"];
+    issue435 [label="#435  closed\nExpose TCP stream sockets and\nconnection lifecycle to userspace", fillcolor="#d7eddf"];
+    issue436 [label="#436  closed\nImplement a DHCPv4 client with\nbounded lease management", fillcolor="#d7eddf"];
+    issue437 [label="#437  closed\nImplement a libc DNS stub resolver\nwith UDP and TCP fallback", fillcolor="#d7eddf"];
+    issue438 [label="#438  open\nAdd bounded IPv4 fragmentation and\nreassembly", fillcolor="#fff0c5"];
+    issue439 [label="#439  open\nAdd optional IPv4 forwarding\nbetween interfaces", fillcolor="#fff0c5"];
+    issue440 [label="#440  open\nImplement an initial IPv6 host\nstack and AF_INET6 integration", fillcolor="#fff0c5"];
+    issue441 [label="#441  open\nIntegrate a userspace TLS library\nover TCP sockets", fillcolor="#fff0c5"];
+    issue442 [label="#442  open\nMeasure network performance and\nimplement evidence-based\noptimizations", fillcolor="#fff0c5"];
+    issue443 [label="#443  closed\nSort ls output by name by default\nand support -U for directory order", fillcolor="#d7eddf"];
+    issue444 [label="#444  closed\nGenerate and apply\n/etc/network.conf during system\nstartup", fillcolor="#d7eddf"];
+    issue445 [label="#445  closed\nAdd moe (meniOS editor) for\nconsole configuration and test\nfiles", fillcolor="#d7eddf"];
+    issue446 [label="#446  closed\nEpic: Restore kernel wakeup, block\ncache and IRQ workqueue\ncorrectness", fillcolor="#d7eddf"];
+    issue447 [label="#447  closed\nFix contended kmutex wakeups that\nleave ready tasks off the runqueue", fillcolor="#d7eddf"];
+    issue448 [label="#448  closed\nMake condition-variable wait\nregistration and mutex release\natomic with parking", fillcolor="#d7eddf"];
+    issue449 [label="#449  closed\nPreserve condition-variable\nprogress when wait registration\nruns out of memory", fillcolor="#d7eddf"];
+    issue450 [label="#450  closed\nKeep in-flight block cache\nreservations unique per device and\nLBA", fillcolor="#d7eddf"];
+    issue451 [label="#451  closed\nPrevent block cache writeback from\nclearing newer dirty data", fillcolor="#d7eddf"];
+    issue452 [label="#452  closed\nRetain dirty cache victims when\neviction writeback fails", fillcolor="#d7eddf"];
+    issue453 [label="#453  closed\nMake ACPI workqueue submission and\nworker wakeup safe in IRQ context", fillcolor="#d7eddf"];
+    issue454 [label="#454  closed\nInclude the missing Terminus font\nlicense", fillcolor="#d7eddf"];
+    issue455 [label="#455  open\nAdd alias and unalias built-ins to\nMosh", fillcolor="#fff0c5"];
+    issue456 [label="#456  closed\nInclude limine.conf in the\ngenerated boot ISO", fillcolor="#d7eddf"];
+    issue457 [label="#457  open\nPort curl and libcurl with an\ninitial HTTP/1.1 userspace build", fillcolor="#fff0c5"];
+    issue458 [label="#458  closed\nAdd select() compatibility over\ndescriptor readiness", fillcolor="#d7eddf"];
+    issue459 [label="#459  closed\nAdd pselect() and ppoll() with\natomic signal-mask waits", fillcolor="#d7eddf"];
+    issue460 [label="#460  closed\nAdd targeted readiness\nsubscriptions for descriptor\nwaiters", fillcolor="#d7eddf"];
+    issue461 [label="#461  closed\nAdd epoll interest sets, ready\nqueues and trigger modes", fillcolor="#d7eddf"];
+    issue462 [label="#462  closed\nExtend poll readiness to console,\nTTY and raw devices", fillcolor="#d7eddf"];
+    issue463 [label="#463  closed\nFix timing-dependent netctl TCP\nregression for a relay with closed\nstdout", fillcolor="#d7eddf"];
+    issue464 [label="#464  closed\nRefresh documentation after SMP\nintegration and clarify kernel\npriorities", fillcolor="#d7eddf"];
+
+    issue6 -> issue99;
+    issue28 -> issue55;
+    issue28 -> issue412;
+    issue29 -> issue191;
+    issue29 -> issue303;
+    issue31 -> issue300;
+    issue31 -> issue301;
+    issue32 -> issue300;
+    issue32 -> issue302;
+    issue34 -> issue328;
+    issue34 -> issue425;
+    issue37 -> issue399;
+    issue38 -> issue42;
+    issue38 -> issue425;
+    issue40 -> issue383;
+    issue40 -> issue384;
+    issue41 -> issue42;
+    issue43 -> issue44;
+    issue43 -> issue46;
+    issue43 -> issue47;
+    issue44 -> issue46;
+    issue44 -> issue47;
+    issue45 -> issue46;
+    issue45 -> issue47;
+    issue46 -> issue47;
+    issue47 -> issue48;
+    issue54 -> issue155;
+    issue54 -> issue156;
+    issue54 -> issue157;
+    issue54 -> issue158;
+    issue54 -> issue159;
+    issue54 -> issue160;
+    issue54 -> issue314;
+    issue55 -> issue412;
+    issue57 -> issue427;
+    issue60 -> issue145;
+    issue60 -> issue147;
+    issue60 -> issue164;
+    issue60 -> issue234;
+    issue60 -> issue306;
+    issue60 -> issue316;
+    issue60 -> issue317;
+    issue65 -> issue147;
+    issue65 -> issue151;
+    issue65 -> issue152;
+    issue65 -> issue153;
+    issue65 -> issue306;
+    issue67 -> issue68;
+    issue68 -> issue69;
+    issue68 -> issue431 [style=dashed, color="#3b76a0"];
+    issue69 -> issue70;
+    issue69 -> issue431 [style=dashed, color="#3b76a0"];
+    issue69 -> issue434;
+    issue69 -> issue438;
+    issue69 -> issue439;
+    issue69 -> issue440;
+    issue69 -> issue444;
+    issue70 -> issue431 [style=dashed, color="#3b76a0"];
+    issue70 -> issue433;
+    issue71 -> issue431 [style=dashed, color="#3b76a0"];
+    issue72 -> issue431 [style=dashed, color="#3b76a0"];
+    issue73 -> issue431 [style=dashed, color="#3b76a0"];
+    issue80 -> issue42 [style=dashed, color="#3b76a0"];
+    issue80 -> issue82;
+    issue80 -> issue83;
+    issue80 -> issue85;
+    issue81 -> issue42 [style=dashed, color="#3b76a0"];
+    issue81 -> issue82;
+    issue81 -> issue84;
+    issue82 -> issue42 [style=dashed, color="#3b76a0"];
+    issue82 -> issue83;
+    issue82 -> issue84;
+    issue83 -> issue42 [style=dashed, color="#3b76a0"];
+    issue84 -> issue42 [style=dashed, color="#3b76a0"];
+    issue85 -> issue42 [style=dashed, color="#3b76a0"];
+    issue86 -> issue42 [style=dashed, color="#3b76a0"];
+    issue89 -> issue301;
+    issue93 -> issue145;
+    issue93 -> issue146;
+    issue93 -> issue153;
+    issue93 -> issue162;
+    issue93 -> issue235;
+    issue93 -> issue426;
+    issue93 -> issue427;
+    issue95 -> issue243;
+    issue95 -> issue308;
+    issue96 -> issue151;
+    issue96 -> issue152;
+    issue96 -> issue164;
+    issue96 -> issue165;
+    issue96 -> issue305;
+    issue96 -> issue327;
+    issue96 -> issue348;
+    issue96 -> issue384;
+    issue96 -> issue385;
+    issue96 -> issue427;
+    issue102 -> issue165;
+    issue102 -> issue234;
+    issue102 -> issue235;
+    issue103 -> issue158;
+    issue103 -> issue426;
+    issue109 -> issue265;
+    issue109 -> issue329;
+    issue109 -> issue339;
+    issue136 -> issue152;
+    issue136 -> issue384;
+    issue143 -> issue399;
+    issue143 -> issue400;
+    issue145 -> issue149;
+    issue146 -> issue149;
+    issue147 -> issue222;
+    issue148 -> issue185;
+    issue148 -> issue224;
+    issue148 -> issue307;
+    issue148 -> issue314;
+    issue149 -> issue146;
+    issue149 -> issue150;
+    issue149 -> issue161;
+    issue149 -> issue162;
+    issue151 -> issue157;
+    issue151 -> issue163;
+    issue152 -> issue162;
+    issue152 -> issue163;
+    issue154 -> issue167;
+    issue161 -> issue166;
+    issue161 -> issue314;
+    issue162 -> issue314;
+    issue163 -> issue224;
+    issue180 -> issue313;
+    issue189 -> issue191;
+    issue189 -> issue305;
+    issue189 -> issue316;
+    issue189 -> issue317;
+    issue189 -> issue386;
+    issue190 -> issue313;
+    issue191 -> issue190;
+    issue192 -> issue303;
+    issue192 -> issue312;
+    issue193 -> issue191;
+    issue193 -> issue234;
+    issue193 -> issue235;
+    issue193 -> issue238;
+    issue193 -> issue240;
+    issue193 -> issue241;
+    issue193 -> issue303;
+    issue193 -> issue305;
+    issue193 -> issue306;
+    issue193 -> issue307;
+    issue193 -> issue308;
+    issue193 -> issue309;
+    issue193 -> issue310;
+    issue193 -> issue311;
+    issue193 -> issue312;
+    issue193 -> issue315;
+    issue193 -> issue316;
+    issue193 -> issue317;
+    issue193 -> issue318;
+    issue193 -> issue337;
+    issue193 -> issue338;
+    issue193 -> issue339;
+    issue193 -> issue347;
+    issue193 -> issue372;
+    issue193 -> issue373;
+    issue193 -> issue385;
+    issue193 -> issue386;
+    issue193 -> issue401;
+    issue193 -> issue402;
+    issue194 -> issue372;
+    issue195 -> issue303;
+    issue195 -> issue312;
+    issue211 -> issue288;
+    issue211 -> issue289;
+    issue211 -> issue337;
+    issue212 -> issue337;
+    issue213 -> issue328;
+    issue220 -> issue301;
+    issue220 -> issue302;
+    issue220 -> issue384;
+    issue221 -> issue274;
+    issue239 -> issue240;
+    issue239 -> issue286;
+    issue239 -> issue317;
+    issue239 -> issue325;
+    issue239 -> issue383;
+    issue240 -> issue241;
+    issue240 -> issue300;
+    issue240 -> issue315;
+    issue240 -> issue317;
+    issue241 -> issue315;
+    issue244 -> issue426;
+    issue245 -> issue263;
+    issue245 -> issue264;
+    issue259 -> issue313;
+    issue274 -> issue189;
+    issue276 -> issue372;
+    issue278 -> issue276;
+    issue279 -> issue67;
+    issue279 -> issue276;
+    issue279 -> issue382;
+    issue279 -> issue383;
+    issue280 -> issue67;
+    issue280 -> issue276;
+    issue280 -> issue382;
+    issue281 -> issue276;
+    issue281 -> issue382;
+    issue284 -> issue285;
+    issue285 -> issue286;
+    issue285 -> issue287;
+    issue285 -> issue288;
+    issue285 -> issue290;
+    issue286 -> issue290;
+    issue286 -> issue325;
+    issue286 -> issue326;
+    issue287 -> issue288;
+    issue287 -> issue300;
+    issue287 -> issue327;
+    issue287 -> issue383;
+    issue288 -> issue289;
+    issue288 -> issue328;
+    issue290 -> issue330;
+    issue294 -> issue305;
+    issue295 -> issue296;
+    issue295 -> issue297;
+    issue295 -> issue298;
+    issue296 -> issue297;
+    issue296 -> issue298;
+    issue297 -> issue298;
+    issue300 -> issue303;
+    issue300 -> issue311;
+    issue300 -> issue312;
+    issue300 -> issue385;
+    issue301 -> issue300;
+    issue302 -> issue300;
+    issue304 -> issue300;
+    issue304 -> issue309;
+    issue305 -> issue300;
+    issue305 -> issue311;
+    issue305 -> issue312;
+    issue306 -> issue311;
+    issue307 -> issue311;
+    issue307 -> issue330;
+    issue308 -> issue311;
+    issue309 -> issue311;
+    issue310 -> issue311;
+    issue310 -> issue338;
+    issue311 -> issue312;
+    issue313 -> issue315;
+    issue313 -> issue318;
+    issue314 -> issue315;
+    issue316 -> issue317;
+    issue325 -> issue326;
+    issue326 -> issue327;
+    issue326 -> issue329;
+    issue328 -> issue329;
+    issue331 -> issue334;
+    issue335 -> issue382;
+    issue337 -> issue190;
+    issue338 -> issue190;
+    issue341 -> issue71 [style=dotted, label="duplicate"];
+    issue348 -> issue458;
+    issue348 -> issue459;
+    issue348 -> issue460;
+    issue348 -> issue461;
+    issue348 -> issue462;
+    issue353 -> issue355;
+    issue353 -> issue356;
+    issue353 -> issue357;
+    issue353 -> issue361;
+    issue354 -> issue355;
+    issue354 -> issue356;
+    issue354 -> issue357;
+    issue354 -> issue361;
+    issue356 -> issue358;
+    issue371 -> issue191;
+    issue382 -> issue383;
+    issue382 -> issue386;
+    issue383 -> issue384;
+    issue383 -> issue386;
+    issue384 -> issue385;
+    issue384 -> issue386;
+    issue385 -> issue386;
+    issue396 -> issue400;
+    issue396 -> issue403;
+    issue396 -> issue405;
+    issue396 -> issue408;
+    issue396 -> issue409;
+    issue396 -> issue410;
+    issue397 -> issue403;
+    issue399 -> issue400;
+    issue399 -> issue403;
+    issue399 -> issue406;
+    issue399 -> issue407;
+    issue400 -> issue403;
+    issue401 -> issue403;
+    issue401 -> issue404;
+    issue402 -> issue403;
+    issue402 -> issue404;
+    issue403 -> issue405;
+    issue403 -> issue406;
+    issue403 -> issue409;
+    issue403 -> issue410;
+    issue404 -> issue410;
+    issue405 -> issue407;
+    issue405 -> issue408;
+    issue405 -> issue409;
+    issue425 -> issue83;
+    issue426 -> issue283;
+    issue426 -> issue427;
+    issue427 -> issue55;
+    issue427 -> issue283;
+    issue430 -> issue68;
+    issue432 -> issue70;
+    issue432 -> issue71 [style=dashed, color="#3b76a0"];
+    issue432 -> issue433;
+    issue432 -> issue434;
+    issue432 -> issue435;
+    issue433 -> issue71 [style=dashed, color="#3b76a0"];
+    issue433 -> issue436;
+    issue433 -> issue437;
+    issue433 -> issue440;
+    issue434 -> issue431 [style=dashed, color="#3b76a0"];
+    issue434 -> issue435;
+    issue435 -> issue71 [style=dashed, color="#3b76a0"];
+    issue435 -> issue437;
+    issue435 -> issue440;
+    issue435 -> issue441;
+    issue435 -> issue442;
+    issue436 -> issue73 [style=dashed, color="#3b76a0"];
+    issue436 -> issue444;
+    issue437 -> issue73 [style=dashed, color="#3b76a0"];
+    issue437 -> issue441;
+    issue438 -> issue73 [style=dashed, color="#3b76a0"];
+    issue438 -> issue439;
+    issue439 -> issue73 [style=dashed, color="#3b76a0"];
+    issue440 -> issue73 [style=dashed, color="#3b76a0"];
+    issue441 -> issue73 [style=dashed, color="#3b76a0"];
+    issue442 -> issue73 [style=dashed, color="#3b76a0"];
+    issue444 -> issue73 [style=dashed, color="#3b76a0"];
+    issue447 -> issue446 [style=dashed, color="#3b76a0"];
+    issue447 -> issue448;
+    issue448 -> issue446 [style=dashed, color="#3b76a0"];
+    issue448 -> issue449;
+    issue448 -> issue450;
+    issue449 -> issue446 [style=dashed, color="#3b76a0"];
+    issue450 -> issue446 [style=dashed, color="#3b76a0"];
+    issue450 -> issue451;
+    issue451 -> issue446 [style=dashed, color="#3b76a0"];
+    issue452 -> issue446 [style=dashed, color="#3b76a0"];
+    issue453 -> issue446 [style=dashed, color="#3b76a0"];
+    issue457 -> issue73 [style=dashed, color="#3b76a0"];
+    issue458 -> issue459;
+    issue460 -> issue461;
 }
