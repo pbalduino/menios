@@ -4,6 +4,7 @@
 
 uint64_t interrupts_save_disable(void) { return 0; }
 void interrupts_restore(uint64_t flags) { (void)flags; }
+void kcondvar_broadcast(kcondvar_t* cv) { (void)cv; }
 proc_info_p current;
 static proc_info_t process, child;
 static page_map_l4_entry_t l4;

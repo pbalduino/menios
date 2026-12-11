@@ -8,7 +8,6 @@ int kmutex_lock(kmutex_t* mutex) { mutex->owner=current; return 0; }
 int kmutex_unlock(kmutex_t* mutex) { mutex->owner=NULL; return 0; }
 void kcondvar_wait(kcondvar_t* cv,kmutex_t* m) { (void)cv; (void)m; TEST_FAIL_MESSAGE("unexpected blocking pipe I/O"); }
 void kcondvar_signal(kcondvar_t* cv) { (void)cv; }
-void kcondvar_broadcast(kcondvar_t* cv) { (void)cv; }
 useconds_t unix_time_us(void) { return now/1000; }
 void proc_signal_set_blocked(proc_info_p p, uint32_t mask) {
   p->signal_blocked = mask & SIGNAL_ALLOWED_MASK & ~(sigbit(SIGSTOP)|sigbit(SIGKILL));
