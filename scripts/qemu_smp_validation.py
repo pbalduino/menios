@@ -9,7 +9,21 @@ import tempfile
 import time
 
 
-def check(image, count, out, calls):
+def check_mutex_timeouts(log, serial):
+    rows = re.findall(r'SMP mutex race=(\d+) elapsed_us=\d+ result=(-?\d+) status=(\w+) elapsed_ns=(\d+)', log)
+    if [int(row[0]) for row in rows] != list(range(5)):
+        raise AssertionError(f'Expected five AP mutex races: {serial}')
+    print('AP mutex races (ns, result):', [(int(ns), int(rc)) for _, rc, _, ns in rows], flush=True)
+    if any(rc not in ('0', '-110') or status != 'PASS' for _, rc, status, _ in rows):
+        raise AssertionError(f'Invalid mutex handoff or timeout: {serial}')
+    timeouts = [int(ns) for _, rc, _, ns in rows if rc == '-110']
+    if not timeouts or len(timeouts) == len(rows):
+        raise AssertionError(f'Expected both successful handoff and expiry: {serial}')
+    if any(ns < 2000000 or ns > 3000000 for ns in timeouts):
+        raise AssertionError(f'AP mutex timeout outside 2000–3000 µs: {serial}')
+
+
+def check(image, count, out, calls, mutex_timing=False):
     serial = out / f'cpu-{count}.log'
     command = ['qemu-system-x86_64', '-machine', 'q35', '-smp', str(count), '-m', '512M',
                '-drive', f'file={image},format=raw,if=ide', '-snapshot', '-display', 'none',
@@ -44,6 +58,8 @@ def check(image, count, out, calls):
             assert f'SMP tlb cpus={count} status=PASS' in log, serial
             if count > 1:
                 assert f'SMP rtc target={count-1} observed={count-1} status=PASS' in log, serial
+                if mutex_timing:
+                    check_mutex_timeouts(log, serial)
                 assert 'SMP mutex chain status=PASS' in log, serial
                 assert 'SMP threads spinner=0 high=0 mobile=0 destructors=3 status=PASS' in log, serial
             assert f'SMP calls cpus={count} increments={count * 512} status=PASS' in log, serial
@@ -63,12 +79,15 @@ if __name__ == '__main__':
     parser.add_argument('--image', type=Path, default=Path('menios.hdd'))
     parser.add_argument('--cpus', nargs='+', type=int, default=[1, 2, 4, 8])
     parser.add_argument('--calls', action='store_true', help='check concurrent callbacks with TIMER_SELFTEST=1')
+    parser.add_argument('--mutex-timing', action='store_true', help='include selftests and enforce 2–3 ms for AP mutex timeouts')
     parser.add_argument('--users', action='store_true', help='also run the SDK VM suite at each CPU count')
     args = parser.parse_args()
+    if args.mutex_timing and not any(count > 1 for count in args.cpus):
+        parser.error('--mutex-timing requires at least one SMP guest')
     out = Path(tempfile.mkdtemp(prefix='menios-smp-'))
     print(f'Artifacts: {out}', flush=True)
     for count in args.cpus:
-        check(args.image, count, out, args.calls)
+        check(args.image, count, out, args.calls or args.mutex_timing, args.mutex_timing)
         if args.users:
             runner = Path(__file__).with_name('qemu_vm_validation.py')
             subprocess.run([sys.executable, '-B', str(runner), '--image', str(args.image),

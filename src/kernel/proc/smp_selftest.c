@@ -148,7 +148,7 @@ static bool test_chain(enum mutex_case mode) {
 struct timed_trial {
   kthread_t waiter;
   kmutex_t mutex;
-  uint64_t elapsed;
+  uint64_t elapsed_ns;
   int result;
 };
 
@@ -156,7 +156,7 @@ static int timed_waiter(void* arg) {
   struct timed_trial* t = arg;
   uint64_t start = read_tsc();
   t->result = kmutex_lock_timeout(&t->mutex, 2);
-  t->elapsed = tsc_ticks_to_ns(read_tsc() - start) / 1000;
+  t->elapsed_ns = tsc_ticks_to_ns(read_tsc() - start);
   if(!t->result) { return t->mutex.owner != current || kmutex_unlock(&t->mutex); }
   return t->result != -ETIMEDOUT;
 }
@@ -187,8 +187,8 @@ static bool race_timeout(unsigned sample) {
             current->priority == current->base_priority &&
             t.mutex.stats.timeouts == (unsigned)(t.result == -ETIMEDOUT) &&
             (release < due || t.result == -ETIMEDOUT);
-  serial_printf("SMP mutex race=%u elapsed_us=%lu result=%d status=%s\n",
-                sample, t.elapsed, t.result, ok ? "PASS" : "FAIL");
+  serial_printf("SMP mutex race=%u elapsed_us=%lu result=%d status=%s elapsed_ns=%lu\n",
+                sample, t.elapsed_ns / 1000, t.result, ok ? "PASS" : "FAIL", t.elapsed_ns);
   return ok;
 }
 

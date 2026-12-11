@@ -139,3 +139,23 @@ All forty calls returned ETIMEDOUT.
 | PIT | icount | loaded | 2090, 2047, 2047, 2090, 2045 | 5/5 |
 
 The strict timeout criterion remains open for host-paced execution.
+
+### Strict SMP timeout validation
+
+Build with `make TIMER_SELFTEST=1 build vm-check-payload` and run
+`python3 -B scripts/qemu_smp_validation.py --mutex-timing --users --cpus 2 4 8 16`.
+The owner releases the mutex before, at and after the deadline. The runner
+checks all five guest results, requires both handoff and expiry, and checks
+each expired wait against the inclusive 2,000,000–3,000,000 ns interval
+using elapsed time on the waiting AP. A successful handoff can return early.
+
+| vCPUs | Five waits in µs (return code) |
+| --- | --- |
+| 2 | 202.959 (0), 1939.612 (0), 2040.591 (-110), 2128.574 (-110), 2128.574 (-110) |
+| 4 | 244.926 (0), 1933.419 (0), 2049.385 (-110), 2131.360 (-110), 2130.360 (-110) |
+| 8 | 180.837 (0), 1937.256 (0), 2057.148 (-110), 2126.086 (-110), 2131.082 (-110) |
+| 16 | 222.955 (0), 1937.612 (0), 2043.591 (-110), 2127.574 (-110), 2132.573 (-110) |
+
+Each guest also passed the transitive inversion, signal and expiry probes.
+The host-paced single-vCPU timing criterion remains tracked separately.
+[BSP control and traced waits](timing.md#dispatch-and-mutex-return-latency).
