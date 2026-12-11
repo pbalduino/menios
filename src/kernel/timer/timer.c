@@ -34,7 +34,7 @@ uint64_t timer_irq_entry_us;
 
 void timer_handler(void* arg) {
 #ifdef MENIOS_TIMER_SELFTEST
-  timer_irq_entry_us = unix_time_us();
+  timer_irq_entry_us = timer_wait_trace.task ? unix_time_us() : 0;
 #endif
   tick++;
   // Scheduling callbacks can switch stacks before returning. Acknowledge now

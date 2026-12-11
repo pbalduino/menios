@@ -9,7 +9,12 @@ extern "C" {
 
 #ifdef MENIOS_TIMER_SELFTEST
 extern uint64_t timer_irq_entry_us;
-extern uint64_t timer_waiter_irq_us;
+struct timer_wait_trace {
+  struct proc_info_t* task;
+  uint64_t irq, ready, selected, switched;
+  unsigned other_dispatches;
+};
+extern struct timer_wait_trace timer_wait_trace;
 #endif
 void timer_initialize(void);
 void timer_selftest_start(void);

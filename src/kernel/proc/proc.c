@@ -124,7 +124,7 @@ static void proc_table_remove(proc_info_p proc) {
 
 #ifdef MENIOS_TIMER_SELFTEST
 static uint64_t scheduling_irq_us;
-uint64_t timer_waiter_irq_us;
+struct timer_wait_trace timer_wait_trace;
 #endif
 
 static void scheduler_timer_callback(void* arg) {
@@ -412,7 +412,7 @@ static void scheduler_sleep_enqueue(proc_info_p proc) {
 bool proc_user_touch_range(proc_info_p proc, virt_addr_t addr, size_t length, bool write);
 
 static void scheduler_wake_sleepers(uint64_t now) {
-  bool expired_donation = false;
+  bool recalculate_priorities = false;
   while(sleep_queue_head && sleep_queue_head->sleep_until <= now) {
     proc_info_p proc = sleep_queue_head;
     sleep_queue_head = proc->next;
@@ -421,20 +421,22 @@ static void scheduler_wake_sleepers(uint64_t now) {
     proc->state = PROC_STATE_READY;
     proc->time_slice_remaining_us = proc->quantum_us;
     if(proc->waiting_on_kmutex) {
-#ifdef MENIOS_TIMER_SELFTEST
-      timer_waiter_irq_us = scheduling_irq_us;
-#endif
       // Expiry withdraws the donation even if the owner is still executing.
+      proc_info_p owner = proc->wait_owner;
+      if(owner && owner->priority > owner->base_priority) { recalculate_priorities = true; }
       proc->wait_owner = NULL;
       proc->donate_priority = false;
-      expired_donation = true;
+      scheduler_actions |= SCHED_ACTION_FORCE;
     }
     ready_queue_push(proc);
+#ifdef MENIOS_TIMER_SELFTEST
+    if(proc == timer_wait_trace.task) {
+      timer_wait_trace.irq = scheduling_irq_us;
+      timer_wait_trace.ready = unix_time_us();
+    }
+#endif
   }
-  if(expired_donation) {
-    proc_update_donations();
-    scheduler_actions |= SCHED_ACTION_FORCE;
-  }
+  if(recalculate_priorities) { proc_update_donations(); }
 #ifdef MENIOS_TIMER_SELFTEST
   scheduling_irq_us = 0;
 #endif
@@ -585,6 +587,7 @@ cpu_state_p proc_switch(cpu_state_p frame) {
     current = &kernel_process_info;
   }
 
+  proc_info_p previous = current;
   uint64_t now = scheduler_now_us();
 
   if(last_exec == 0) {
@@ -594,38 +597,38 @@ cpu_state_p proc_switch(cpu_state_p frame) {
   uint64_t diff = now - last_exec;
   last_exec = now;
   // Charge the outgoing slice even if its caller just marked itself blocked or finished.
-  current->exec_time += diff;
-  proc_group(current)->process_cpu_us += diff;
+  previous->exec_time += diff;
+  proc_group(previous)->process_cpu_us += diff;
 
-  if(current != NULL) {
-    if(current->cpu_state != NULL) {
+  if(previous != NULL) {
+    if(previous->cpu_state != NULL) {
       SCHED_TRACE("proc_switch: save pid=%u prev_rax=%lx frame->rax=%lx\n",
-                  current->pid,
-                  current->cpu_state ? current->cpu_state->rax : 0xffffffffffffffffull,
+                  previous->pid,
+                  previous->cpu_state ? previous->cpu_state->rax : 0xffffffffffffffffull,
                   frame ? frame->rax : 0);
     }
     if(frame != NULL && (frame->cs & 3u) == 3u) {
-      if(!current->syscall_gs_active) { proc_deliver_cancel(current, frame); }
-      if(!current->syscall_defer_signals) { proc_signal_handle_pending(current, frame); }
+      if(!previous->syscall_gs_active) { proc_deliver_cancel(previous, frame); }
+      if(!previous->syscall_defer_signals) { proc_signal_handle_pending(previous, frame); }
     }
   }
 
-  if(current && current->cpu_state) {
+  if(previous && previous->cpu_state) {
     // Kernel interrupt frames stay on their suspended kernel stacks. Copying
     // them here would overwrite the saved user/syscall return frame.
-    if(frame != NULL && (frame->cs & 3u) == 3u && frame != current->cpu_state) {
+    if(frame != NULL && (frame->cs & 3u) == 3u && frame != previous->cpu_state) {
       uintptr_t frame_addr = (uintptr_t)frame;
       const uintptr_t kernel_floor = 0xffff800000000000ull;
       if(frame_addr < kernel_floor) {
         SCHED_TRACE("proc_switch: low frame addr pid=%u frame=%p current_state=%p\n",
-                    current->pid,
+                    previous->pid,
                     (void*)frame,
-                    (void*)current->cpu_state);
+                    (void*)previous->cpu_state);
       }
       SCHED_TRACE("proc_switch: memcpy save pid=%u frame=%p dest=%p size=%zu\n",
-                  current->pid,
+                  previous->pid,
                   (void*)frame,
-                  (void*)current->cpu_state,
+                  (void*)previous->cpu_state,
                   sizeof(cpu_state_t));
       SCHED_TRACE("proc_switch: frame values rip=%lx rsp=%lx rdi=%lx rsi=%lx rdx=%lx rcx=%lx\n",
                   ((cpu_state_t*)frame)->rip,
@@ -634,7 +637,7 @@ cpu_state_p proc_switch(cpu_state_p frame) {
                   ((cpu_state_t*)frame)->rsi,
                   ((cpu_state_t*)frame)->rdx,
                   ((cpu_state_t*)frame)->rcx);
-      memcpy(current->cpu_state, frame, sizeof(cpu_state_t));
+      memcpy(previous->cpu_state, frame, sizeof(cpu_state_t));
     }
   }
 
@@ -649,27 +652,24 @@ cpu_state_p proc_switch(cpu_state_p frame) {
   bool to_sleep = (scheduler_actions & SCHED_ACTION_SLEEP) != 0;
   scheduler_actions = 0;
 
-  if(current != NULL && current->state == PROC_STATE_RUNNING) {
-    if(diff < current->time_slice_remaining_us) {
-      current->time_slice_remaining_us -= diff;
+  if(previous != NULL && previous->state == PROC_STATE_RUNNING) {
+    if(diff < previous->time_slice_remaining_us) {
+      previous->time_slice_remaining_us -= diff;
     } else {
-      current->time_slice_remaining_us = 0;
+      previous->time_slice_remaining_us = 0;
     }
   }
 
-  if(current != NULL && current->state == PROC_STATE_TERMINATED) {
+  if(previous != NULL && previous->state == PROC_STATE_TERMINATED) {
     forced = true;
   }
 
-  uint8_t highest_ready = ready_queue_highest_priority();
-  if(!forced && current != NULL && current->state == PROC_STATE_RUNNING) {
-    if(current->time_slice_remaining_us > 0 && highest_ready <= current->priority) {
-      current->last_dispatch_us = now;
+  if(!forced && previous != NULL && previous->state == PROC_STATE_RUNNING) {
+    if(previous->time_slice_remaining_us > 0 && ready_queue_highest_priority() <= previous->priority) {
+      previous->last_dispatch_us = now;
       return frame;
     }
   }
-
-  proc_info_p previous = current;
 
   if(previous != NULL &&
      previous->syscall_gs_active &&
@@ -702,45 +702,46 @@ cpu_state_p proc_switch(cpu_state_p frame) {
     }
   }
 
+  proc_info_p next;
   while(true) {
-    proc_info_p next = ready_queue_pop_highest();
+    next = ready_queue_pop_highest();
     if(next == NULL) {
       next = &kernel_process_info;
     }
 
     current = next;
 
-    if(current->cpu_state == NULL) {
-      current->cpu_state = kmalloc(sizeof(cpu_state_t));
-      if(current->cpu_state == NULL) {
+    if(next->cpu_state == NULL) {
+      next->cpu_state = kmalloc(sizeof(cpu_state_t));
+      if(next->cpu_state == NULL) {
         halt();
       }
-      memset(current->cpu_state, 0, sizeof(cpu_state_t));
+      memset(next->cpu_state, 0, sizeof(cpu_state_t));
     }
 
     // A suspended socket wait must unwind its buffers and file references
     // before user handlers or termination can run. syscall_finalize delivers it.
-    proc_signal_delivery_t delivery = current->syscall_defer_signals ? PROC_SIGNAL_DELIVERY_NONE :
-      proc_signal_handle_pending(current, current->cpu_state);
+    proc_signal_delivery_t delivery = next->syscall_defer_signals ? PROC_SIGNAL_DELIVERY_NONE :
+      proc_signal_handle_pending(next, next->cpu_state);
 
     if(delivery == PROC_SIGNAL_DELIVERY_STOPPED &&
-       current != &kernel_process_info) {
+       next != &kernel_process_info) {
       continue;
     }
 
     if(delivery == PROC_SIGNAL_DELIVERY_TERMINATED &&
-       current != &kernel_process_info) {
-      if(current->state == PROC_STATE_TERMINATED) {
-        scheduler_cleanup_process(current);
+       next != &kernel_process_info) {
+      if(next->state == PROC_STATE_TERMINATED) {
+        scheduler_cleanup_process(next);
       }
       continue;
     }
 
-    if(current->state == PROC_STATE_ZOMBIE ||
-       current->state == PROC_STATE_TERMINATED) {
-      if(current != &kernel_process_info) {
-        if(current->state == PROC_STATE_TERMINATED) {
-          scheduler_cleanup_process(current);
+    if(next->state == PROC_STATE_ZOMBIE ||
+       next->state == PROC_STATE_TERMINATED) {
+      if(next != &kernel_process_info) {
+        if(next->state == PROC_STATE_TERMINATED) {
+          scheduler_cleanup_process(next);
         }
         continue;
       }
@@ -749,48 +750,54 @@ cpu_state_p proc_switch(cpu_state_p frame) {
     break;
   }
 
-  current->state = PROC_STATE_RUNNING;
-  current->dispatch_count++;
+#ifdef MENIOS_TIMER_SELFTEST
+  if(timer_wait_trace.task && timer_wait_trace.ready && !timer_wait_trace.selected) {
+    if(next == timer_wait_trace.task) { timer_wait_trace.selected = unix_time_us(); }
+    else { ++timer_wait_trace.other_dispatches; }
+  }
+#endif
+  next->state = PROC_STATE_RUNNING;
+  next->dispatch_count++;
 #ifdef MENIOS_KERNEL
   __atomic_add_fetch(&smp_cpu_at(0)->dispatches, 1, __ATOMIC_RELAXED);
 #endif
-  current->time_slice_remaining_us = current->quantum_us;
-  current->last_dispatch_us = now;
+  next->time_slice_remaining_us = next->quantum_us;
+  next->last_dispatch_us = now;
 
-  if(current->syscall_gs_needs_restore) {
+  if(next->syscall_gs_needs_restore) {
     __asm__ volatile("swapgs" ::: "memory");
-    current->syscall_gs_needs_restore = false;
+    next->syscall_gs_needs_restore = false;
   }
 
-  phys_addr_t desired_cr3 = current->address_space_root ? current->address_space_root : pmm_get_kernel_cr3();
+  phys_addr_t desired_cr3 = next->address_space_root ? next->address_space_root : pmm_get_kernel_cr3();
   if(read_cr3() != desired_cr3) {
     write_cr3(desired_cr3);
   }
 
   SCHED_TRACE("proc_switch: restore pid=%u cpu_state->rax=%lx\n",
-              current->pid,
-              current->cpu_state->rax);
+              next->pid,
+              next->cpu_state->rax);
   SCHED_TRACE("proc_switch: resume frame=%p rip=%lx rsp=%lx rdi=%lx rsi=%lx rdx=%lx rcx=%lx\n",
-              (void*)current->cpu_state,
-              current->cpu_state->rip,
-              current->cpu_state->rsp,
-              current->cpu_state->rdi,
-              current->cpu_state->rsi,
-              current->cpu_state->rdx,
-              current->cpu_state->rcx);
+              (void*)next->cpu_state,
+              next->cpu_state->rip,
+              next->cpu_state->rsp,
+              next->cpu_state->rdi,
+              next->cpu_state->rsi,
+              next->cpu_state->rdx,
+              next->cpu_state->rcx);
 
-  uint64_t kernel_stack = proc_kernel_stack_top(current);
+  uint64_t kernel_stack = proc_kernel_stack_top(next);
   if(kernel_stack != 0) {
     tss_update_kernel_stack(kernel_stack);
     syscall_set_kernel_stack(kernel_stack);
   }
 
-  if(current == previous) {
+  if(next == previous) {
     return frame;
   }
 
-  cpu_state_p next_frame = current->cpu_state;
-  uint64_t next_rsp = current->kernel_rsp;
+  cpu_state_p next_frame = next->cpu_state;
+  uint64_t next_rsp = next->kernel_rsp;
   if(next_rsp == 0) {
     next_rsp = (uint64_t)next_frame;
   }
@@ -799,10 +806,15 @@ cpu_state_p proc_switch(cpu_state_p frame) {
               (void*)prev_slot,
               previous ? (unsigned long)*prev_slot : (unsigned long)next_rsp,
               (unsigned long)next_rsp);
-  msr_write(IA32_FS_BASE, current->thread_context);
+  msr_write(IA32_FS_BASE, next->thread_context);
   proc_save_fp(previous);
-  proc_restore_fp(current);
+  proc_restore_fp(next);
   context_switch(prev_slot, next_rsp);
+#ifdef MENIOS_TIMER_SELFTEST
+  if(current == timer_wait_trace.task && timer_wait_trace.selected && !timer_wait_trace.switched) {
+    timer_wait_trace.switched = unix_time_us();
+  }
+#endif
   proc_finish_switch();
   // The original caller resumes here when its own stack is selected again.
   return frame;

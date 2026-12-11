@@ -774,6 +774,30 @@ static void test_mutex_handoff_prefers_effective_priority_then_fifo(void) {
   TEST_ASSERT_NULL(mutex.owner);
 }
 
+static void test_equal_priority_mutex_edge_propagates_later_boost(void) {
+  proc_info_t high = {0};
+  procs[1] = &first;
+  procs[2] = &second;
+  procs[3] = &high;
+  proc_set_priority(&first, PROC_PRIO_NORMAL);
+  proc_set_priority(&second, PROC_PRIO_NORMAL);
+  proc_set_priority(&high, PROC_PRIO_HIGH);
+  kmutex_t outer = {.owner = &first}, inner = {.owner = &second};
+  kmutex_wait_node_t middle_wait = {.proc = &second}, high_wait = {.proc = &high};
+  enqueue(&outer, &middle_wait);
+  enqueue(&inner, &high_wait);
+  TEST_ASSERT_EQUAL_UINT(PROC_PRIO_HIGH, first.priority);
+  TEST_ASSERT_EQUAL_UINT(PROC_PRIO_HIGH, second.priority);
+
+  high.sleep_until = 2000;
+  scheduler_sleep_enqueue(&high);
+  scheduler_wake_sleepers(2000);
+  TEST_ASSERT_NULL(high.wait_owner);
+  TEST_ASSERT_EQUAL_PTR(&first, second.wait_owner);
+  TEST_ASSERT_EQUAL_UINT(PROC_PRIO_NORMAL, first.priority);
+  TEST_ASSERT_EQUAL_UINT(PROC_PRIO_NORMAL, second.priority);
+}
+
 static void expire_mutex(void) {
   TEST_ASSERT_EQUAL_UINT64(2000, programmed_delay);
   test_us += 2000;
@@ -843,6 +867,7 @@ int main(void) {
   RUN_TEST(test_mutex_handoff_prefers_effective_priority_then_fifo);
   RUN_TEST(test_uncontended_mutex_only_samples_hold_time_when_requested);
   RUN_TEST(test_mutex_deadline_recursion_and_signal_cleanup);
+  RUN_TEST(test_equal_priority_mutex_edge_propagates_later_boost);
   RUN_TEST(test_transitive_priority_donation_restores_ready_queue);
   RUN_TEST(test_task_table_full_preserves_registered_tasks);
   RUN_TEST(test_thread_lookup_is_scoped_to_the_callers_process);

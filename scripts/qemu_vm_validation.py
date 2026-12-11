@@ -146,12 +146,12 @@ def main():
                     raise AssertionError('Expected a supervisor-page protection fault')
                 if args.mutex_timing:
                     text = wait_for(r'TIMER_MUTEX within_budget=\d/5 status=(?:PASS|FAIL)')
-                    samples = re.findall(r'TIMER_MUTEX elapsed_us=(\d+) result=(-?\d+)', text)
+                    samples = re.findall(r'TIMER_MUTEX elapsed_us=(\d+) result=(-?\d+)(?: elapsed_ns=(\d+))?', text)
                     if len(samples) != 5:
                         raise AssertionError('Expected five kernel mutex samples from TIMER_SELFTEST=1')
-                    elapsed = [int(us) for us, rc in samples if rc == '-110']
-                    print(f'Mutex timeout requested 2000 us, observed {elapsed} us', flush=True)
-                    passed = sum(2000 <= us <= 3000 for us in elapsed)
+                    elapsed = [int(ns) if ns else int(us) * 1000 for us, rc, ns in samples if rc == '-110']
+                    print(f'Mutex timeout requested 2000 us, observed {elapsed} ns', flush=True)
+                    passed = sum(2000000 <= ns <= 3000000 for ns in elapsed)
                     status = 'PASS' if passed == 5 else 'FAIL'
                     if (f'TIMER_MUTEX within_budget={passed}/5 status={status}' not in text or
                             'TIMER_MUTEX requested_us=2000 tolerance_us=1000 samples=5' not in text):

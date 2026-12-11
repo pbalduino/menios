@@ -109,11 +109,11 @@ Build with `make TIMER_SELFTEST=1 build` and run
 `python3 -B scripts/qemu_timer_validation.py`. The runner boots four q35
 guests sequentially with one vCPU, 512 MiB, no NIC and a disposable disk
 snapshot. It measures the default host-paced clock and
-`-icount shift=3,align=off,sleep=off`. Each guest takes five uncontended-CPU
-samples and five with a runnable CPU-bound kernel thread. The runner checks
+`-icount shift=3,align=off,sleep=off`. Each guest measures idle waits and waits with a runnable CPU-bound kernel
+thread. The runner checks
 ETIMEDOUT and requires the load thread to execute during every loaded wait.
-The serial records contain deadline, interrupt entry, wake and return-observation
-timestamps in microseconds. A zero IRQ timestamp identifies a scheduler
+Detailed serial records include the deadline, IRQ entry, ready-queue insertion,
+selection, stack resumption and return observation in microseconds. A zero IRQ timestamp identifies a scheduler
 observation outside the timer callback.
 
 The scheduler now reads the clock again before programming its next deadline
@@ -161,3 +161,62 @@ minimum and maximum observed across each five-wait series.
 Seven of twenty host-paced waits and all twenty instruction-counted waits
 returned within 2–3 ms. All forty missed the 1% end-to-end target. Only the
 idle instruction-counted runs stayed below 10 µs peak-to-peak jitter.
+
+### Dispatch and mutex return latency
+
+Run `make TIMER_SELFTEST=1 build` followed by
+`python3 -B scripts/qemu_timer_validation.py`. Each guest takes five control
+waits followed by five traced waits at each load. The control records use
+only the caller's start and end clock reads for measurement. They retain
+the normal kernel clock reads required for scheduling and timeout handling.
+The runner reports elapsed nanoseconds for both series. The 1% interval is
+1,980,000–2,020,000 ns and the mutex interval is 2,000,000–3,000,000 ns.
+
+The trace belongs to the measured BSP waiter. The scheduler timestamps it
+immediately after insertion into the ready queue, on selection and on the
+resumed kernel stack after the context switch. It counts other selections
+between insertion and selection of the waiter. These clock reads add work
+to the traced interval. Use the control series to judge end-to-end accuracy.
+
+Before the dispatch changes, the instruction-counted HPET guest spent
+14–15 µs between ready and selected at idle, 6–7 µs preparing and switching
+stacks, and 10–11 µs completing the mutex call and observing its return.
+Under load the ready-to-selected interval reached 57 µs. The BSP now reuses
+the outgoing and selected task pointers during dispatch. Mutex expiry skips
+priority recomputation when the owner has no inherited boost, and unwinding
+the wait skips a second pass when the scheduler already removed the donation.
+An equal-priority waiter retains its dependency so that a later higher-priority
+waiter still boosts the entire chain. Scheduler and mutex code use compiler
+optimization with frame pointers for kernel stack inspection.
+
+Two consecutive four-guest runs used QEMU 11.1.4 on an arm64 macOS host.
+HPET calibrated the LAPIC and supplied the first clock. With HPET disabled,
+PIT calibrated the LAPIC, the LAPIC supplied elapsed time, and PIT delivered
+the interrupts. Each row below covers ten control waits and ten traced waits.
+Return jitter is the peak-to-peak spread within each five-wait control series.
+IRQ jitter is the spread of deadline-to-IRQ delay among the traced expiries
+observed in a timer callback. Each pair lists runs 1 and 2 in order.
+
+| Reference | Mode | Load | Control waits within 1% | Control waits within 2–3 ms | Return jitter (µs) | IRQ jitter (µs) | Traced ready to selected (µs) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| HPET | host | idle | 0/10 | 7/10 | 657.000, 817.000 | 239, 653 | 19–504 |
+| HPET | host | loaded | 0/10 | 9/10 | 672.000, 735.000 | 78, 77 | 10–61 |
+| HPET | icount | idle | 10/10 | 10/10 | 1.290, 1.300 | 0, 0 | 4–5 |
+| HPET | icount | loaded | 6/10 | 10/10 | 30.720, 30.720 | 0, 0 | 5–35 |
+| PIT | host | idle | 0/10 | 7/10 | 1950.834, 768.857 | 107, 108 | 9–111 |
+| PIT | host | loaded | 0/10 | 10/10 | 625.947, 62.988 | 270, 496 | 6–161 |
+| PIT | icount | idle | 0/10 | 10/10 | 2.167, 1.416 | 1, 1 | 6–6 |
+| PIT | icount | loaded | 0/10 | 10/10 | 33.892, 33.939 | 1, 1 | 6–40 |
+
+In the instruction-counted HPET guest, idle ready-to-selected latency fell
+to 4–5 µs. Under load it was 5 µs when the waiter was selected first and
+35 µs in all four samples with an intervening selection. IRQ delivery jitter
+stayed at 0–1 µs in both instruction-counted configurations. The loaded
+return jitter reached 30–34 µs. Sixteen of forty instruction-counted control
+waits met 1% accuracy. All forty met the mutex budget. In the host-paced
+guests, zero of forty met 1% accuracy and 33 of forty met the mutex budget.
+
+The sample file contains all 80 control waits and 80 traced waits, including
+the elapsed nanoseconds, stage timings and intervening dispatch counts.
+Blank stage fields identify controls or an unobserved IRQ.
+[Download the two runs](timer-dispatch-samples.csv).

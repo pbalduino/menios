@@ -49,7 +49,8 @@ static void enqueue(kmutex_t* m, kmutex_wait_node_t* w) {
   w->proc->mutex_interruptible = w->interruptible;
   w->proc->wait_owner = m->owner;
   w->proc->donate_priority = true;
-  proc_update_donations();
+  // Keep the edge for future transitive boosts even at equal priority.
+  if(w->proc->priority > m->owner->priority) { proc_update_donations(); }
 }
 
 static void unlink_waiter(kmutex_t* m, kmutex_wait_node_t* w) {
@@ -81,8 +82,12 @@ static int wait_locked(kmutex_t* m, bool timed, uint64_t us, bool interruptible)
     proc_wait_parked();
     spinlock_lock(&m->lock);
   }
-  if(!w.result) { unlink_waiter(m, &w); proc_update_donations(); }
-  else { err = w.result == 1 ? 0 : w.result; }
+  if(!w.result) {
+    // Timer expiry and signal wakeup may already have withdrawn this edge.
+    bool donating = w.proc->donate_priority;
+    unlink_waiter(m, &w);
+    if(donating) { proc_update_donations(); }
+  } else { err = w.result == 1 ? 0 : w.result; }
   if(err == EINTR) { ++m->stats.interruptions; }
   if(err == ETIMEDOUT) { ++m->stats.timeouts; }
   uint64_t elapsed = (uint64_t)unix_time_us() - now;
