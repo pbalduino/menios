@@ -171,3 +171,24 @@ EINTR. The maximum returned batch is 64 events, regardless of buffer capacity.
 Use `python3 scripts/qemu_poll_validation.py --devices` for a delayed QEMU
 keyboard event, and `python3 scripts/qemu_net_validation.py --userspace`
 for 192 raw e1000 round trips including delayed delivery and short-buffer checks.
+
+### SDK select regression
+
+A close or dup2 replacement invalidates a temporary subscription to that
+descriptor even if the replacement refers to the same open file description.
+Pinning the file and attaching the subscription form one BSP registration.
+A blocked select returns EBADF and leaves its input sets intact. Other aliases
+of the file remain usable. A descriptor present in both the read and write
+sets contributes two when both interests are ready.
+
+Run `make test-poll` for the deterministic close/reinstall interleaving.
+Build the guest with `make build` and run both commands below. The first
+uses loopback with no NIC. The second also waits for TCP data and FIN from
+a host peer through an emulated e1000. The SDK checks NULL sets, bounds,
+overlapping interests, output permissions, invalid intervals, EINTR,
+descriptor replacement, pipe EOF, listener readiness and a 128 KiB stream.
+
+```sh
+python3 scripts/qemu_poll_validation.py --loopback
+python3 scripts/qemu_poll_validation.py
+```

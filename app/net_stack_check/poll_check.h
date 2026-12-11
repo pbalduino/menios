@@ -168,7 +168,64 @@ static int device_poll_native(void) {
   return 0;
 }
 
+struct select_replacement { int original, alias; };
+
+static void* replace_selected_fd(void* arg) {
+  struct select_replacement* fds = arg;
+  delay(40);
+  return (void*)(intptr_t)(dup2(fds->alias, fds->original) == fds->original);
+}
+
+static int select_native(void) {
+  struct timeval zero = {0}, limit = {0, 10000};
+  struct timespec start, end;
+  CHECK(!select(0, NULL, NULL, NULL, &zero), "empty immediate select");
+  clock_gettime(CLOCK_MONOTONIC, &start);
+  CHECK(!select(0, NULL, NULL, NULL, &limit), "empty finite select");
+  clock_gettime(CLOCK_MONOTONIC, &end);
+  CHECK((end.tv_sec-start.tv_sec)*1000000000LL + end.tv_nsec-start.tv_nsec >= 10000000 &&
+        limit.tv_usec == 10000, "select monotonic deadline and preserved timeval");
+  CHECK(select(-1, NULL, NULL, NULL, &zero) == -1 && errno == EINVAL, "select negative nfds");
+  CHECK(select(FD_SETSIZE+1, NULL, NULL, NULL, &zero) == -1 && errno == EINVAL, "select oversized nfds");
+  limit.tv_usec = 1000000;
+  CHECK(select(0, NULL, NULL, NULL, &limit) == -1 && errno == EINVAL, "select invalid timeval");
+  fd_set readset;
+  FD_ZERO(&readset);
+  FD_SET(-1, &readset);
+  FD_SET(FD_SETSIZE, &readset);
+  CHECK(!FD_ISSET(-1, &readset) && !FD_ISSET(FD_SETSIZE, &readset), "select bounds");
+  void* ro = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
+  CHECK(ro != MAP_FAILED && select(0, NULL, NULL, ro, &zero) == -1 && errno == EFAULT,
+        "select validates writable exception set");
+  munmap(ro, 4096);
+  CHECK(select(0, NULL, NULL, NULL, (void*)UINTPTR_MAX) == -1 && errno == EFAULT, "select invalid timeout pointer");
+  int p[2];
+  CHECK(!pipe(p), "select replacement pipe");
+  struct select_replacement fds = {p[0], dup(p[0])};
+  pthread_t worker;
+  CHECK(fds.alias >= 0 && !pthread_create(&worker, NULL, replace_selected_fd, &fds), "select replacement worker");
+  FD_SET(p[0], &readset);
+  limit = (struct timeval){2, 0};
+  CHECK(select(p[0]+1, &readset, NULL, NULL, &limit) == -1 && errno == EBADF &&
+        FD_ISSET(p[0], &readset), "select same-file descriptor replacement");
+  void* result;
+  CHECK(!pthread_join(worker, &result) && result, "select replacement joined");
+  close(p[1]);
+  CHECK(select(p[0]+1, &readset, NULL, NULL, &zero) == 1 && FD_ISSET(p[0], &readset), "select pipe EOF");
+  close(fds.alias);
+  close(p[0]);
+  CHECK(select(p[0]+1, &readset, NULL, NULL, &zero) == -1 && errno == EBADF, "select closed descriptor");
+  pthread_t self = pthread_self();
+  CHECK(signal(SIGALRM, udp_alarm_handler) != SIG_ERR, "select signal handler");
+  udp_alarm = 0;
+  CHECK(!pthread_create(&worker, NULL, send_wait_signal, &self), "select sender");
+  CHECK(select(0, NULL, NULL, NULL, NULL) == -1 && errno == EINTR && udp_alarm, "select indefinite EINTR");
+  CHECK(!pthread_join(worker, &result) && !result, "select sender joined");
+  return 0;
+}
+
 static int poll_native(unsigned host_port) {
+  CHECK(!select_native(), "native select");
   CHECK(!epoll_native(), "native epoll");
   CHECK(!masked_wait_native(),"native masked waits");
   CHECK(poll_multi_waiter(),"distinct and shared poll subscriptions");
@@ -231,6 +288,7 @@ static int poll_native(unsigned host_port) {
   CHECK(!getsockopt(client,SOL_SOCKET,SO_ERROR,&error,&length) && !error,"poll connect SO_ERROR");
   FD_ZERO(&reads); FD_SET(listener,&reads);
   CHECK(pselect(listener+1,&reads,NULL,NULL,NULL,NULL)==1 && FD_ISSET(listener,&reads),"pselect TCP accept");
+  CHECK(select(listener+1,&reads,NULL,NULL,&zero)==1 && FD_ISSET(listener,&reads),"select TCP listener");
   CHECK(poll_one(listener,POLLIN)==POLLIN,"poll accept readiness");
   int peer=accept(listener,NULL,NULL); CHECK(peer>=0,"poll accept"); close(listener);
   CHECK(!fcntl(peer,F_SETFL,O_NONBLOCK),"poll peer nonblock");
@@ -285,6 +343,10 @@ static int poll_native(unsigned host_port) {
     CHECK(send(fd,"poll",4,MSG_NOSIGNAL)==4,"poll host request");
     received=0;
     for(;;) {
+      FD_ZERO(&reads);
+      FD_SET(fd, &reads);
+      struct timeval limit = {5, 0};
+      CHECK(select(fd+1, &reads, NULL, NULL, &limit) == 1 && FD_ISSET(fd, &reads), "select NIC data or FIN");
       CHECK(poll_one(fd,POLLIN)>0,"poll host read readiness");
       ssize_t n=recv(fd,bytes,sizeof(bytes),0);
       if(n<0 && errno==EAGAIN) { continue; } CHECK(n>=0,"poll host recv"); if(!n) { break; }

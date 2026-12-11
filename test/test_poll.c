@@ -22,6 +22,12 @@ void poll_test_cycle(void) {
     TEST_ASSERT_EQUAL_UINT(sigbit(SIGTERM),current->signal_blocked);
     pending=true;
   }
+  if(action==5) {
+    file_t* original = proc_file_get(current, event_fd, NULL);
+    proc_file_close(current, event_fd);
+    TEST_ASSERT_EQUAL_INT(event_fd, proc_file_install_at(current, event_fd, original, 0));
+    file_unref(original);
+  }
   if(action==3) { proc_file_close(current,event_fd); }
   action=0; net_tcp_poll(); poll_tick();
   TEST_ASSERT_LESS_THAN_UINT(1000,cycles);
@@ -199,6 +205,13 @@ static void test_masked_waits_and_select_sets(void) {
   TEST_ASSERT_TRUE(FD_ISSET(255,&read));
   f.rax=SYS_SELECT; f.rdi=257;
   TEST_ASSERT_EQUAL_INT(-EINVAL,(int)poll_syscall(&f));
+  FD_ZERO(&read);
+  FD_SET(p[0], &read);
+  event_fd = p[0];
+  action = 5;
+  f = (syscall_frame_t){.rax=SYS_SELECT, .rdi=event_fd+1, .rsi=(uintptr_t)&read};
+  TEST_ASSERT_EQUAL_INT(-EBADF, (int)poll_syscall(&f));
+  TEST_ASSERT_TRUE(FD_ISSET(event_fd, &read));
   TEST_ASSERT_NULL(poll_waiters);
 }
 

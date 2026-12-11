@@ -9,6 +9,7 @@ typedef struct poll_subscription {
   file_t* file;
   struct proc_info_t* group;
   int fd;
+  bool fd_closed;
   short events;
   void (*changed)(void*);
   void* context;

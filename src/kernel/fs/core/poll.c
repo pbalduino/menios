@@ -64,6 +64,7 @@ static void notify_subscribers(file_t* file, short events, proc_info_p group, in
   spinlock_lock(&poll_lock);
   for(poll_subscription_t* s = file->subscriptions; s; s = s->next) {
     if(group && (s->group != group || s->fd != fd)) { continue; }
+    if(group) { __atomic_store_n(&s->fd_closed, true, __ATOMIC_RELEASE); }
     if(events & (s->events | POLLERR | POLLHUP | POLLNVAL)) { s->changed(s->context); }
   }
   spinlock_unlock(&poll_lock);
@@ -157,9 +158,13 @@ static int poll_descriptors(struct pollfd* fds, unsigned count, uint64_t deadlin
     memset(subs,0,count*sizeof(*subs));
     for(unsigned i=0;i<count;i++) {
       if(fds[i].fd < 0) { continue; }
+      // Register before another BSP task can replace this descriptor, even
+      // with a dup of the very same open file description.
+      uint64_t flags = interrupts_save_disable();
       subs[i] = (poll_subscription_t){.file=proc_file_get(current,fds[i].fd,NULL), .fd=fds[i].fd,
         .group=proc_group(current), .events=fds[i].events, .changed=poll_waiter_changed, .context=&waiter};
       if(subs[i].file) { poll_subscribe(&subs[i]); }
+      interrupts_restore(flags);
     }
   }
   for(;;) {
@@ -170,7 +175,7 @@ static int poll_descriptors(struct pollfd* fds, unsigned count, uint64_t deadlin
       // Pin objects for the entire call. Reuse of a descriptor never silently
       // redirects an already waiting poll to a different file.
       file_t* file=proc_file_get(current,fds[i].fd,NULL);
-      if(!file || file!=subs[i].file) { fds[i].revents=POLLNVAL; }
+      if(!file || file!=subs[i].file || __atomic_load_n(&subs[i].fd_closed, __ATOMIC_ACQUIRE)) { fds[i].revents=POLLNVAL; }
       else {
         short ready=poll_file(file);
         if(ready&POLLIN) { ready |= POLLRDNORM; }
