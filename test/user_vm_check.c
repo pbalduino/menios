@@ -319,6 +319,23 @@ static int tmpfs_gap_check(void) {
   return ok;
 }
 
+static int framebuffer_mode_queries(void) {
+  int fd = open("/dev/fb0", O_RDONLY);
+  if(fd < 0) { return 0; }
+  menios_fb_info_t geometry;
+  menios_fb_modes_request_t query = {0};
+  int ok = ioctl(fd, MENIOS_FB_IOCTL_GET_INFO, &geometry) == 0 &&
+           ioctl(fd, MENIOS_FB_IOCTL_ENUM_MODES, &query) == 0 && query.written > 0;
+  uint64_t total = query.written;
+  menios_fb_mode_t mode;
+  query = (menios_fb_modes_request_t){.modes=&mode, .capacity=1};
+  ok = ok && ioctl(fd, MENIOS_FB_IOCTL_ENUM_MODES, &query) == 0 &&
+       query.written == total && mode.width == geometry.width && mode.height == geometry.height &&
+       mode.pitch == geometry.pitch && mode.bpp == geometry.bpp;
+  close(fd);
+  return ok;
+}
+
 static int framebuffer_map_cycle(void) {
   int fd = open("/dev/fb0", O_RDWR);
   if(fd < 0) { return 0; }
@@ -342,6 +359,7 @@ int main(int argc, char** argv) {
   check(online > 0, "cpu-activity-snapshot");
   check(tmpfs_gap_check(), "tmpfs-zero-filled-gap");
   check(file_buffer_permissions(), "file-buffer-permissions");
+  check(framebuffer_mode_queries(), "framebuffer-mode-queries");
   check(framebuffer_map_cycle(), "framebuffer-map-lifetime");
   check(user_cpu_check(online), "user-cpu-migration");
   check(shared_remap_check(), "user-shared-remap");

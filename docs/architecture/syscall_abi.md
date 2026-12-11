@@ -91,6 +91,17 @@ promise.  Below is a summary of the calls that ship in meniOS v0.1.0.
   handlers today; unsupported requests return `-ENOTTY` or driver-specific
   errors.
 
+  On `/dev/fb0`, `MENIOS_FB_IOCTL_GET_INFO` copies the current geometry to a
+  writable `menios_fb_info_t` and returns `ENODEV` when no display is available.
+  `MENIOS_FB_IOCTL_SET_MODE` reads its request. For
+  `MENIOS_FB_IOCTL_ENUM_MODES`, the request must be readable and writable, and
+  the portion of the mode array used for output must be writable. With
+  `capacity = 0`, callers may pass a null array to query the count. On success,
+  `written` reports the total available even when the array is smaller.
+  An output range lacking write permission returns `EFAULT`. The host ioctl
+  tests exercise these permissions. `make check-vm` queries geometry, counts
+  modes and reads the first mode through a guest descriptor.
+
 ### Memory management
 
 - **`SYS_MMAP` (9)** —

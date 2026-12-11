@@ -1051,15 +1051,16 @@ bool fb_set_mode(uint64_t width, uint64_t height, uint16_t bpp) {
 }
 
 uint64_t fb_mode_count_total(void) {
+  if(!framebuffer) { return 0; }
   uint64_t total = 1;
-  if(framebuffer != NULL && framebuffer->mode_count > 0 && framebuffer->modes != NULL) {
+  if(framebuffer->mode_count > 0 && framebuffer->modes != NULL) {
     total += framebuffer->mode_count;
   }
   return total;
 }
 
 bool fb_mode_info(uint64_t index, framebuffer_mode_info_t* out) {
-  if(out == NULL) {
+  if(framebuffer == NULL || out == NULL) {
     return false;
   }
 
@@ -1072,7 +1073,7 @@ bool fb_mode_info(uint64_t index, framebuffer_mode_info_t* out) {
     return true;
   }
 
-  if(framebuffer == NULL || framebuffer->mode_count == 0 || framebuffer->modes == NULL) {
+  if(framebuffer->mode_count == 0 || framebuffer->modes == NULL) {
     return false;
   }
 

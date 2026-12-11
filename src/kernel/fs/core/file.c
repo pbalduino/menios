@@ -929,20 +929,16 @@ static int framebuffer_ioctl_impl(file_t* file, unsigned long request, void* arg
       if(argp == NULL) {
         return -EINVAL;
       }
-      framebuffer_geometry_t geo;
+      framebuffer_geometry_t geo = {0};
       fb_get_geometry(&geo);
-      menios_fb_info_t info = {
-        .width = geo.width,
-        .height = geo.height,
-        .pitch = geo.pitch,
-        .bpp = geo.bpp,
-        .reserved = 0,
-      };
-      if(current != NULL && !proc_user_buffer_accessible(current, argp, sizeof(info))) {
-        return -EFAULT;
-      }
-      memcpy(argp, &info, sizeof(info));
-      return 0;
+      if(!geo.width || !geo.height) { return -ENODEV; }
+      menios_fb_info_t info;
+      memset(&info, 0, sizeof(info));
+      info.width = geo.width;
+      info.height = geo.height;
+      info.pitch = geo.pitch;
+      info.bpp = geo.bpp;
+      return user_buffer_out(argp, &info, sizeof(info)) ? 0 : -EFAULT;
     }
     case MENIOS_FB_IOCTL_FLUSH: {
       uint32_t pid = current ? current->pid : (uint32_t)-1;
@@ -956,14 +952,13 @@ static int framebuffer_ioctl_impl(file_t* file, unsigned long request, void* arg
         return -EINVAL;
       }
       menios_fb_mode_request_t req;
-      if(current != NULL && !proc_user_buffer_accessible(current, argp, sizeof(req))) {
+      if(!user_buffer_in(&req, argp, sizeof(req))) {
         return -EFAULT;
       }
-      memcpy(&req, argp, sizeof(req));
       if(req.width == 0 || req.height == 0) {
         return -EINVAL;
       }
-      framebuffer_geometry_t geo;
+      framebuffer_geometry_t geo = {0};
       fb_get_geometry(&geo);
       uint16_t req_bpp = req.bpp ? req.bpp : (uint16_t)geo.bpp;
       bool restoring_boot = fb_is_boot_mode(req.width, req.height, req_bpp);
@@ -984,46 +979,32 @@ static int framebuffer_ioctl_impl(file_t* file, unsigned long request, void* arg
         return -EINVAL;
       }
       menios_fb_modes_request_t req;
-      if(current != NULL && !proc_user_buffer_accessible(current, argp, sizeof(req))) {
+      if(!user_buffer_in(&req, argp, sizeof(req))) {
         return -EFAULT;
       }
-      memcpy(&req, argp, sizeof(req));
 
       uint64_t total = fb_mode_count_total();
-
       uint64_t to_copy = req.capacity < total ? req.capacity : total;
-      if(to_copy > 0) {
-        if(req.modes == NULL) {
-          return -EINVAL;
-        }
-        size_t bytes = to_copy * sizeof(menios_fb_mode_t);
-        if(current != NULL && !proc_user_buffer_accessible(current, req.modes, bytes)) {
-          return -EFAULT;
-        }
-
-        menios_fb_mode_t mode_info;
-        menios_fb_mode_t* user_modes = req.modes;
-
-        framebuffer_mode_info_t info;
-        for(uint64_t i = 0; i < to_copy; i++) {
-          if(!fb_mode_info(i, &info)) {
-            break;
-          }
-          mode_info.width = info.width;
-          mode_info.height = info.height;
-          mode_info.pitch = info.pitch;
-          mode_info.bpp = info.bpp;
-          mode_info.reserved = 0;
-          memcpy(user_modes + i, &mode_info, sizeof(mode_info));
-        }
-      }
-
-      req.written = total;
-      if(current != NULL && !proc_user_buffer_accessible(current, argp, sizeof(req))) {
+      if(to_copy && !req.modes) { return -EINVAL; }
+      if(to_copy > SIZE_MAX / sizeof(*req.modes)) { return -EOVERFLOW; }
+      if(!user_buffer_valid(argp, sizeof(req), true) ||
+         !user_buffer_valid(req.modes, to_copy * sizeof(*req.modes), true)) {
         return -EFAULT;
       }
-      memcpy(argp, &req, sizeof(req));
-      return 0;
+
+      for(uint64_t i = 0; i < to_copy; i++) {
+        framebuffer_mode_info_t info;
+        if(!fb_mode_info(i, &info)) { break; }
+        menios_fb_mode_t mode;
+        memset(&mode, 0, sizeof(mode));
+        mode.width = info.width;
+        mode.height = info.height;
+        mode.pitch = info.pitch;
+        mode.bpp = info.bpp;
+        if(!user_buffer_out(&req.modes[i], &mode, sizeof(mode))) { return -EFAULT; }
+      }
+      req.written = total;
+      return user_buffer_out(argp, &req, sizeof(req)) ? 0 : -EFAULT;
     }
     case MENIOS_FB_IOCTL_ACQUIRE: {
       if(current == NULL) {
