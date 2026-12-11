@@ -285,7 +285,10 @@ static int online_cpu_count(void) {
   return count;
 }
 
-int main(void) {
+int user_random_check(const char* mode);
+
+int main(int argc, char** argv) {
+  if(argc == 2) { return user_random_check(argv[1]); }
   int online = online_cpu_count();
   printf("VM_CPUS online=%d\n", online);
   check(online > 0, "cpu-activity-snapshot");

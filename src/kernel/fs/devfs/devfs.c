@@ -375,8 +375,11 @@ static int devfs_file_stat(file_t* file, struct stat* out_stat) {
     return -EINVAL;
   }
 
-  char_device_t* device = (char_device_t*)file->private_data;
-  if(device == NULL) {
+  return devfs_device_stat(file->private_data, out_stat);
+}
+
+int devfs_device_stat(char_device_t* device, struct stat* out_stat) {
+  if(device == NULL || out_stat == NULL) {
     return -EINVAL;
   }
 

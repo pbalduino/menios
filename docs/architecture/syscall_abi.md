@@ -346,3 +346,10 @@ The runtime registers its context pointer and cancellation trampoline on
 startup. Cancellation requests are held in the kernel until enabled and
 eligible for delivery. A blocked syscall unwinds before the kernel redirects
 execution to the trampoline. Userspace never accesses the kernel task structure.
+
+## Random bytes
+
+`SYS_GETRANDOM` (145) takes the destination in RDI, byte count in RSI and flags
+in RDX. The result is a byte count of up to 256 or a negative errno. The SDK
+exports `getrandom()` and `GRND_NONBLOCK` in `<sys/random.h>`. Initialization,
+short reads and errors follow the [kernel randomness contract](random.md).

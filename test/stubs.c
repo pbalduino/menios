@@ -932,6 +932,8 @@ void poll_file_final(file_t* file) { (void)file; }
 void poll_fd_closed(proc_info_p group, int fd, file_t* file) { (void)group; (void)fd; (void)file; }
 #endif
 void poll_tick(void) {}
+uint64_t random_syscall(syscall_frame_t* frame) { (void)frame; return -ENOSYS; }
+int random_file_flags(file_t* file, int cmd, unsigned flags) { (void)file; (void)cmd; (void)flags; return -EINVAL; }
 uint64_t epoll_syscall(syscall_frame_t* frame) { return (frame->rax = -ENOSYS); }
 uint64_t poll_syscall(syscall_frame_t* frame) { return (frame->rax = -ENOSYS); }
 

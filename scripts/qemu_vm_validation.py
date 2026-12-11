@@ -2,8 +2,10 @@
 """Run the VM regression payload on a disposable QEMU image."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
+import select
 import socket
 import subprocess
 import tempfile
@@ -22,6 +24,8 @@ def main():
     parser.add_argument('--timeout', type=float, default=180)
     parser.add_argument('--gdb-check', action='store_true', help='inspect a blocked pthread through QEMU and GDB')
     parser.add_argument('--kernel', type=Path, default=Path('build/bin/kernel.elf'))
+    parser.add_argument('--rng', choices=('host', 'absent', 'delayed'),
+                        help='run the entropy regression with this host source')
     args = parser.parse_args()
     out = Path(tempfile.mkdtemp(prefix='menios-vm-')).resolve()
     serial = out / 'serial.log'
@@ -35,6 +39,17 @@ def main():
                    '-device', 'ahci,id=ahci', '-device', 'ide-hd,drive=hd0,bus=ahci.0',
                    '-drive', f'file={disk},format=raw,if=none,id=hd0', '-serial', f'file:{serial}',
                    '-qmp', f'unix:{qmp_path},server=on,wait=off', '-rtc', 'base=utc,clock=host']
+        if args.rng in ('host', 'delayed'):
+            if args.rng == 'delayed':
+                entropy_path = Path(temporary) / 'entropy'
+                command.extend(['-chardev', f'socket,id=feed,path={entropy_path},server=on,wait=on',
+                                '-object', 'rng-egd,id=entropy,chardev=feed'])
+            else:
+                command.extend(['-object', 'rng-builtin,id=entropy'])
+            rng_device = 'virtio-rng-pci,disable-modern=on,disable-legacy=off,rng=entropy'
+            if args.rng == 'delayed':
+                rng_device += ',max-bytes=16,period=80'
+            command.extend(['-device', rng_device])
         if args.icount:
             command.extend(['-icount', 'shift=3,align=off,sleep=off'])
         if args.gdb_check:
@@ -44,9 +59,18 @@ def main():
         with (out / 'qemu.stderr').open('w') as errors:
             process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors)
             debugger = None
+            feed = None
             connection = None
             try:
                 deadline = time.monotonic() + 10
+                if args.rng == 'delayed':
+                    feed = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    feed.settimeout(10)
+                    while not entropy_path.exists():
+                        if process.poll() is not None or time.monotonic() >= deadline:
+                            raise RuntimeError('Entropy socket did not start')
+                        time.sleep(.05)
+                    feed.connect(str(entropy_path))
                 while not qmp_path.exists():
                     if process.poll() is not None or time.monotonic() >= deadline:
                         raise RuntimeError('QEMU did not start')
@@ -69,7 +93,9 @@ def main():
                         if 'error' in response:
                             raise RuntimeError(response['error'])
 
-                def wait_for(pattern):
+                entropy_requests = []
+
+                def wait_for(pattern, supply_entropy=False):
                     deadline = time.monotonic() + args.timeout
                     while time.monotonic() < deadline:
                         text = serial.read_text(errors='replace') if serial.exists() else ''
@@ -77,6 +103,12 @@ def main():
                             raise AssertionError('Kernel exception; inspect serial.log')
                         if re.search(pattern, text):
                             return text
+                        if supply_entropy and select.select([feed], [], [], 0)[0]:
+                            request = feed.recv(2, socket.MSG_WAITALL)
+                            if len(request) != 2 or request[0] != 2 or not request[1]:
+                                raise AssertionError(f'Invalid EGD entropy request {request!r}')
+                            feed.sendall(os.urandom(request[1]))
+                            entropy_requests.append(request[1])
                         if process.poll() is not None:
                             raise RuntimeError('QEMU exited')
                         time.sleep(.2)
@@ -114,10 +146,22 @@ def main():
                             raise RuntimeError(f'GDB startup failed; see {out / "gdb.log"}')
                         time.sleep(.1)
                 keys = {'/': 'slash', '_': 'shift-minus', ' ': 'spc', '>': 'shift-dot'}
-                for char in '/bin/vm_check > /dev/ttyS0\n':
+                payload_args = ' ' + args.rng if args.rng else ''
+                for char in f'/bin/vm_check{payload_args} > /dev/ttyS0\n':
                     key = 'ret' if char == '\n' else keys.get(char, 'shift-' + char.lower() if char.isupper() else char)
                     qmp('human-monitor-command', {'command-line': 'sendkey ' + key + ' 40'})
                     time.sleep(.09)
+                if args.rng:
+                    if feed is not None:
+                        if 'RNG_WAITING' not in wait_for(r'RNG_WAITING|RNG_CHECK FAIL'):
+                            raise AssertionError(f'Guest failed before the first seed; inspect {serial}')
+                    result = wait_for(r'RNG_CHECK (PASS|FAIL)', supply_entropy=feed is not None)
+                    if feed is not None and (len(entropy_requests) < 2 or entropy_requests[0] >= 80):
+                        raise AssertionError(f'Expected a split seed delivery, got requests {entropy_requests!r}')
+                    if 'RNG_CHECK PASS' not in result:
+                        raise AssertionError(f'Entropy regression failed; inspect {serial}')
+                    print(f'PASS entropy regression ({args.rng})', flush=True)
+                    return
                 text = wait_for(r'VM_CHECK (?:PASS|FAIL) failures=\d+')
                 if f'VM_CPUS online={args.cpus}\n' not in text:
                     raise AssertionError('Unexpected online CPU count in /proc/cpus')
@@ -172,6 +216,8 @@ def main():
                 if debugger and debugger.poll() is None:
                     debugger.kill()
                     debugger.wait()
+                if feed is not None:
+                    feed.close()
                 if connection is not None:
                     connection.close()
                 if process.poll() is None:

@@ -9,6 +9,13 @@ Issue #22 tracks hardware discovery in meniOS. The registry now works as follows
 
 This lays the groundwork for plugging in PCI and other bus enumerators while keeping all detected devices visible from the kernel side.
 
+## VirtIO entropy device
+
+PCI enumeration probes the transitional VirtIO entropy device. Its driver owns
+the DMA queue and passes complete seeds to the kernel generator. Userspace
+consumes the generator through devfs or a syscall. The hardware interface and
+seed policy are documented in [kernel randomness](random.md).
+
 ## ACPI Runtime Integration
 
 Runtime services are handled through uACPI. The glue layer in

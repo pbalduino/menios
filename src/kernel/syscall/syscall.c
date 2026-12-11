@@ -2,6 +2,7 @@
 #include <kernel/socket.h>
 #include <errno.h>
 #include <kernel/poll.h>
+#include <kernel/random.h>
 #include <kernel/console.h>
 #include <kernel/file.h>
 #include <kernel/block_cache.h>
@@ -883,6 +884,7 @@ void syscall_initialize(void) {
   for(unsigned i = SYS_THREAD_SETNAME; i <= SYS_THREAD_LOCK_SAMPLES; ++i) {
     syscall_register(i, syscall_thread_debug);
   }
+  syscall_register(SYS_GETRANDOM, random_syscall);
   syscall_register(SYS_FUTEX, futex_syscall);
   syscall_register(SYS_PPOLL, poll_syscall);
   syscall_register(SYS_SELECT, poll_syscall);
@@ -973,10 +975,11 @@ uint64_t syscall_dispatch(syscall_frame_t* frame) {
 
   if(current != NULL) {
     ++current->syscall_count;
-    current->preserve_wait_result = number == SYS_SIGRETURN || number == SYS_POLL || number == SYS_PPOLL ||
+    current->preserve_wait_result = number == SYS_SIGRETURN || number == SYS_GETRANDOM ||
+      number == SYS_POLL || number == SYS_PPOLL ||
       number == SYS_SELECT || number == SYS_PSELECT || number == SYS_EPOLL_WAIT;
     current->cancel_point = number == SYS_THREAD_TESTCANCEL || number == SYS_THREAD_JOIN ||
-      number == SYS_READ || number == SYS_WRITE || number == SYS_OPEN || number == SYS_CLOSE ||
+      number == SYS_GETRANDOM || number == SYS_READ || number == SYS_WRITE || number == SYS_OPEN || number == SYS_CLOSE ||
       number == SYS_WAITPID || number == SYS_NANOSLEEP || number == SYS_POLL ||
       number == SYS_PPOLL || number == SYS_SELECT || number == SYS_PSELECT || number == SYS_EPOLL_WAIT ||
       number == SYS_SIGSUSPEND || number == SYS_SIGWAITINFO || number == SYS_CONNECT ||
@@ -1043,6 +1046,8 @@ static uint64_t syscall_read_handler(syscall_frame_t* frame) {
   }
 
   int64_t result = file_read(file, buffer, length);
+  // Keep bytes already copied to userspace visible across signal delivery.
+  if(result > 0) { current->preserve_wait_result = true; }
   file_unref(file);
   serial_printf("syscall_read: pid=%u fd=%d rc=%lld\n",
                 current->pid,
@@ -3199,6 +3204,7 @@ static uint64_t syscall_fcntl_handler(syscall_frame_t* frame) {
   if(cmd == F_GETFL || cmd == F_SETFL) {
     int rc = socket_file_flags(file, cmd, arg);
     if(rc == -EINVAL) { rc = pipe_file_flags(file, cmd, arg); }
+    if(rc == -EINVAL) { rc = random_file_flags(file, cmd, arg); }
     file_unref(file);
     return (frame->rax = rc);
   }

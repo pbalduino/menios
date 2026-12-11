@@ -63,6 +63,7 @@
 #include <kernel/syscall.h>
 #include <kernel/user_mode.h>
 #include <kernel/netdev.h>
+#include <kernel/random.h>
 #include <kernel/workqueue.h>
 #include <kernel/drivers/input/ps2kb.h>
 #include <kernel/fs/vfs/vfs.h>
@@ -192,6 +193,7 @@ void _start() {
   scheduler_initialize();
   workqueue_start();
 
+  random_initialize();
   hardware_initialize();
   net_stack_start();
   netdev_selftest_start();

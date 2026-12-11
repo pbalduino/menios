@@ -78,7 +78,9 @@ KERNEL_OBJ     = $(OBJDIR)/kernel
 LWIP_SOURCES = $(wildcard lib/lwip/src/core/*.c) lib/lwip/src/core/ipv4/ip4_addr.c
 LWIP_INCLUDES = -Ilib/lwip/src/include -Isrc/kernel/net/lwip
 
-KERNEL_SRC = $(LWIP_SOURCES) \
+TINYCRYPT_SOURCES := $(wildcard vendor/tinycrypt/source/*.c)
+
+KERNEL_SRC = $(TINYCRYPT_SOURCES) src/kernel/fs/core/random.c src/kernel/drivers/random/virtio_rng.c $(LWIP_SOURCES) \
 	src/kernel/fs/core/poll.c \
 	src/kernel/fs/core/epoll.c \
 	src/kernel/acpi/acpi.c \
@@ -291,7 +293,7 @@ SDK_OBJ_DIR     = $(SDK_DIR)/obj
 PTHREAD_SOURCES = user/libc/pthread.c user/libc/pthread_keys.c user/libc/pthread_attr.c \
 	user/libc/pthread_syncattr.c user/libc/pthread_sync.c
 
-USERLIBC_SOURCES = \
+USERLIBC_SOURCES = user/libc/getrandom.c \
 	user/libc/threads.c \
 	$(PTHREAD_SOURCES) \
 	user/libc/init.c \
@@ -414,10 +416,11 @@ AR = $(GCC_DIR)/ar
 QEMU_MEMORY = size=2G,maxmem=2G
 QEMU_X86_64 = qemu-system-x86_64
 QEMU_LOG_FILE=com1.log
+QEMU_RNG ?= -object rng-builtin,id=entropy -device virtio-rng-pci,disable-modern=on,disable-legacy=off,rng=entropy
 QEMU_NET ?= -nic user,model=e1000
 QEMU_OPTS = -smp cpus=2,maxcpus=4,sockets=1,dies=1,clusters=1,cores=2 \
 	-vga std \
-	$(QEMU_NET) \
+	$(QEMU_NET) $(QEMU_RNG) \
 	-no-reboot \
 	-M q35 \
 	-m $(QEMU_MEMORY) \
@@ -507,6 +510,8 @@ else
 endif
 
 $(LWIP_SOURCES:.c=.o) src/kernel/net/tcp.o: override CFLAGS += $(LWIP_INCLUDES)
+
+$(TINYCRYPT_SOURCES:.c=.o) src/kernel/fs/core/random.o: override CPPFLAGS += -Ivendor/tinycrypt/include
 
 $(SDK_OBJ_DIR)/%.o: %.c
 ifeq ($(OS_NAME),linux)
@@ -1029,7 +1034,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-vm-region test-ahci-dma test-scheduler test-percpu test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl
+	$(MAKE) test-random test-vm-region test-ahci-dma test-scheduler test-percpu test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -1374,11 +1379,23 @@ endif
 check-vm: build vm-check-payload test-vm-region
 	python3 scripts/qemu_vm_validation.py --image $(IMAGE_NAME).hdd --payload $(OUTPUT_DIR)/vm_check.elf
 
+.PHONY: test-random
+test-random:
+	mkdir -p $(BUILD_DIR)/tests
+	cc -std=c11 -Ivendor/tinycrypt/include test/hmac_drbg_check.c $(TINYCRYPT_SOURCES) -o $(BUILD_DIR)/tests/hmac_drbg
+	$(BUILD_DIR)/tests/hmac_drbg
+
+.PHONY: check-random
+check-random: build vm-check-payload
+	@for mode in host absent delayed; do \
+		python3 scripts/qemu_vm_validation.py --rng $$mode --image $(IMAGE_NAME).hdd --payload $(OUTPUT_DIR)/vm_check.elf || exit 1; \
+	done
+
 .PHONY: vm-check-payload
 vm-check-payload: sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(OUTPUT_DIR)
-	$(SDK_BIN_DIR)/menios-gcc -g -fno-omit-frame-pointer test/user_vm_check.c test/user_futex_check.c test/user_sync_check.c test/user_thread_debug.c test/user_pthread_check.c test/user_libc_threads.c -o $(OUTPUT_DIR)/vm_check.elf
+	$(SDK_BIN_DIR)/menios-gcc -g -fno-omit-frame-pointer test/user_vm_check.c test/user_random_check.c test/user_futex_check.c test/user_sync_check.c test/user_thread_debug.c test/user_pthread_check.c test/user_libc_threads.c -o $(OUTPUT_DIR)/vm_check.elf
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make vm-check-payload"
 endif

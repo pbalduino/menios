@@ -1,3 +1,4 @@
+#include <kernel/random.h>
 #include <errno.h>
 #include <stdbool.h>
 #include <kernel/ahci.h>
@@ -230,6 +231,7 @@ static void pciroot_visit_device(const pci_device_location_t* location,
          class_name);
   }
 
+  virtio_rng_probe(location, vendor_device);
   ahci_pci_probe(location, vendor_device, class_reg);
   if(base_class == 0x02) {
     if(e1000_supported(vendor_device)) {

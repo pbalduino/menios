@@ -164,7 +164,7 @@ Each milestone should have bounded acceptance criteria, tests, and documentation
 | [#232](https://github.com/pbalduino/menios/issues/232#issuecomment-7552784194) | Closed as **not planned** on 2026-12-09. The useful chmod/fchmod subset exists; chown, ownership enforcement, and the broader proposal were not delivered. Create or rescope follow-ups only when multi-user work is explicitly prioritized. |
 | [#227](https://github.com/pbalduino/menios/issues/227) | Future ext2 support, one possible persistent metadata backend. Not a blanket dependency for all phases. |
 | [#169](https://github.com/pbalduino/menios/issues/169), [#336](https://github.com/pbalduino/menios/issues/336), [#462](https://github.com/pbalduino/menios/issues/462) | TTY, termios, and device readiness work shared with single-user applications. PTY/session scope must be made explicit when planned. |
-| [#139](https://github.com/pbalduino/menios/issues/139) | Future trustworthy randomness for in-system credential provisioning; also serves unrelated cryptographic consumers. |
+| [#139](https://github.com/pbalduino/menios/issues/139) | Kernel randomness for in-system credential provisioning is available with the QEMU entropy device. Physical machines still need a trusted seed source. |
 
 Older issue examples and file paths are design history, not implementation specifications. Reconcile dependencies and acceptance criteria against the code before starting each phase.
 

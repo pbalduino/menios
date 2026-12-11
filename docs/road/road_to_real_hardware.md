@@ -4,6 +4,15 @@
 
 Record the timer source, CPU topology and load alongside BSP dispatch latency and AP mutex expiry. Compare host-clock and instruction-counted QEMU samples only within their respective configurations. Issues #100 and #101 track the physical measurements. The [timing decision and measurement procedure](../architecture/timing.md) describe the baseline.
 
+## Entropy on physical hardware
+
+On the first physical boot, identify a trustworthy entropy source for the actual
+machine. A CPU seed instruction requires feature detection and handling for
+temporary failure. Until a source has been validated and integrated, the shell
+can boot and cryptographic reads retain their initial wait or return
+`EAGAIN`. The QEMU implementation and readiness rules are documented in
+[kernel randomness](../architecture/random.md).
+
 🎯 **Goal**: Boot and run meniOS on real hardware, specifically targeting three test laptops from 2008-2012 era.
 
 ## 📊 **Target Hardware**
