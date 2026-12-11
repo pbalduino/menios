@@ -46,15 +46,19 @@ aligned with POSIX where possible.
 
 ### Pointer and string handling rules
 
-- Paths copied from user space are limited to `SYSCALL_PATH_MAX` (256 bytes).
-  They are resolved relative to the caller's `cwd` using
-  `vfs_build_absolute_path`.
-- `execve` copies up to 64 arguments and 64 environment variables and limits the
-  total copied string data to 4096 bytes.  Excess arguments or environment
-  values yield `-E2BIG`.
-- All buffers provided by userland are validated through
-  `proc_user_buffer_accessible` before the kernel reads or writes them.  If the
-  check fails the kernel returns `-EFAULT`.
+- A path fits in 256 bytes including its terminating NUL. A readable path
+  that exceeds this limit returns `ENAMETOOLONG`. Relative paths are resolved
+  against the caller's working directory.
+- `execve` accepts up to 64 arguments and 64 environment entries. Each string
+  fits in 4096 bytes including its NUL. A longer string or an extra entry returns
+  `E2BIG`. A null vector represents an empty list.
+- Path bytes, argument and environment bytes, and each pointer slot (including
+  the terminating null pointer) go through `proc_user_copy_in`, which keeps the
+  mapping stable during each copy. An unreadable required byte returns
+  `EFAULT`. Once copied, the kernel uses its own strings and pointers.
+- `make test` covers the exact limits and simulated copy failures.
+  `make check-vm` runs a child image with a path and argument vector spanning
+  page boundaries and an environment string ending at the edge of a mapping.
 
 ## System call reference
 

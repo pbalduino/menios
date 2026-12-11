@@ -362,26 +362,17 @@ static void microseconds_to_timeval(uint64_t usec, struct timeval* tv) {
   tv->tv_usec = (suseconds_t)(usec % 1000000ull);
 }
 
-static bool copy_user_string(const char* user_ptr, char* dest, size_t capacity) {
-  if(current == NULL || user_ptr == NULL || dest == NULL || capacity == 0) {
-    return false;
-  }
-
-  size_t copied = 0;
-  while(copied < capacity) {
-    if(!proc_user_buffer_accessible(current, user_ptr + copied, 1)) {
-      return false;
+// Return the byte count including NUL. A terminator at the end of a mapping
+// is sufficient even when the following page is inaccessible.
+static int copy_user_string(const char* source, char* dest, size_t capacity) {
+  uintptr_t address = (uintptr_t)source;
+  for(size_t i = 0; i < capacity; i++) {
+    if(!syscall_copy_from_user(&dest[i], (const void*)(address + i), 1)) {
+      return -EFAULT;
     }
-
-    char ch = user_ptr[copied];
-    dest[copied++] = ch;
-    if(ch == '\0') {
-      return true;
-    }
+    if(dest[i] == '\0') { return (int)(i + 1); }
   }
-
-  dest[capacity - 1] = '\0';
-  return false;
+  return -ENAMETOOLONG;
 }
 
 static void free_string_vector(char** vector, size_t count) {
@@ -470,50 +461,6 @@ static int shm_select_address(proc_info_p proc,
     }
     base = shm_align_up_page(end);
   }
-}
-
-static char* duplicate_user_string(const char* user_ptr) {
-  if(user_ptr == NULL) {
-    return NULL;
-  }
-
-  size_t capacity = 64;
-  char* buffer = kmalloc(capacity);
-  if(buffer == NULL) {
-    return NULL;
-  }
-
-  size_t len = 0;
-  while(true) {
-    if(len >= EXECVE_MAX_STRING) {
-      kfree(buffer);
-      return NULL;
-    }
-
-    if(!proc_user_buffer_accessible(current, user_ptr + len, 1)) {
-      kfree(buffer);
-      return NULL;
-    }
-
-    char ch = user_ptr[len];
-    if(len + 1 >= capacity) {
-      size_t new_capacity = capacity * 2;
-      char* resized = krealloc(buffer, new_capacity);
-      if(resized == NULL) {
-        kfree(buffer);
-        return NULL;
-      }
-      buffer = resized;
-      capacity = new_capacity;
-    }
-
-    buffer[len++] = ch;
-    if(ch == '\0') {
-      break;
-    }
-  }
-
-  return buffer;
 }
 
 typedef struct {
@@ -644,95 +591,57 @@ static uint64_t syscall_finalize(syscall_frame_t* frame) {
   return frame->rax;
 }
 
-static bool clone_user_vector(const char* const* user_vec,
-                              size_t max_entries,
-                              char*** out_vec,
-                              size_t* out_count,
-                              int* err_out) {
-  if(out_vec == NULL || out_count == NULL) {
-    return false;
-  }
-
+static int clone_user_vector(const char* const* user_vec, size_t max_entries,
+                             char*** out_vec, size_t* out_count) {
   *out_vec = NULL;
   *out_count = 0;
+  if(!user_vec) { return 0; }
 
-  if(err_out) {
-    *err_out = 0;
-  }
-
-  if(user_vec == NULL) {
-    return true;
-  }
-
-  size_t capacity = 8;
-  char** vector = kmalloc(capacity * sizeof(char*));
-  if(vector == NULL) {
-    return false;
-  }
-
+  char** vector = NULL;
+  char* scratch = NULL;
   size_t count = 0;
-  bool success = false;
-
-  for(size_t i = 0; i < max_entries; i++) {
-    if(!proc_user_buffer_accessible(current, user_vec + i, sizeof(char*))) {
-      if(err_out) {
-        *err_out = -EFAULT;
-      }
-      goto out;
-    }
-
-    const char* entry = user_vec[i];
-    if(entry == NULL) {
-      success = true;
+  int error = 0;
+  while(true) {
+    const char* entry;
+    uintptr_t slot = (uintptr_t)user_vec + count * sizeof(entry);
+    if(!syscall_copy_from_user(&entry, (const void*)slot, sizeof(entry))) {
+      error = -EFAULT;
       break;
     }
-
-    char* dup = duplicate_user_string(entry);
-    if(dup == NULL) {
-      if(err_out) {
-        *err_out = -EFAULT;
+    if(!entry) { break; }
+    if(count == max_entries) {
+      error = -E2BIG;
+      break;
+    }
+    if(!vector) {
+      vector = kmalloc(max_entries * sizeof(*vector));
+      if(vector) { scratch = kmalloc(EXECVE_MAX_STRING); }
+      if(!scratch) {
+        error = -ENOMEM;
+        break;
       }
-      goto out;
     }
-
-    if(count == capacity) {
-      size_t new_capacity = capacity * 2;
-      char** resized = krealloc(vector, new_capacity * sizeof(char*));
-      if(resized == NULL) {
-        kfree(dup);
-        if(err_out) {
-          *err_out = -ENOMEM;
-        }
-        goto out;
-      }
-      vector = resized;
-      capacity = new_capacity;
+    int length = copy_user_string(entry, scratch, EXECVE_MAX_STRING);
+    if(length < 0) {
+      error = length == -ENAMETOOLONG ? -E2BIG : length;
+      break;
     }
-
-    vector[count++] = dup;
-  }
-
-  if(!success) {
-    if(proc_user_buffer_accessible(current, user_vec + max_entries, sizeof(char*)) &&
-       user_vec[max_entries] == NULL) {
-      success = true;
-    } else if(err_out) {
-      *err_out = -E2BIG;
+    vector[count] = kmalloc((size_t)length);
+    if(!vector[count]) {
+      error = -ENOMEM;
+      break;
     }
+    memcpy(vector[count], scratch, (size_t)length);
+    count++;
   }
-
-out:
-  if(success) {
-    *out_vec = vector;
-    *out_count = count;
-    return true;
+  kfree(scratch);
+  if(error) {
+    free_string_vector(vector, count);
+    return error;
   }
-
-  free_string_vector(vector, count);
-  if(err_out && *err_out == 0) {
-    *err_out = -EFAULT;
-  }
-  return false;
+  *out_vec = vector;
+  *out_count = count;
+  return 0;
 }
 
 static size_t thread_trace(proc_info_p task, cpu_state_p regs, uintptr_t* trace, size_t capacity) {
@@ -1111,10 +1020,8 @@ static uint64_t syscall_open_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  if(!copy_user_string(user_path, path, sizeof(path))) {
-    frame->rax = (uint64_t)(-EFAULT);
-    return frame->rax;
-  }
+  int path_length = copy_user_string(user_path, path, sizeof(path));
+  if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
   if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
@@ -1164,9 +1071,8 @@ static int kernel_stat_copy_to_user(const char* user_path, struct stat* user_buf
   }
 
   char path[SYSCALL_PATH_MAX];
-  if(!copy_user_string(user_path, path, sizeof(path))) {
-    return -EFAULT;
-  }
+  int path_length = copy_user_string(user_path, path, sizeof(path));
+  if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
   if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
@@ -1515,12 +1421,10 @@ static uint64_t syscall_execve_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  if(!copy_user_string(user_path, path, sizeof(path))) {
-    if(current) {
-      current->err_no = EFAULT;
-    }
-    frame->rax = (uint64_t)(-EFAULT);
-    return frame->rax;
+  int path_length = copy_user_string(user_path, path, sizeof(path));
+  if(path_length < 0) {
+    current->err_no = -path_length;
+    return path_length;
   }
 
   char absolute[VFS_PATH_MAX];
@@ -1537,35 +1441,19 @@ static uint64_t syscall_execve_handler(syscall_frame_t* frame) {
 
   char** argv = NULL;
   size_t argc = 0;
-  int vector_err = 0;
-  if(!clone_user_vector((const char* const*)frame->rsi,
-                        EXECVE_MAX_ARGS,
-                        &argv,
-                        &argc,
-                        &vector_err)) {
-    SYSCALL_TRACE("execve: clone_user_vector argv failed err=%d\n", vector_err);
-    free_string_vector(argv, argc);
-    if(current) {
-      current->err_no = vector_err ? -vector_err : EFAULT;
-    }
-    frame->rax = (uint64_t)(vector_err ? vector_err : -EFAULT);
-    return frame->rax;
+  int vector_err = clone_user_vector((const char* const*)frame->rsi, EXECVE_MAX_ARGS, &argv, &argc);
+  if(vector_err) {
+    current->err_no = -vector_err;
+    return vector_err;
   }
 
   char** envp = NULL;
   size_t envc = 0;
-  if(!clone_user_vector((const char* const*)frame->rdx,
-                        EXECVE_MAX_ENVP,
-                        &envp,
-                        &envc,
-                        &vector_err)) {
-    SYSCALL_TRACE("execve: clone_user_vector envp failed err=%d\n", vector_err);
+  vector_err = clone_user_vector((const char* const*)frame->rdx, EXECVE_MAX_ENVP, &envp, &envc);
+  if(vector_err) {
     free_string_vector(argv, argc);
-    if(current) {
-      current->err_no = vector_err ? -vector_err : EFAULT;
-    }
-    frame->rax = (uint64_t)(vector_err ? vector_err : -EFAULT);
-    return frame->rax;
+    current->err_no = -vector_err;
+    return vector_err;
   }
   SYSCALL_TRACE("execve: argc=%lu envc=%lu\n",
                 (unsigned long)argc,
@@ -1691,10 +1579,8 @@ static uint64_t syscall_listdir_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  if(!copy_user_string(user_path, path, sizeof(path))) {
-    frame->rax = (uint64_t)(-EFAULT);
-    return frame->rax;
-  }
+  int path_length = copy_user_string(user_path, path, sizeof(path));
+  if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
   if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
@@ -1745,10 +1631,8 @@ static uint64_t syscall_chdir_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  if(!copy_user_string(user_path, path, sizeof(path))) {
-    frame->rax = (uint64_t)(-EFAULT);
-    return frame->rax;
-  }
+  int path_length = copy_user_string(user_path, path, sizeof(path));
+  if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
   if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
@@ -1827,10 +1711,8 @@ static uint64_t syscall_unlink_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  if(!copy_user_string(user_path, path, sizeof(path))) {
-    frame->rax = (uint64_t)(-EFAULT);
-    return frame->rax;
-  }
+  int path_length = copy_user_string(user_path, path, sizeof(path));
+  if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
   if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
@@ -1858,10 +1740,8 @@ static uint64_t syscall_mkdir_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  if(!copy_user_string(user_path, path, sizeof(path))) {
-    frame->rax = (uint64_t)(-EFAULT);
-    return frame->rax;
-  }
+  int path_length = copy_user_string(user_path, path, sizeof(path));
+  if(path_length < 0) { return path_length; }
 
   if(path[0] == '\0') {
     frame->rax = (uint64_t)(-EINVAL);
@@ -1892,10 +1772,8 @@ static uint64_t syscall_rmdir_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  if(!copy_user_string(user_path, path, sizeof(path))) {
-    frame->rax = (uint64_t)(-EFAULT);
-    return frame->rax;
-  }
+  int path_length = copy_user_string(user_path, path, sizeof(path));
+  if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
   if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
@@ -1922,16 +1800,12 @@ static uint64_t syscall_rename_handler(syscall_frame_t* frame) {
   }
 
   char old_path[SYSCALL_PATH_MAX];
-  if(!copy_user_string(old_user, old_path, sizeof(old_path))) {
-    frame->rax = (uint64_t)(-EFAULT);
-    return frame->rax;
-  }
+  int old_path_length = copy_user_string(old_user, old_path, sizeof(old_path));
+  if(old_path_length < 0) { return old_path_length; }
 
   char new_path[SYSCALL_PATH_MAX];
-  if(!copy_user_string(new_user, new_path, sizeof(new_path))) {
-    frame->rax = (uint64_t)(-EFAULT);
-    return frame->rax;
-  }
+  int new_path_length = copy_user_string(new_user, new_path, sizeof(new_path));
+  if(new_path_length < 0) { return new_path_length; }
 
   char old_absolute[VFS_PATH_MAX];
   if(!vfs_build_absolute_path(proc_group(current)->cwd, old_path, old_absolute, sizeof(old_absolute))) {
@@ -1971,10 +1845,8 @@ static uint64_t syscall_mknod_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  if(!copy_user_string(user_path, path, sizeof(path))) {
-    frame->rax = (uint64_t)(-EFAULT);
-    return frame->rax;
-  }
+  int path_length = copy_user_string(user_path, path, sizeof(path));
+  if(path_length < 0) { return path_length; }
 
   if(path[0] == '\0') {
     frame->rax = (uint64_t)(-EINVAL);
@@ -2007,10 +1879,8 @@ static uint64_t syscall_chmod_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  if(!copy_user_string(user_path, path, sizeof(path))) {
-    frame->rax = (uint64_t)(-EFAULT);
-    return frame->rax;
-  }
+  int path_length = copy_user_string(user_path, path, sizeof(path));
+  if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
   if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
@@ -2059,10 +1929,8 @@ static uint64_t syscall_utime_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  if(!copy_user_string(user_path, path, sizeof(path))) {
-    frame->rax = (uint64_t)(-EFAULT);
-    return frame->rax;
-  }
+  int path_length = copy_user_string(user_path, path, sizeof(path));
+  if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
   if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {

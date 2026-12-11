@@ -191,7 +191,7 @@ void serial_line(const char* str) {
   (void)str;
 }
 
-bool proc_user_copy_in(proc_info_p proc, void* dest, virt_addr_t src, size_t length) {
+bool __attribute__((weak)) proc_user_copy_in(proc_info_p proc, void* dest, virt_addr_t src, size_t length) {
   (void)proc;
   if(length == 0) {
     return true;

@@ -2018,7 +2018,10 @@ static bool proc_user_copy(proc_info_p proc, uintptr_t user_addr, void* buffer,
     phys_addr_t original = read_cr3();
     if(original != root) { write_cr3(root); }
     if(to_user) { memcpy((void*)user_addr, buffer, length); }
-    else { memcpy(buffer, (void*)user_addr, length); }
+    else if(length == 1) {
+      // Bounded string reads stop at NUL without invoking bulk-copy tracing per byte.
+      *(char*)buffer = *(const char*)user_addr;
+    } else { memcpy(buffer, (const void*)user_addr, length); }
     if(original != root) { write_cr3(original); }
   }
   interrupts_restore(flags);

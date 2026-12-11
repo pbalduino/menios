@@ -4,6 +4,7 @@
 #include <limits.h>
 #include <stdint.h>
 #include <string.h>
+#include <stdlib.h>
 #include <sys/fcntl.h>
 #include <unistd.h>
 
@@ -93,7 +94,31 @@ static const vfs_fs_driver_t fake_driver = {
 static proc_info_t proc_state;
 static cpu_state_t cpu_state;
 
+static unsigned fail_allocation, allocation_attempts;
+static int live_allocations;
+
+void* kmalloc(size_t size) {
+  if(fail_allocation && ++allocation_attempts == fail_allocation) { return NULL; }
+  void* p = malloc(size);
+  if(fail_allocation && p) { live_allocations++; }
+  return p;
+}
+void kfree(void* p) {
+  if(fail_allocation && p) { live_allocations--; }
+  free(p);
+}
+
+// Simulate a mapping becoming unavailable at copy time, using ordinary host storage.
+static uintptr_t unavailable_byte;
+bool proc_user_copy_in(proc_info_p proc, void* dest, virt_addr_t source, size_t length) {
+  (void)proc;
+  if(unavailable_byte >= source && unavailable_byte - source < length) { return false; }
+  memcpy(dest, (const void*)source, length);
+  return true;
+}
+
 void setUp(void) {
+  unavailable_byte = 0;
   memset(&proc_state, 0, sizeof(proc_state));
   proc_file_table_initialize(&proc_state);
   proc_state.cwd[0] = '/';
@@ -170,10 +195,61 @@ void test_syscall_open_rejects_write_flags(void) {
   TEST_ASSERT_EQUAL_UINT64((uint64_t)(-EROFS), rc);
 }
 
+static void test_path_length_and_copy_failure_are_distinct(void) {
+  char path[256];
+  memset(path, 'a', sizeof(path));
+  TEST_ASSERT_EQUAL_INT64(-ENAMETOOLONG, dispatch_syscall(SYS_OPEN, (uintptr_t)path, O_RDONLY, 0));
+  path[0] = '/';
+  path[255] = '\0';
+  TEST_ASSERT_EQUAL_INT64(-ENOENT, dispatch_syscall(SYS_OPEN, (uintptr_t)path, O_RDONLY, 0));
+  unavailable_byte = (uintptr_t)&path[255];
+  TEST_ASSERT_EQUAL_INT64(-EFAULT, dispatch_syscall(SYS_OPEN, (uintptr_t)path, O_RDONLY, 0));
+}
+
+static void test_exec_argument_limits_and_copy_failures(void) {
+  const char* path = "/missing";
+  char word[4097];
+  memset(word, 'a', sizeof(word));
+  word[4095] = '\0';
+  const char* args[66] = {word, NULL};
+  TEST_ASSERT_EQUAL_INT64(-ENOENT, dispatch_syscall(SYS_EXECVE, (uintptr_t)path, (uintptr_t)args, 0));
+  word[4095] = 'a';
+  word[4096] = '\0';
+  TEST_ASSERT_EQUAL_INT64(-E2BIG, dispatch_syscall(SYS_EXECVE, (uintptr_t)path, 0, (uintptr_t)args));
+  for(size_t i = 0; i < 64; i++) { args[i] = "value"; }
+  TEST_ASSERT_EQUAL_INT64(-ENOENT, dispatch_syscall(SYS_EXECVE, (uintptr_t)path, (uintptr_t)args, 0));
+  unavailable_byte = (uintptr_t)&args[64];
+  TEST_ASSERT_EQUAL_INT64(-EFAULT, dispatch_syscall(SYS_EXECVE, (uintptr_t)path, (uintptr_t)args, 0));
+  unavailable_byte = 0;
+  args[64] = "";
+  TEST_ASSERT_EQUAL_INT64(-E2BIG, dispatch_syscall(SYS_EXECVE, (uintptr_t)path, 0, (uintptr_t)args));
+  args[1] = word;
+  unavailable_byte = (uintptr_t)word + 2;
+  TEST_ASSERT_EQUAL_INT64(-EFAULT, dispatch_syscall(SYS_EXECVE, (uintptr_t)path, (uintptr_t)args, 0));
+}
+
+static void test_exec_releases_argument_copies_on_allocation_failure(void) {
+  const char* args[] = {"prog", NULL};
+  const char* env[] = {"KEY=value", NULL};
+  // Each vector needs a pointer table, a scratch buffer and one retained string.
+  for(unsigned i = 1; i <= 6; i++) {
+    allocation_attempts = 0;
+    live_allocations = 0;
+    fail_allocation = i;
+    int64_t result = dispatch_syscall(SYS_EXECVE, (uintptr_t)"/missing", (uintptr_t)args, (uintptr_t)env);
+    fail_allocation = 0;
+    TEST_ASSERT_EQUAL_INT64(-ENOMEM, result);
+    TEST_ASSERT_EQUAL_INT(0, live_allocations);
+  }
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_syscall_open_read_close_success);
   RUN_TEST(test_syscall_open_missing_path);
   RUN_TEST(test_syscall_open_rejects_write_flags);
+  RUN_TEST(test_path_length_and_copy_failure_are_distinct);
+  RUN_TEST(test_exec_argument_limits_and_copy_failures);
+  RUN_TEST(test_exec_releases_argument_copies_on_allocation_failure);
   return UNITY_END();
 }

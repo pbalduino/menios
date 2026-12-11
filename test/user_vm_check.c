@@ -350,15 +350,43 @@ static int framebuffer_map_cycle(void) {
   return munmap(pixels, PAGE) == 0 && released == 0 && ok;
 }
 
+static int exec_page_boundaries(void) {
+  pid_t child = fork();
+  if(child == 0) {
+    char* pages = mmap(NULL, 3 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if(pages == MAP_FAILED) { _exit(1); }
+    char* path = pages + PAGE - 3;
+    strcpy(path, "/bin/vm_check");
+    char** args = (char**)(pages + 2 * PAGE - sizeof(char*));
+    args[0] = path;
+    args[1] = "--verify-exec-arguments";
+    args[2] = "";
+    args[3] = NULL;
+    const char assignment[] = "VM_EXEC_TEST=page-end";
+    char* value = pages + 3 * PAGE - sizeof(assignment);
+    memcpy(value, assignment, sizeof(assignment));
+    char* env[] = {value, NULL};
+    execve(path, args, env);
+    _exit(2);
+  }
+  return wait_code(child, 0);
+}
+
 int user_random_check(const char* mode);
 
 int main(int argc, char** argv) {
+  if(argc == 3 && strcmp(argv[1], "--verify-exec-arguments") == 0) {
+    const char* value = getenv("VM_EXEC_TEST");
+    return !(strcmp(argv[0], "/bin/vm_check") == 0 && argv[2][0] == '\0' && argv[3] == NULL &&
+             value && strcmp(value, "page-end") == 0);
+  }
   if(argc == 2) { return user_random_check(argv[1]); }
   int online = online_cpu_count();
   printf("VM_CPUS online=%d\n", online);
   check(online > 0, "cpu-activity-snapshot");
   check(tmpfs_gap_check(), "tmpfs-zero-filled-gap");
   check(file_buffer_permissions(), "file-buffer-permissions");
+  check(exec_page_boundaries(), "exec-user-page-boundaries");
   check(framebuffer_mode_queries(), "framebuffer-mode-queries");
   check(framebuffer_map_cycle(), "framebuffer-map-lifetime");
   check(user_cpu_check(online), "user-cpu-migration");
