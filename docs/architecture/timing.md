@@ -90,3 +90,15 @@ interval runs from the deadline to removal from the sleep queue. The second
 runs from that removal to the resumed waiter observing the clock. On a
 host-paced one-vCPU QEMU run the two intervals reached 898 µs and 402 µs
 respectively, with one of five waits exceeding 3 ms.
+
+#### QEMU measurements with the SMP scheduler
+
+At kernel revision `3813c7e4`, the one-vCPU guest passed all 53 functional VM
+checks in each configuration. The strict timeout check produced these results.
+
+| Calibration reference and QEMU mode | Five observed waits (µs) | Within 2–3 ms |
+| --- | --- | --- |
+| HPET, host clock | 3274, 3573, 3299, 2897, 2641 | 2/5 |
+| PIT, host clock | 4617, 3191, 2760, 2308, 3183 | 2/5 |
+| HPET, instruction-counted | 2038, 2038, 2041, 2038, 2039 | 5/5 |
+| PIT, instruction-counted | 2042, 2043, 2045, 2043, 2043 | 5/5 |
