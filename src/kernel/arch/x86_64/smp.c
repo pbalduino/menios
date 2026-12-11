@@ -145,7 +145,10 @@ static void dispatch_calls(struct smp_cpu* cpu) {
       asm volatile("sti; hlt; cli" ::: "memory");
       continue;
     }
+    // Long callbacks can receive remote TLB requests on the dispatcher stack.
+    enable_interrupts();
     call->function(call->argument);
+    disable_interrupts();
     __atomic_add_fetch(&cpu->calls_completed, 1, __ATOMIC_RELAXED);
     __atomic_store_n(&call->busy, false, __ATOMIC_RELEASE);
   }

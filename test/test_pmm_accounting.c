@@ -1,5 +1,6 @@
 #include <kernel/pmm.h>
 #include <unity.h>
+#include <string.h>
 #include "host_sync.h"
 
 // Boot initializes the bitmap before marking usable physical ranges free.
@@ -56,9 +57,69 @@ static void test_concurrent_reservations_are_disjoint(void) {
   TEST_ASSERT_EQUAL_size_t(0, free_pages());
 }
 
+enum { MAP_WORKERS = 4, MAP_PAGES = 16 };
+static unsigned char ram[128 * PAGE_SIZE] __attribute__((aligned(PAGE_SIZE)));
+struct map_batch {
+  phys_addr_t root;
+  unsigned index;
+  bool remove, success;
+  phys_addr_t frames[MAP_PAGES];
+};
+
+static void* change_mappings(void* argument) {
+  struct map_batch* batch = argument;
+  batch->success = true;
+  for(size_t i = 0; i < MAP_PAGES; ++i) {
+    virt_addr_t va = (batch->index * MAP_PAGES + i + 1) * PAGE_SIZE;
+    if(batch->remove) {
+      if(!pmm_unmap_page_in_root(batch->root, va)) { batch->success = false; }
+    } else {
+      phys_addr_t frame = batch->frames[i] = pmm_alloc_pages(1);
+      if(!frame || !pmm_map_page_in_root(batch->root, va, frame, true, true)) {
+        batch->success = false;
+      }
+    }
+  }
+  return NULL;
+}
+
+static void test_concurrent_page_table_creation_and_reclamation(void) {
+  memset(ram, 0, sizeof(ram));
+  pmm_page_bitmap_initialize();
+  pmm_set_kernel_offset((virt_addr_t)ram);
+  pmm_free_pages(PAGE_SIZE, 127);
+  phys_addr_t root = pmm_alloc_pages(1);
+  size_t before = free_pages();
+  struct map_batch batches[MAP_WORKERS] = {0};
+  void* workers[MAP_WORKERS];
+  for(unsigned w = 0; w < MAP_WORKERS; ++w) {
+    batches[w].root = root;
+    batches[w].index = w;
+    workers[w] = host_start(change_mappings, &batches[w]);
+  }
+  for(unsigned w = 0; w < MAP_WORKERS; ++w) { host_join(workers[w]); }
+  for(unsigned w = 0; w < MAP_WORKERS; ++w) {
+    TEST_ASSERT_TRUE(batches[w].success);
+    for(unsigned i = 0; i < MAP_PAGES; ++i) {
+      phys_addr_t frame;
+      TEST_ASSERT_TRUE(pmm_get_mapping(root, (w * MAP_PAGES + i + 1) * PAGE_SIZE, &frame, NULL, NULL));
+      TEST_ASSERT_EQUAL_UINT64(batches[w].frames[i], frame);
+    }
+    batches[w].remove = true;
+    workers[w] = host_start(change_mappings, &batches[w]);
+  }
+  for(unsigned w = 0; w < MAP_WORKERS; ++w) {
+    host_join(workers[w]);
+    TEST_ASSERT_TRUE(batches[w].success);
+  }
+  TEST_ASSERT_EQUAL_size_t(before, free_pages());
+  pmm_set_kernel_offset(0);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_usable_range_counts_only_newly_free_pages);
   RUN_TEST(test_concurrent_reservations_are_disjoint);
+  RUN_TEST(test_concurrent_page_table_creation_and_reclamation);
   return UNITY_END();
 }

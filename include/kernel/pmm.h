@@ -166,6 +166,8 @@ bool pmm_mark_range_user(virt_addr_t start, size_t size);
 bool pmm_map_page_in_root(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t paddr, bool writable, bool user);
 bool pmm_set_page_executable(phys_addr_t root_phys, virt_addr_t vaddr, bool executable);
 bool pmm_map_page(virt_addr_t vaddr, phys_addr_t paddr, bool writable, bool user);
+// Borrowed entries require a stable address space for the duration of use.
+// Use pmm_get_mapping for a synchronized snapshot.
 pml4_walk_result_t pmm_walk_address(phys_addr_t root_phys, virt_addr_t vaddr);
 bool pmm_unmap_page_in_root(phys_addr_t root_phys, virt_addr_t vaddr);
 bool pmm_remove_mapping_in_root(phys_addr_t root_phys, virt_addr_t vaddr);

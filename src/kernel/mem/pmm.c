@@ -17,6 +17,20 @@
 static uint64_t page_bitmap[PAGE_BITMAP_SIZE];
 static uintptr_t kernel_offset;
 static spinlock_t bitmap_lock;
+static spinlock_t table_lock;
+
+// A page-table walk must finish before another CPU can detach and free its
+// intermediate tables. Page-table updates can reserve frames under this lock.
+static uint64_t tables_acquire(void) {
+  uint64_t flags = interrupts_save_disable();
+  spinlock_lock(&table_lock);
+  return flags;
+}
+
+static void tables_release(uint64_t flags) {
+  spinlock_unlock(&table_lock);
+  interrupts_restore(flags);
+}
 #ifndef MENIOS_KERNEL
 static uintptr_t test_root;
 #endif
@@ -25,7 +39,7 @@ static size_t pmm_total_usable_pages = 0;
 static size_t pmm_free_page_count = 0;
 
 static inline void invlpg(void* addr) {
-#ifdef __x86_64__
+#if defined(MENIOS_KERNEL) && defined(__x86_64__) && !defined(MENIOS_HOST_TEST)
   asm volatile("invlpg (%0)" : : "r"(addr) : "memory");
 #else
   (void)addr;
@@ -78,7 +92,7 @@ static uintptr_t active_root(void) {
 #endif
 }
 
-phys_addr_t virtual_to_physical(virt_addr_t virtual_address) {
+static phys_addr_t virtual_to_physical_locked(virt_addr_t virtual_address) {
   const phys_addr_t one_gig = (phys_addr_t)1 << 30;
   const phys_addr_t two_meg = (phys_addr_t)1 << 21;
 
@@ -140,6 +154,13 @@ phys_addr_t virtual_to_physical(virt_addr_t virtual_address) {
 
   phys_addr_t base = page_base_address(pt_entry.frame);
   return (base & ~((phys_addr_t)PAGE_SIZE - 1)) | (virtual_address & (PAGE_SIZE - 1));
+}
+
+phys_addr_t virtual_to_physical(virt_addr_t virtual_address) {
+  uint64_t flags = tables_acquire();
+  phys_addr_t result = virtual_to_physical_locked(virtual_address);
+  tables_release(flags);
+  return result;
 }
 
 uintptr_t read_cr2() {
@@ -287,7 +308,7 @@ static void clear_kernel_user_permissions(phys_addr_t root_phys) {
   }
 }
 
-bool pmm_mark_page_user(virt_addr_t vaddr) {
+static bool pmm_mark_page_user_locked(virt_addr_t vaddr) {
   page_directory_pointer_t* pdpt = NULL;
   page_directory_entry_t* pd_entry = NULL;
   page_table_entry_t* pt_entry = NULL;
@@ -302,6 +323,13 @@ bool pmm_mark_page_user(virt_addr_t vaddr) {
 
   invalidate_mapping(vaddr);
   return true;
+}
+
+bool pmm_mark_page_user(virt_addr_t vaddr) {
+  uint64_t flags = tables_acquire();
+  bool result = pmm_mark_page_user_locked(vaddr);
+  tables_release(flags);
+  return result;
 }
 
 bool pmm_mark_range_user(virt_addr_t start, size_t size) {
@@ -321,7 +349,7 @@ bool pmm_mark_range_user(virt_addr_t start, size_t size) {
   return true;
 }
 
-bool pmm_map_page_in_root(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t paddr, bool writable, bool user) {
+static bool pmm_map_page_in_root_locked(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t paddr, bool writable, bool user) {
   if((paddr & (PAGE_SIZE - 1)) != 0 || root_phys == 0) {
     return false;
   }
@@ -406,11 +434,18 @@ bool pmm_map_page_in_root(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t 
   return true;
 }
 
+bool pmm_map_page_in_root(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t paddr, bool writable, bool user) {
+  uint64_t flags = tables_acquire();
+  bool result = pmm_map_page_in_root_locked(root_phys, vaddr, paddr, writable, user);
+  tables_release(flags);
+  return result;
+}
+
 bool pmm_map_page(virt_addr_t vaddr, phys_addr_t paddr, bool writable, bool user) {
   return pmm_map_page_in_root(read_cr3(), vaddr, paddr, writable, user);
 }
 
-bool pmm_set_page_executable(phys_addr_t root_phys, virt_addr_t vaddr, bool executable) {
+static bool pmm_set_page_executable_locked(phys_addr_t root_phys, virt_addr_t vaddr, bool executable) {
   pml4_walk_result_t walk = pmm_walk_address(root_phys, vaddr);
   if(walk.pt_entry == NULL || !walk.pt_entry->present) {
     return false;
@@ -433,6 +468,13 @@ bool pmm_set_page_executable(phys_addr_t root_phys, virt_addr_t vaddr, bool exec
   walk.pt_entry->no_execute = !executable;
   invalidate_mapping(vaddr);
   return true;
+}
+
+bool pmm_set_page_executable(phys_addr_t root_phys, virt_addr_t vaddr, bool executable) {
+  uint64_t flags = tables_acquire();
+  bool result = pmm_set_page_executable_locked(root_phys, vaddr, executable);
+  tables_release(flags);
+  return result;
 }
 
 pml4_walk_result_t pmm_walk_address(phys_addr_t root_phys, virt_addr_t vaddr) {
@@ -573,14 +615,20 @@ static bool pmm_unmap_page_internal(phys_addr_t root_phys,
 }
 
 bool pmm_unmap_page_in_root(phys_addr_t root_phys, virt_addr_t vaddr) {
-  return pmm_unmap_page_internal(root_phys, vaddr, true);
+  uint64_t flags = tables_acquire();
+  bool removed = pmm_unmap_page_internal(root_phys, vaddr, true);
+  tables_release(flags);
+  return removed;
 }
 
 bool pmm_remove_mapping_in_root(phys_addr_t root_phys, virt_addr_t vaddr) {
-  return pmm_unmap_page_internal(root_phys, vaddr, false);
+  uint64_t flags = tables_acquire();
+  bool removed = pmm_unmap_page_internal(root_phys, vaddr, false);
+  tables_release(flags);
+  return removed;
 }
 
-bool pmm_get_mapping(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t* out_phys, bool* out_writable, bool* out_user) {
+static bool pmm_get_mapping_locked(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t* out_phys, bool* out_writable, bool* out_user) {
   if(root_phys == 0) {
     return false;
   }
@@ -603,7 +651,14 @@ bool pmm_get_mapping(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t* out_
   return true;
 }
 
-phys_addr_t pmm_clone_kernel_address_space(void) {
+bool pmm_get_mapping(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t* out_phys, bool* out_writable, bool* out_user) {
+  uint64_t flags = tables_acquire();
+  bool result = pmm_get_mapping_locked(root_phys, vaddr, out_phys, out_writable, out_user);
+  tables_release(flags);
+  return result;
+}
+
+static phys_addr_t pmm_clone_kernel_address_space_locked(void) {
   phys_addr_t root_phys = kernel_cr3_phys ? kernel_cr3_phys : read_cr3();
   phys_addr_t new_root = pmm_alloc_pages(1);
   if(new_root == 0) {
@@ -616,9 +671,19 @@ phys_addr_t pmm_clone_kernel_address_space(void) {
 
   memset(dst, 0, sizeof(page_map_l4_entry_t) * 256);
 
-  clear_kernel_user_permissions(new_root);
+  // The copy owns only its top level. Supervisor-only PML4 entries
+  // protect all shared kernel descendants without modifying their tables.
+  pml4_t* root = dst;
+  for(size_t i = 256; i < 512; ++i) { root->entries[i].user = 0; }
 
   return new_root;
+}
+
+phys_addr_t pmm_clone_kernel_address_space(void) {
+  uint64_t flags = tables_acquire();
+  phys_addr_t result = pmm_clone_kernel_address_space_locked();
+  tables_release(flags);
+  return result;
 }
 
 phys_addr_t pmm_get_kernel_cr3(void) {

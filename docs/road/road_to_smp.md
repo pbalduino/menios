@@ -88,3 +88,18 @@ reference and prints the ratio of elapsed guest TSC ticks. An example QEMU
 run measured 0.98×, 1.73×, 3.14×, 3.90× and 4.57× at 1, 2, 4, 8 and 16
 vCPUs. Host scheduling affects the ratios. The test asserts correct results
 and reports timings for comparison across runs.
+
+### Ownership and lock order
+
+| State | Synchronization |
+| --- | --- |
+| Kernel heap and virtual heap arena | Hold the heap lock with local IRQs masked. Heap growth may take the page-table lock and reserve physical frames. |
+| Page tables | Hold the page-table lock across intermediate-table creation, mapping snapshots, detach and TLB acknowledgement. A process root owns its upper-half PML4 copy and shares the descendant tables. A borrowed page walk requires a stable address space. |
+| Physical frame bitmap | The bitmap lock is innermost. Its holders do not allocate from the heap or modify mappings. |
+| AP tasks | Queue locks protect remote publication and stealing. The dispatcher owns a suspended stack until it publishes the task to a queue or completes its join. IRQ callbacks can receive a TLB IPI without acquiring the page-table lock. |
+| Device IRQs | The IRQ registry lock precedes the IOAPIC selector lock. Release the registry lock before invoking a handler. Shared-line registrations must use the same target. |
+| BSP processes | The BSP owns the process table, signal queues, futex waits, user VM regions and syscall return stacks. A local interrupt mask protects this state only while all its writers run on the BSP. |
+
+The host PMM test maps 64 pages from four workers in one address space.
+The workers share the intermediate page tables. It verifies every frame and
+checks that unmapping returns both leaf frames and empty tables to the pool.
