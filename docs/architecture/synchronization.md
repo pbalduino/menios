@@ -29,6 +29,12 @@ and a negative errno on failure, including recursive acquisition (`-EDEADLK`)
 and interruption of an interruptible wait (`-EINTR`). Masking the internal
 spinlock does not make the blocking mutex suitable for IRQ handlers.
 
+A timed mutex wait can return after its deadline while the caller waits for
+CPU time. Callers with a fixed processing budget must account for dispatch
+latency after expiry. Further tuning of the 2–3 ms return target for a 2 ms
+wait is deferred until physical x86 measurements are available.
+[Timing decision and hardware validation](timing.md#decision-on-timing-under-qemu).
+
 ## Condition Variables
 
 Condition variables (`kcondvar_t`) allow threads to wait until another party

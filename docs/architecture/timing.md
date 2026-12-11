@@ -51,6 +51,31 @@ tracing is available with `EXTRA_CFLAGS=-DCONFIG_DEBUG_SCHEDULER=1`. Timer
 expiry, dispatch latency and the time at which a caller observes its return
 value are distinct measurements.
 
+## Decision on timing under QEMU
+
+Keep the current timer implementation and scheduler policy. Defer further
+precision tuning for #101 and the mutex timing target in #100 until meniOS
+runs on physical x86 hardware. A deadline makes an expired waiter eligible
+to run. Interrupt delivery and the selection of other runnable tasks can
+delay its return. Code with a periodic deadline must allow for that delay.
+
+Keep the functional regressions for mutex ownership, handoff, interruption
+and priority inheritance. Use the host-paced and instruction-counted QEMU
+timings to track regressions. In the recorded 2 ms control waits, 33 of 40
+host-paced returns and 40 of 40 instruction-counted returns met the 2–3 ms
+mutex target. These are observations for the tested configurations. Physical
+clock accuracy and worst-case return latency remain unverified.
+[Measurements and samples](#dispatch-and-mutex-return-latency).
+
+When meniOS runs on physical x86 hardware, boot the timer selftest and capture
+its serial output. Record the CPU, clock source, interrupt source and CPU
+count. Repeat the idle and loaded waits, including cross-CPU mutex handoff
+where available. Use the control waits to assess return time and the traced
+waits to locate delays in IRQ delivery, ready-queue selection or resumption.
+Evaluate the 1% accuracy target, the 10 µs IRQ jitter target and the 2–3 ms
+mutex return window separately. Use the stage that misses its target on
+hardware to decide which timer or scheduler change to pursue.
+
 ## Validation
 
 ```sh
