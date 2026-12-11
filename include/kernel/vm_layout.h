@@ -2,6 +2,7 @@
 #define MENIOS_KERNEL_VM_LAYOUT_H
 
 /* Also preprocessed into the static SDK linker script. Limits are exclusive. */
+#define VM_USER_LIMIT    0x0000800000000000
 #define VM_TEXT_BASE     0x00400000
 #define VM_RODATA_BASE   0x08000000
 #define VM_DATA_BASE     0x10000000

@@ -325,6 +325,11 @@ blocked or ignored. Its handler delivery can remain pending. Stop and continue
 signals discard the opposite pending action so resumption cannot immediately
 reapply an obsolete stop.
 
+On x86-64, signal return validates the saved instruction and stack pointers
+against the user address range before restoring the signal mask. The kernel
+supplies the user code and data selectors, enables interrupts, and restores
+the arithmetic flags and direction flag from the saved context.
+
 ## Descriptor readiness
 
 `SYS_POLL` (120) takes a pollfd array in RDI, its entry count in RSI and an int

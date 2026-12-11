@@ -3,7 +3,10 @@
 
 #include <unity.h>
 
+#include <kernel/arch/x86_64/gdt.h>
 #include <kernel/proc.h>
+#include <kernel/vm_layout.h>
+#include <menios/signal_frame.h>
 #include <kernel/signal.h>
 #include <kernel/syscall.h>
 
@@ -94,8 +97,32 @@ void test_sigprocmask_with_null_set_only_reports_old(void) {
   TEST_ASSERT_EQUAL_UINT32(sigbit(SIGTERM), init_proc.signal_blocked);
 }
 
+static void test_sigreturn_restores_user_context(void) {
+  menios_signal_frame_t saved = {.context={.rip=VM_TEXT_BASE, .rsp=VM_STACK_TOP,
+                                           .rax=17, .rflags=UINT64_MAX}, .signal_mask=sigbit(SIGINT)};
+  syscall_frame_t result = {.rax=SYS_SIGRETURN, .rdi=(uintptr_t)&saved};
+  TEST_ASSERT_EQUAL_UINT64(17, syscall_dispatch(&result));
+  TEST_ASSERT_EQUAL_UINT64(USER_CODE_SEGMENT, result.cs);
+  TEST_ASSERT_EQUAL_UINT64(USER_DATA_SEGMENT, result.ss);
+  TEST_ASSERT_EQUAL_UINT64(0xed7, result.rflags);
+  TEST_ASSERT_EQUAL_UINT64(VM_TEXT_BASE, result.rip);
+  TEST_ASSERT_EQUAL_UINT64(VM_STACK_TOP, result.rsp);
+  TEST_ASSERT_EQUAL_UINT32(sigbit(SIGINT), init_proc.signal_blocked);
+}
+
+static void test_sigreturn_validates_addresses_before_changing_mask(void) {
+  menios_signal_frame_t saved = {.context={.rip=VM_TEXT_BASE, .rsp=VM_USER_LIMIT}, .signal_mask=sigbit(SIGTERM)};
+  TEST_ASSERT_EQUAL_INT64(-EFAULT, (int64_t)dispatch(SYS_SIGRETURN, (uintptr_t)&saved, 0, 0));
+  saved.context.rsp = VM_STACK_TOP;
+  saved.context.rip = 0;
+  TEST_ASSERT_EQUAL_INT64(-EFAULT, (int64_t)dispatch(SYS_SIGRETURN, (uintptr_t)&saved, 0, 0));
+  TEST_ASSERT_EQUAL_UINT32(0, init_proc.signal_blocked);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_sigreturn_restores_user_context);
+  RUN_TEST(test_sigreturn_validates_addresses_before_changing_mask);
   RUN_TEST(test_kill_enqueues_signal);
   RUN_TEST(test_kill_unknown_pid_returns_esrch);
   RUN_TEST(test_sigaction_sets_handler_and_returns_previous);

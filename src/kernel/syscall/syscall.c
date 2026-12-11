@@ -1,4 +1,6 @@
 #include <kernel/futex.h>
+#include <kernel/arch/x86_64/gdt.h>
+#include <kernel/vm_layout.h>
 #include <kernel/socket.h>
 #include <errno.h>
 #include <kernel/poll.h>
@@ -2716,10 +2718,21 @@ static uint64_t syscall_sigreturn_handler(syscall_frame_t* frame) {
     return frame->rax;
   }
 
+  if(!user_frame.context.rip || user_frame.context.rip >= VM_USER_LIMIT ||
+     !user_frame.context.rsp || user_frame.context.rsp >= VM_USER_LIMIT) {
+    return (frame->rax = (uint64_t)-EFAULT);
+  }
+
+  // Only arithmetic status and the direction flag belong to the saved user
+  // context. The kernel supplies the privilege level, IF and reserved bit 1.
+  const uint64_t user_flags = 0xcd5; // CF, PF, AF, ZF, SF, DF, OF
+  user_frame.context.cs = USER_CODE_SEGMENT;
+  user_frame.context.ss = USER_DATA_SEGMENT;
+  user_frame.context.rflags = (user_frame.context.rflags & user_flags) | 0x202;
   proc_signal_set_blocked(current, (uint32_t)user_frame.signal_mask);
 
 #if SYSCALL_TRACE_ENABLED
-  syscall_frame_t context_copy = user_frame.context;
+  menios_signal_context_t context_copy = user_frame.context;
   serial_printf("sigreturn: frame_ptr=%lx rip=%lx rax=%lx rflags=%lx rsp=%lx cs=%x ss=%x signo=%d\n",
                 user_frame_addr,
                 context_copy.rip,
