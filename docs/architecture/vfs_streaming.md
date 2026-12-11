@@ -12,6 +12,20 @@ FAT32 implements offset-based reads and writes, and its sector access uses
 `bread()`, `bget()` and owner-held `bwrite()`. The cache is part of the filesystem
 path. See [block devices](block_devices.md) for buffer ownership and writeback.
 
+## tmpfs file growth
+
+Seeking past the end of a regular file in `/tmp` only changes the descriptor
+position. A subsequent nonempty write allocates enough contiguous heap space
+for the file and fills the gap with zero bytes before publishing its new size.
+A zero-length write preserves both the file size and the descriptor position.
+The mount lock covers allocation, gap initialization, data copy and size update.
+
+File positions and lengths fit in a signed 64-bit offset. A relative seek past
+that limit returns `EOVERFLOW`, a seek before byte zero returns `EINVAL`, and
+a write whose end exceeds the limit returns `EFBIG`. A representable write
+can still fail with `ENOMEM` if the kernel heap cannot hold the buffer. A
+rejected seek or failed growth preserves the file contents, size and position.
+
 ## Cache and Writeback
 
 The cache has up to 512 buffers for blocks no larger than 4 KiB. A device/LBA
@@ -55,6 +69,9 @@ see [per-process VM](per_process_vm.md).
   uniqueness, eviction failures, read retry, pressure/device flushes and bwrite.
 - `make test-scheduler` verifies that a real cache waiter can resume under heap
   allocation failure without stale wait nodes.
+- `test/test_tmpfs.c` in `make test` checks gaps within existing capacity and
+  across reallocation, overwrites, empty writes, failed growth and seek limits.
+  `make check-vm` exercises the same zero-fill rule through guest file descriptors.
 - `make test` includes FAT32, VFS partial-read, seek, append/truncate and metadata
   regressions alongside these focused targets.
 - `python3 scripts/qemu_shell_validation.py --interactive-only` checks FAT32

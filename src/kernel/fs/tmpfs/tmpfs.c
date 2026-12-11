@@ -50,8 +50,6 @@ typedef struct tmpfs_file_state_t {
   int           flags;
 } tmpfs_file_state_t;
 
-static bool tmpfs_reserve(tmpfs_node_t* node, size_t new_capacity);
-
 static struct timespec tmpfs_current_time(void) {
   uint64_t now_us = unix_time_us();
   struct timespec ts;
@@ -219,6 +217,48 @@ static bool tmpfs_read_all(void* fs_ctx, const char* path, void** out_buffer, si
   return true;
 }
 
+static bool tmpfs_reserve(tmpfs_node_t* node, size_t required) {
+  if(required <= node->capacity) {
+    return true;
+  }
+
+  size_t capacity = node->capacity ? node->capacity : 256;
+  while(capacity < required) {
+    if(capacity > INT64_MAX / 2) {
+      capacity = required;
+      break;
+    }
+    capacity *= 2;
+  }
+  uint8_t* data = krealloc(node->data, capacity);
+  if(data == NULL) {
+    return false;
+  }
+  node->data = data;
+  node->capacity = capacity;
+  return true;
+}
+
+// The caller holds the mount lock until the new contents and size are visible.
+static int64_t tmpfs_write_at_locked(tmpfs_node_t* node, size_t offset,
+                                     const void* buffer, size_t length) {
+  if(length == 0) { return 0; }
+  if(offset > INT64_MAX || length > (size_t)INT64_MAX - offset) { return -EFBIG; }
+  size_t end = offset + length;
+  if(!tmpfs_reserve(node, end)) { return -ENOMEM; }
+
+  if(offset > node->size) {
+    memset(node->data + node->size, 0, offset - node->size);
+  }
+  memcpy(node->data + offset, buffer, length);
+  if(end > node->size) { node->size = end; }
+  struct timespec now = tmpfs_current_time();
+  node->mtime = now;
+  node->ctime = now;
+  node->atime = now;
+  return (int64_t)length;
+}
+
 static bool tmpfs_driver_write(void* fs_ctx,
                                 const char* path,
                                 size_t offset,
@@ -247,28 +287,10 @@ static bool tmpfs_driver_write(void* fs_ctx,
     return false;
   }
 
-  size_t end = offset + length;
-  if(!tmpfs_reserve(node, end)) {
-    kmutex_unlock(&ctx->lock);
-    return false;
-  }
-
-  memcpy(node->data + offset, buffer, length);
-  if(end > node->size) {
-    node->size = end;
-  }
-
-  struct timespec now = tmpfs_current_time();
-  node->mtime = now;
-  node->ctime = now;
-  node->atime = now;
-
-  if(bytes_written) {
-    *bytes_written = length;
-  }
-
+  int64_t written = tmpfs_write_at_locked(node, offset, buffer, length);
+  if(written >= 0 && bytes_written) { *bytes_written = (size_t)written; }
   kmutex_unlock(&ctx->lock);
-  return true;
+  return written >= 0;
 }
 
 static bool tmpfs_driver_write_all(void* fs_ctx, const char* path, const void* buffer, size_t size) {
@@ -289,12 +311,12 @@ static bool tmpfs_driver_write_all(void* fs_ctx, const char* path, const void* b
     return false;
   }
 
-  if(!tmpfs_reserve(node, size)) {
+  if(size > INT64_MAX || !tmpfs_reserve(node, size)) {
     kmutex_unlock(&ctx->lock);
     return false;
   }
 
-  memcpy(node->data, buffer, size);
+  if(size) { memcpy(node->data, buffer, size); }
   node->size = size;
   struct timespec now = tmpfs_current_time();
   node->mtime = now;
@@ -591,25 +613,6 @@ static int64_t tmpfs_read_impl_at(file_t* file, void* buffer, size_t length, siz
   return tmpfs_read_impl(&view, buffer, length);
 }
 
-static bool tmpfs_reserve(tmpfs_node_t* node, size_t new_capacity) {
-  if(new_capacity <= node->capacity) {
-    return true;
-  }
-
-  size_t alloc = (node->capacity == 0) ? 256 : node->capacity;
-  while(alloc < new_capacity) {
-    alloc *= 2;
-  }
-
-  uint8_t* resized = krealloc(node->data, alloc);
-  if(resized == NULL) {
-    return false;
-  }
-  node->data = resized;
-  node->capacity = alloc;
-  return true;
-}
-
 static int64_t tmpfs_write_impl(file_t* file, const void* buffer, size_t length) {
   if(file == NULL || buffer == NULL) {
     return -EINVAL;
@@ -632,27 +635,11 @@ static int64_t tmpfs_write_impl(file_t* file, const void* buffer, size_t length)
     return -ENOTTY;
   }
 
-  if((state->flags & O_APPEND) != 0) {
-    state->offset = node->size;
-  }
-
-  size_t end = state->offset + length;
-  if(!tmpfs_reserve(node, end)) {
-    kmutex_unlock(&ctx->lock);
-    return -ENOMEM;
-  }
-
-  memcpy(node->data + state->offset, buffer, length);
-  state->offset = end;
-  if(end > node->size) {
-    node->size = end;
-  }
-  struct timespec now = tmpfs_current_time();
-  node->mtime = now;
-  node->ctime = now;
-  node->atime = now;
+  size_t offset = (state->flags & O_APPEND) ? node->size : state->offset;
+  int64_t written = tmpfs_write_at_locked(node, offset, buffer, length);
+  if(written > 0) { state->offset = offset + (size_t)written; }
   kmutex_unlock(&ctx->lock);
-  return (int64_t)length;
+  return written;
 }
 
 static int64_t tmpfs_seek_impl(file_t* file, int64_t offset, int whence) {
@@ -680,6 +667,10 @@ static int64_t tmpfs_seek_impl(file_t* file, int64_t offset, int whence) {
       return -EINVAL;
   }
 
+  if(offset > INT64_MAX - (int64_t)base) {
+    kmutex_unlock(&ctx->lock);
+    return -EOVERFLOW;
+  }
   int64_t new_pos = (int64_t)base + offset;
   if(new_pos < 0) {
     kmutex_unlock(&ctx->lock);
@@ -687,7 +678,7 @@ static int64_t tmpfs_seek_impl(file_t* file, int64_t offset, int whence) {
   }
   state->offset = (size_t)new_pos;
   kmutex_unlock(&ctx->lock);
-  return (int64_t)state->offset;
+  return new_pos;
 }
 
 static const file_ops_t tmpfs_file_ops = {

@@ -304,6 +304,21 @@ static int file_buffer_permissions(void) {
   return ok;
 }
 
+static int tmpfs_gap_check(void) {
+  const char* path = "/tmp/vm-file-gap";
+  int fd = open(path, O_CREAT | O_RDWR | O_TRUNC, 0600);
+  if(fd < 0) { return 0; }
+  char expected[513] = {[0]='a', [512]='b'};
+  char result[sizeof(expected)];
+  int ok = write(fd, "a", 1) == 1 && lseek(fd, 512, SEEK_SET) == 512 &&
+           write(fd, "b", 1) == 1 && lseek(fd, 0, SEEK_SET) == 0 &&
+           read(fd, result, sizeof(result)) == (ssize_t)sizeof(result) &&
+           memcmp(result, expected, sizeof(result)) == 0;
+  close(fd);
+  unlink(path);
+  return ok;
+}
+
 static int framebuffer_map_cycle(void) {
   int fd = open("/dev/fb0", O_RDWR);
   if(fd < 0) { return 0; }
@@ -325,6 +340,7 @@ int main(int argc, char** argv) {
   int online = online_cpu_count();
   printf("VM_CPUS online=%d\n", online);
   check(online > 0, "cpu-activity-snapshot");
+  check(tmpfs_gap_check(), "tmpfs-zero-filled-gap");
   check(file_buffer_permissions(), "file-buffer-permissions");
   check(framebuffer_map_cycle(), "framebuffer-map-lifetime");
   check(user_cpu_check(online), "user-cpu-migration");
