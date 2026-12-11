@@ -11,7 +11,7 @@ another issue, as happened with #341 and the socket tracker #71.
 | Native compilation | TCC #190 and its signal, math and native binutils dependencies | [DOT](diagrams/issue_dependencies_critical.dot) | [PNG](diagrams/issue_dependencies_critical.png) |
 | libc | SDK facilities, POSIX threads, sockets and descriptor readiness | [DOT](diagrams/issue_dependencies_libc.dot) | [PNG](diagrams/issue_dependencies_libc.png) |
 | Hardware | ACPI, PCI, e1000, host IPv4, socket delivery and audio | [DOT](diagrams/issue_dependencies_hardware.dot) | [PNG](diagrams/issue_dependencies_hardware.png) |
-| Full project | All 438 issues in the snapshot, including issues with no recorded relationship | [DOT](diagrams/issue_dependencies_full.dot) | [PNG](diagrams/issue_dependencies_full.png) |
+| Full project | All issues in the snapshot, including issues with no recorded relationship | [DOT](diagrams/issue_dependencies_full.dot) | [PNG](diagrams/issue_dependencies_full.png) |
 | Kernel dispatch | User pthread placement, service on the bootstrap processor, blocking and wakeup | [DOT](diagrams/kernel_dispatch.dot) | [PNG](diagrams/kernel_dispatch.png) |
 
 The full graph includes GitHub blocking relations and sub-issues, prerequisites
