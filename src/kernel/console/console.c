@@ -29,7 +29,7 @@ int fputchar(int ch, FILE* file) {
   }
 
   char c = (char)ch;
-  int64_t written = file_write(handle, &c, 1);
+  int64_t written = file_write_kernel(handle, &c, 1);
   file_unref(handle);
   return (int)written;
 }
@@ -58,7 +58,7 @@ int fputs(const char* text, FILE* file) {
   }
 
   size_t len = strlen(text);
-  int64_t written = file_write(handle, text, len);
+  int64_t written = file_write_kernel(handle, text, len);
   file_unref(handle);
   return (int)written;
 }

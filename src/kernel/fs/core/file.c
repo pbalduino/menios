@@ -1,6 +1,8 @@
 #include <kernel/kernel.h>
 #include <errno.h>
 #include <kernel/poll.h>
+#include <kernel/user_buffer.h>
+#include <kernel/vm_layout.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -69,17 +71,11 @@ static stdin_ring_buffer_t stdin_buffer;
 static file_t* stdin_files;
 static bool stdin_initialized = false;
 
-static const uintptr_t kernel_pointer_floor = 0xffff800000000000ull;
 #define FILE_IO_BOUNCE_CHUNK (PAGE_SIZE * 4u)
 
-static bool buffer_needs_user_copy(const void* buffer, size_t length) {
-  if(buffer == NULL || length == 0) {
-    return false;
-  }
-  if(current == NULL || !current->user_mode) {
-    return false;
-  }
-  return (uintptr_t)buffer < kernel_pointer_floor;
+static bool user_io_span_fits(const void* buffer, size_t length) {
+  uintptr_t start = (uintptr_t)buffer;
+  return start < VM_USER_LIMIT && length <= VM_USER_LIMIT - start;
 }
 
 static int64_t file_user_read(file_t* file, void* buffer, size_t length) {
@@ -91,6 +87,7 @@ static int64_t file_user_read(file_t* file, void* buffer, size_t length) {
     return -EBADF;
   }
 
+  if(!user_io_span_fits(buffer, length)) { return -EFAULT; }
   virt_addr_t dest = (virt_addr_t)(uintptr_t)buffer;
 
   size_t chunk = length < FILE_IO_BOUNCE_CHUNK ? length : FILE_IO_BOUNCE_CHUNK;
@@ -112,6 +109,10 @@ static int64_t file_user_read(file_t* file, void* buffer, size_t length) {
       request = chunk;
     }
 
+    if(!proc_user_touch_range(current, dest + total, request, true)) {
+      result = -EFAULT;
+      break;
+    }
     int64_t rc = file->ops->read(file, bounce, request);
     if(rc < 0) {
       result = rc;
@@ -139,7 +140,7 @@ static int64_t file_user_read(file_t* file, void* buffer, size_t length) {
     }
   }
 
-  if(result == 0 && total == length) {
+  if(total) {
     result = (int64_t)total;
   }
 
@@ -157,7 +158,7 @@ static int64_t file_user_write(file_t* file, const void* buffer, size_t length) 
   }
 
   virt_addr_t src = (virt_addr_t)(uintptr_t)buffer;
-  if(!proc_user_touch_range(current, src, length, false)) {
+  if(!user_io_span_fits(buffer, length) || !proc_user_touch_range(current, src, length, false)) {
     return -EFAULT;
   }
 
@@ -203,7 +204,7 @@ static int64_t file_user_write(file_t* file, const void* buffer, size_t length) 
     }
   }
 
-  if(result == 0 && total == length) {
+  if(total) {
     result = (int64_t)total;
   }
 
@@ -423,7 +424,7 @@ void file_unref(file_t* file) {
   }
 }
 
-static int64_t file_bounded_io(file_t* file, void* buffer, size_t length, bool writing) {
+static int64_t file_bounded_io(file_t* file, void* buffer, size_t length, bool writing, bool user) {
   size_t capacity = file->ops->packet_max ? file->ops->packet_max : file->ops->stream_max;
   if(length == 0) {
     return file->ops->packet_empty ? (writing ? file->ops->write(file, buffer, 0) :
@@ -433,26 +434,7 @@ static int64_t file_bounded_io(file_t* file, void* buffer, size_t length, bool w
     return -EMSGSIZE;
   }
   size_t request = length < capacity ? length : capacity;
-  bool user = current != NULL && current->user_mode;
-  if(user && (!buffer || (uintptr_t)buffer >= (1ull << 47) ||
-     request > (1ull << 47) - (uintptr_t)buffer ||
-     !proc_user_touch_range(current, (virt_addr_t)buffer, request, !writing))) {
-    return -EFAULT;
-  }
-  if(user) {
-    uintptr_t start = (uintptr_t)buffer;
-    for(size_t offset = 0; offset < request;) {
-      pml4_walk_result_t walk = pmm_walk_address(current->address_space_root, start + offset);
-      if(!walk.pml4_entry || !walk.pdpt_entry || !walk.pd_entry || !walk.pt_entry ||
-         !walk.pml4_entry->user || !walk.pdpt_entry->user || !walk.pd_entry->user || !walk.pt_entry->user ||
-         (!writing && (!walk.pml4_entry->writable || !walk.pdpt_entry->writable ||
-                       !walk.pd_entry->writable || !walk.pt_entry->writable))) {
-        return -EFAULT;
-      }
-      size_t step = PAGE_SIZE - ((start + offset) & (PAGE_SIZE - 1));
-      offset += step < request - offset ? step : request - offset;
-    }
-  }
+  if(user && !user_buffer_valid(buffer, request, !writing)) { return -EFAULT; }
   if(!user) {
     return writing ? file->ops->write(file, buffer, length) : file->ops->read(file, buffer, length);
   }
@@ -497,10 +479,11 @@ int64_t file_read(file_t* file, void* buffer, size_t length) {
     set_errno(EBADF);
     return -EBADF;
   }
+  bool user = current && current->user_mode;
   int64_t result;
   if(file->ops->packet_max || file->ops->stream_max) {
-    result = file_bounded_io(file, buffer, length, false);
-  } else if(buffer_needs_user_copy(buffer, length)) {
+    result = file_bounded_io(file, buffer, length, false, user);
+  } else if(user) {
     result = file_user_read(file, buffer, length);
   } else {
     result = file->ops->read(file, buffer, length);
@@ -513,9 +496,9 @@ int64_t file_read(file_t* file, void* buffer, size_t length) {
   return result;
 }
 
-int64_t file_write(file_t* file, const void* buffer, size_t length) {
+static int64_t file_write_common(file_t* file, const void* buffer, size_t length, bool user) {
   if(file && file->ops && file->ops->packet_max && length == 0 && !file->ops->packet_empty) { return 0; }
-  if(file && file->ops && file->ops->packet_max && buffer == NULL && length) {
+  if(file && buffer == NULL && length && (user || (file->ops && file->ops->packet_max))) {
     set_errno(EFAULT);
     return -EFAULT;
   }
@@ -529,8 +512,8 @@ int64_t file_write(file_t* file, const void* buffer, size_t length) {
   }
   int64_t result;
   if(file->ops->packet_max || file->ops->stream_max) {
-    result = file_bounded_io(file, (void*)buffer, length, true);
-  } else if(buffer_needs_user_copy(buffer, length)) {
+    result = file_bounded_io(file, (void*)buffer, length, true, user);
+  } else if(user) {
     result = file_user_write(file, buffer, length);
   } else {
     result = file->ops->write(file, buffer, length);
@@ -541,6 +524,14 @@ int64_t file_write(file_t* file, const void* buffer, size_t length) {
     current->err_no = 0;
   }
   return result;
+}
+
+int64_t file_write(file_t* file, const void* buffer, size_t length) {
+  return file_write_common(file, buffer, length, current && current->user_mode);
+}
+
+int64_t file_write_kernel(file_t* file, const void* buffer, size_t length) {
+  return file_write_common(file, buffer, length, false);
 }
 
 int64_t file_seek(file_t* file, int64_t offset, int whence) {

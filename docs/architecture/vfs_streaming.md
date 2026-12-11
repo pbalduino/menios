@@ -64,3 +64,9 @@ The native runner uses a snapshot and does not verify persistence across boots
 or recovery from power loss. Host tests inject backend errors; they do not
 establish recovery from physical device faults. The original implementation was
 tracked by #295–#298; concurrency/error-path corrections are tracked by #446.
+
+
+User reads and writes check the user address range before passing a buffer
+to a filesystem. Reads validate the destination chunk before consuming file
+data and copy out after the backend returns. Kernel console output explicitly
+uses a kernel buffer even while serving a user process.

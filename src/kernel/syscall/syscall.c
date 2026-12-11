@@ -1068,24 +1068,7 @@ static uint64_t syscall_write_handler(syscall_frame_t* frame) {
   int fd = (int)frame->rdi;
   const void* buffer = (const void*)frame->rsi;
   size_t length = (size_t)frame->rdx;
-#if SYSCALL_TRACE_ENABLED
-  size_t sample_len = length < 16 ? length : 16;
-  char sample[17];
-  if(buffer != NULL && sample_len > 0 && proc_user_buffer_accessible(current, buffer, sample_len)) {
-    for(size_t i = 0; i < sample_len; i++) {
-      char ch = ((const char*)buffer)[i];
-      sample[i] = (ch < ' ' || ch > '~') ? '.' : ch;
-    }
-    sample[sample_len] = '\0';
-  } else {
-    sample[0] = '\0';
-  }
-  SYSCALL_TRACE("write: pid=%u fd=%d len=%lu sample='%s'\n",
-                current->pid,
-                fd,
-                (unsigned long)length,
-                sample);
-#endif
+  SYSCALL_TRACE("write: pid=%u fd=%d len=%lu\n", current->pid, fd, (unsigned long)length);
   file_t* file = proc_file_get(current, fd, NULL);
   if(file == NULL) {
     int err = current->err_no ? current->err_no : EBADF;

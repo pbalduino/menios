@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <string.h>
@@ -285,6 +286,22 @@ static int online_cpu_count(void) {
   return count;
 }
 
+static int file_buffer_permissions(void) {
+  char byte = 'A', result = 0;
+  void* readonly = mmap(NULL, PAGE, PROT_READ, MAP_PRIVATE | MAP_ANON, -1, 0);
+  void* inaccessible = mmap(NULL, PAGE, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  int fd = open("/tmp/io-permissions", O_CREAT | O_RDWR | O_TRUNC, 0600);
+  int ok = fd >= 0 && readonly != MAP_FAILED && inaccessible != MAP_FAILED &&
+           write(fd, &byte, 1) == 1 && lseek(fd, 0, SEEK_SET) == 0 &&
+           read(fd, readonly, 1) == -1 && errno == EFAULT &&
+           write(fd, inaccessible, 1) == -1 && errno == EFAULT &&
+           read(fd, &result, 1) == 1 && result == byte;
+  if(fd >= 0) { close(fd); unlink("/tmp/io-permissions"); }
+  if(readonly != MAP_FAILED) { munmap(readonly, PAGE); }
+  if(inaccessible != MAP_FAILED) { munmap(inaccessible, PAGE); }
+  return ok;
+}
+
 int user_random_check(const char* mode);
 
 int main(int argc, char** argv) {
@@ -292,6 +309,7 @@ int main(int argc, char** argv) {
   int online = online_cpu_count();
   printf("VM_CPUS online=%d\n", online);
   check(online > 0, "cpu-activity-snapshot");
+  check(file_buffer_permissions(), "file-buffer-permissions");
   check(user_cpu_check(online), "user-cpu-migration");
   check(shared_remap_check(), "user-shared-remap");
   check(extended_clocks(), "extended-clocks");

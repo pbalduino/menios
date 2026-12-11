@@ -649,10 +649,11 @@ static bool pmm_get_mapping_locked(phys_addr_t root_phys, virt_addr_t vaddr, phy
     *out_phys = walk.pt_entry->frame << 12;
   }
   if(out_writable) {
-    *out_writable = walk.pt_entry->writable != 0;
+    *out_writable = walk.pml4_entry->writable && walk.pdpt_entry->writable &&
+                    walk.pd_entry->writable && walk.pt_entry->writable;
   }
   if(out_user) {
-    *out_user = walk.pt_entry->user != 0;
+    *out_user = walk.pml4_entry->user && walk.pdpt_entry->user && walk.pd_entry->user && walk.pt_entry->user;
   }
 
   return true;
