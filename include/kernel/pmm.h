@@ -148,6 +148,7 @@ void pmm_set_pagetable_root(virt_addr_t root_vaddr);
 #endif
 
 void set_page_used(phys_addr_t physical_address);
+uint8_t get_page_status(uintptr_t physical_address);
 phys_addr_t pmm_alloc_pages(size_t page_count);
 phys_addr_t pmm_alloc_aligned_pages(size_t page_count,
                                     size_t alignment,

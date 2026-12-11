@@ -64,8 +64,19 @@ images separate code, constants and mutable data.
 * `vm_clone(child, parent)` copies committed frames privately and retains backing
   references for untouched pages. It preserves holes, guards, and permissions.
   Copy-on-write and shared file-page caching remain future work.
-* Device framebuffer mappings and System V shared memory retain their explicit
-  mapping and ownership paths.
+* Framebuffer mappings borrow their frames. Rollback, unmap and process exit
+  remove the page-table entries. A software backbuffer stays allocated while
+  the display driver or a mapping holds a reference, including across mode
+  changes. Hardware display memory stays outside the page allocator. Fork
+  retains the existing private copy of the display view for the child.
+* System V shared memory retains its segment-owned frame and attachment lifetimes.
+
+![Framebuffer mapping lifetime](../diagrams/framebuffer_mapping.png)
+
+`make test-vm-region` exercises a partial mapping rollback, a driver dropping
+its buffer reference, fork and the PMM bitmap boundary. The guest VM check
+also maps `/dev/fb0`, releases display ownership, closes the descriptor, forks
+and unmaps the view.
 
 ## Process Creation and Exec
 

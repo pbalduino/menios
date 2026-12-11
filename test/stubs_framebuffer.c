@@ -1,4 +1,5 @@
 #include <kernel/framebuffer.h>
+#include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <types.h>
@@ -62,8 +63,9 @@ phys_addr_t fb_physical_address(void) {
   return 0;
 }
 
-phys_addr_t fb_backbuffer_physical(void) {
-  return 0;
+int fb_pin_mapping(uint32_t pid, size_t length, struct file_mmap_result_t* result) {
+  (void)pid; (void)length; (void)result;
+  return -ENODEV;
 }
 
 void* fb_backbuffer_virtual(void) {

@@ -16,6 +16,7 @@
 #include <string.h>
 
 static uint64_t page_bitmap[PAGE_BITMAP_SIZE];
+#define PMM_BITMAP_LIMIT ((uint64_t)PAGE_BITMAP_SIZE * PAGE_ROW_SIZE)
 static uintptr_t kernel_offset;
 static spinlock_t bitmap_lock;
 static spinlock_t table_lock;
@@ -174,6 +175,7 @@ uintptr_t read_cr2() {
 }
 
 static void set_page_free(uintptr_t physical_address) {
+  if(physical_address >= PMM_BITMAP_LIMIT) { return; }
   size_t page_number = physical_address / PAGE_SIZE;
   size_t index = page_number / (sizeof(uint64_t) * 8);
   size_t bit_position = page_number % (sizeof(uint64_t) * 8);
@@ -699,6 +701,7 @@ phys_addr_t pmm_get_kernel_cr3(void) {
 }
 
 static void set_page_used_locked(uintptr_t physical_address) {
+  if(physical_address >= PMM_BITMAP_LIMIT) { return; }
   size_t page_number = physical_address / PAGE_SIZE;
   size_t index = page_number / (sizeof(uint64_t) * 8);
   size_t bit_position = page_number % (sizeof(uint64_t) * 8);
@@ -826,9 +829,8 @@ phys_addr_t pmm_alloc_aligned_pages(size_t page_count,
 }
 
 void pmm_free_pages(phys_addr_t base_address, size_t page_count) {
-  if(page_count == 0) {
-    return;
-  }
+  if(!page_count || (base_address & (PAGE_SIZE - 1)) || base_address >= PMM_BITMAP_LIMIT ||
+     page_count > (PMM_BITMAP_LIMIT - base_address) / PAGE_SIZE) { return; }
 
   uint64_t flags = bitmap_acquire();
   for(size_t page = 0; page < page_count; page++) {
@@ -838,6 +840,7 @@ void pmm_free_pages(phys_addr_t base_address, size_t page_count) {
 }
 
 uint8_t get_page_status(uintptr_t physical_address) {
+  if(physical_address >= PMM_BITMAP_LIMIT) { return PAGE_USED; }
   serial_printf("get_page_status: %d\n", __LINE__);
   size_t page_number = physical_address / PAGE_SIZE;
   size_t index = page_number / (sizeof(uint64_t) * 8);
@@ -851,6 +854,8 @@ uint8_t get_page_status(uintptr_t physical_address) {
 }
 
 void bulk_page_bitmap_as_free(uint64_t base, uint64_t size) {
+  if(base >= PMM_BITMAP_LIMIT) { return; }
+  if(size > PMM_BITMAP_LIMIT - base) { size = PMM_BITMAP_LIMIT - base; }
   if(size == 0) {
     return;
   }

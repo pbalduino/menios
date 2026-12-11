@@ -28,6 +28,7 @@ typedef enum vm_region_type_t {
 #define VM_REGION_FLAG_GROW_UP    (1u << 5)
 #define VM_REGION_FLAG_LAZY       (1u << 6)
 #define VM_REGION_FLAG_GUARDED    (1u << 7)
+#define VM_REGION_FLAG_DEVICE     (1u << 8) // Process borrows these frames.
 
 typedef struct vm_backing vm_backing_t;
 
@@ -54,6 +55,8 @@ typedef struct vm_region_t {
 } vm_region_t;
 
 // Immutable snapshots can be shared by fork; populated user pages stay private.
+// On success the backing owns the PMM allocation until its last reference.
+vm_backing_t* vm_backing_take_pages(phys_addr_t phys, size_t pages);
 vm_backing_t* vm_backing_create(const void* bytes, size_t length);
 struct file;
 vm_backing_t* vm_backing_from_file(struct file* file, size_t offset, size_t length,

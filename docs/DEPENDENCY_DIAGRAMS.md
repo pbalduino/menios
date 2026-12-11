@@ -12,6 +12,7 @@ another issue, as happened with #341 and the socket tracker #71.
 | libc | SDK facilities, POSIX threads, sockets and descriptor readiness | [DOT](diagrams/issue_dependencies_libc.dot) | [PNG](diagrams/issue_dependencies_libc.png) |
 | Hardware | ACPI, PCI, e1000, host IPv4, socket delivery and audio | [DOT](diagrams/issue_dependencies_hardware.dot) | [PNG](diagrams/issue_dependencies_hardware.png) |
 | Full project | All issues in the snapshot, including issues with no recorded relationship | [DOT](diagrams/issue_dependencies_full.dot) | [PNG](diagrams/issue_dependencies_full.png) |
+| Framebuffer mappings | Display memory, backbuffer references and the lifetime of a forked copy | [DOT](diagrams/framebuffer_mapping.dot) | [PNG](diagrams/framebuffer_mapping.png) |
 | Kernel randomness | First seed, periodic reseeding, request limit and VM restore | [DOT](diagrams/kernel_random.dot) | [PNG](diagrams/kernel_random.png) |
 | Kernel dispatch | User pthread placement, service on the bootstrap processor, blocking and wakeup | [DOT](diagrams/kernel_dispatch.dot) | [PNG](diagrams/kernel_dispatch.png) |
 

@@ -116,8 +116,21 @@ static void test_concurrent_page_table_creation_and_reclamation(void) {
   pmm_set_kernel_offset(0);
 }
 
+static void test_bitmap_physical_limit(void) {
+  const phys_addr_t limit = (uint64_t)PAGE_BITMAP_SIZE * PAGE_ROW_SIZE;
+  pmm_page_bitmap_initialize();
+  bulk_page_bitmap_as_free(limit - PAGE_SIZE, 2 * PAGE_SIZE);
+  TEST_ASSERT_EQUAL_size_t(1, free_pages());
+  TEST_ASSERT_EQUAL_UINT64(limit - PAGE_SIZE, pmm_alloc_pages(1));
+  pmm_free_pages(limit, 1);
+  pmm_free_pages(limit - PAGE_SIZE, SIZE_MAX);
+  TEST_ASSERT_EQUAL_size_t(0, free_pages());
+  TEST_ASSERT_EQUAL_UINT8(PAGE_USED, get_page_status(limit));
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_bitmap_physical_limit);
   RUN_TEST(test_usable_range_counts_only_newly_free_pages);
   RUN_TEST(test_concurrent_reservations_are_disjoint);
   RUN_TEST(test_concurrent_page_table_creation_and_reclamation);

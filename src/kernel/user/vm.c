@@ -66,23 +66,25 @@ bool vm_map_physical(proc_info_p proc,
                      virt_addr_t base,
                      phys_addr_t phys,
                      size_t length,
-                     uint32_t flags) {
+                     uint32_t flags, vm_backing_t* backing) {
   if(proc == NULL || length == 0) {
     return false;
   }
 
   virt_addr_t aligned_base = align_down(base);
   size_t offset = (size_t)(base - aligned_base);
+  if((phys & (PAGE_SIZE - 1)) != offset) { return false; }
   phys_addr_t aligned_phys = phys - offset;
   if(length > SIZE_MAX - offset - (PAGE_SIZE - 1)) { return false; }
   size_t total_length = length + offset;
   size_t aligned_len = page_align_up(total_length);
+  if(aligned_len - 1 > UINT64_MAX - aligned_phys) { return false; }
 
   if(!mmap_span_fits(aligned_base, aligned_len, 0) || vm_range_overlaps(proc, aligned_base, aligned_len)) {
     return false;
   }
 
-  if(!vm_region_add(proc, aligned_base, aligned_len, VM_REGION_MMAP, flags)) {
+  if(!vm_region_add(proc, aligned_base, aligned_len, VM_REGION_MMAP, flags | VM_REGION_FLAG_DEVICE)) {
     return false;
   }
 
@@ -104,23 +106,7 @@ bool vm_map_physical(proc_info_p proc,
     if(!pmm_map_page_in_root(proc->address_space_root, vaddr, paddr, writable, user)) {
       for(size_t rollback = 0; rollback < page; rollback++) {
         virt_addr_t r_vaddr = aligned_base + (rollback * PAGE_SIZE);
-        phys_addr_t r_paddr = aligned_phys + (rollback * PAGE_SIZE);
-        pmm_unmap_page_in_root(proc->address_space_root, r_vaddr);
-        proc_unregister_user_segment(proc, r_paddr, 1);
-      }
-      if(proc->vm_region_count > 0) {
-        proc->vm_region_count--;
-      }
-      return false;
-    }
-
-    if(!proc_register_user_segment(proc, paddr, 1)) {
-      pmm_unmap_page_in_root(proc->address_space_root, vaddr);
-      for(size_t rollback = 0; rollback < page; rollback++) {
-        virt_addr_t r_vaddr = aligned_base + (rollback * PAGE_SIZE);
-        phys_addr_t r_paddr = aligned_phys + (rollback * PAGE_SIZE);
-        pmm_unmap_page_in_root(proc->address_space_root, r_vaddr);
-        proc_unregister_user_segment(proc, r_paddr, 1);
+        pmm_remove_mapping_in_root(proc->address_space_root, r_vaddr);
       }
       if(proc->vm_region_count > 0) {
         proc->vm_region_count--;
@@ -131,6 +117,8 @@ bool vm_map_physical(proc_info_p proc,
     vm_region_note_mapping(region, vaddr, PAGE_SIZE);
   }
 
+  vm_backing_ref(backing);
+  region->backing = backing;
   return true;
 }
 
@@ -164,8 +152,8 @@ bool vm_unmap(proc_info_p proc, virt_addr_t base, size_t length) {
   size_t pages = aligned_len / PAGE_SIZE;
   for(size_t page = 0; page < pages; page++) {
     virt_addr_t vaddr = aligned_base + (page * PAGE_SIZE);
-    if(region->type == VM_REGION_SHARED) {
-      // Segment lifetime owns these frames; attachments own only the mapping.
+    if(region->type == VM_REGION_SHARED || (region->flags & VM_REGION_FLAG_DEVICE)) {
+      // Segments and devices own their frames independently of these PTEs.
       pmm_remove_mapping_in_root(proc->address_space_root, vaddr);
     } else {
       unmap_page(proc, vaddr);
@@ -260,7 +248,10 @@ static bool clone_region(proc_info_p dst,
     return true;
   }
 
-  if(!vm_region_add(dst, region->base, region->length, region->type, region->flags)) {
+  // Fork preserves the existing private copy of a device view. The child
+  // owns its newly allocated pages and does not pin the parent's device.
+  uint32_t child_flags = region->flags & ~VM_REGION_FLAG_DEVICE;
+  if(!vm_region_add(dst, region->base, region->length, region->type, child_flags)) {
     return false;
   }
 
@@ -268,7 +259,7 @@ static bool clone_region(proc_info_p dst,
   if(dst_region == NULL) {
     return false;
   }
-  dst_region->backing = region->backing;
+  dst_region->backing = (region->flags & VM_REGION_FLAG_DEVICE) ? NULL : region->backing;
   vm_backing_ref(dst_region->backing);
   dst_region->data_start = region->data_start;
   dst_region->data_length = region->data_length;

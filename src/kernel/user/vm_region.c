@@ -14,8 +14,17 @@
 struct vm_backing {
   size_t refs;
   size_t length;
+  phys_addr_t owned_phys;
+  size_t owned_pages;
   uint8_t bytes[];
 };
+
+vm_backing_t* vm_backing_take_pages(phys_addr_t phys, size_t pages) {
+  if(!phys || !pages) { return NULL; }
+  vm_backing_t* backing = kmalloc(sizeof(*backing));
+  if(backing) { *backing = (vm_backing_t){.refs=1, .owned_phys=phys, .owned_pages=pages}; }
+  return backing;
+}
 
 vm_backing_t* vm_backing_create(const void* bytes, size_t length) {
   if(bytes == NULL || length == 0 || length > SIZE_MAX - sizeof(vm_backing_t)) {
@@ -23,8 +32,7 @@ vm_backing_t* vm_backing_create(const void* bytes, size_t length) {
   }
   vm_backing_t* backing = kmalloc(sizeof(*backing) + length);
   if(backing != NULL) {
-    backing->refs = 1;
-    backing->length = length;
+    *backing = (vm_backing_t){.refs=1, .length=length};
     memcpy(backing->bytes, bytes, length);
   }
   return backing;
@@ -54,8 +62,7 @@ vm_backing_t* vm_backing_from_file(file_t* file, size_t offset, size_t length,
   if(bytes > SIZE_MAX - sizeof(vm_backing_t)) { return NULL; }
   vm_backing_t* backing = kmalloc(sizeof(*backing) + bytes);
   if(backing == NULL) { *error = ENOMEM; return NULL; }
-  backing->refs = 1;
-  backing->length = bytes;
+  *backing = (vm_backing_t){.refs=1, .length=bytes};
   size_t done = 0;
   while(done < bytes) {
     int64_t got = file->ops->read_at(file, backing->bytes + done, bytes - done, offset + done);
@@ -79,6 +86,7 @@ void vm_backing_ref(vm_backing_t* backing) {
 
 void vm_backing_unref(vm_backing_t* backing) {
   if(backing != NULL && __atomic_fetch_sub(&backing->refs, 1, __ATOMIC_ACQ_REL) == 1) {
+    if(backing->owned_pages) { pmm_free_pages(backing->owned_phys, backing->owned_pages); }
     kfree(backing);
   }
 }

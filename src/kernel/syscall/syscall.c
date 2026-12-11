@@ -1275,6 +1275,26 @@ static uint64_t syscall_lseek_handler(syscall_frame_t* frame) {
   return frame->rax;
 }
 
+static int64_t map_device_result(const file_mmap_result_t* result, void* hint, size_t length, int prot) {
+  if(!result->length || (result->phys_addr & (PAGE_SIZE - 1))) { return -EINVAL; }
+  if((prot & PROT_WRITE) && !result->writable) { return -EACCES; }
+  if(length > result->length) { length = result->length; }
+  if(!length || length > SIZE_MAX - (PAGE_SIZE - 1)) { return -EINVAL; }
+  size_t aligned_len = page_align_up_size(length);
+  virt_addr_t base;
+  bool used_hint;
+  if(!mmap_select_base(hint, aligned_len, &base, &used_hint)) { return -ENOMEM; }
+  proc_info_p owner = proc_group(current);
+  if(!vm_map_physical(owner, base, result->phys_addr, aligned_len, prot_to_region_flags(prot), result->backing)) {
+    return -ENOMEM;
+  }
+  if(!used_hint) {
+    virt_addr_t next = base + aligned_len;
+    owner->mmap_next = next < owner->mmap_limit ? next : owner->mmap_base;
+  }
+  return base;
+}
+
 static uint64_t syscall_mmap_handler(syscall_frame_t* frame) {
   void* addr = (void*)frame->rdi;
   size_t length = (size_t)frame->rsi;
@@ -1350,76 +1370,15 @@ static uint64_t syscall_mmap_handler(syscall_frame_t* frame) {
     .flags = flags,
   };
 
-  file_mmap_result_t result;
-  int rc = file_mmap(file, &request, &result);
+  file_mmap_result_t result = {0};
+  int64_t rc = file_mmap(file, &request, &result);
   file_unref(file);
-  if(rc < 0) {
-    if(current) {
-      current->err_no = -rc;
-    }
-    frame->rax = (uint64_t)rc;
-    return frame->rax;
+  if(rc == 0) {
+    rc = map_device_result(&result, addr, length, prot);
+    vm_backing_unref(result.backing);
   }
-
-  if(result.length == 0) {
-    if(current) {
-      current->err_no = EINVAL;
-    }
-    frame->rax = (uint64_t)(-EINVAL);
-    return frame->rax;
-  }
-
-  if((result.phys_addr & (PAGE_SIZE - 1)) != 0) {
-    if(current) {
-      current->err_no = EINVAL;
-    }
-    frame->rax = (uint64_t)(-EINVAL);
-    return frame->rax;
-  }
-
-  if((prot & PROT_WRITE) && !result.writable) {
-    if(current) {
-      current->err_no = EACCES;
-    }
-    frame->rax = (uint64_t)(-EACCES);
-    return frame->rax;
-  }
-
-  size_t map_length = result.length;
-  if(length != 0 && map_length > length) {
-    map_length = length;
-  }
-  size_t aligned_len = page_align_up_size(map_length);
-
-  virt_addr_t base;
-  bool used_hint;
-  if(!mmap_select_base(addr, aligned_len, &base, &used_hint)) {
-    if(current) {
-      current->err_no = ENOMEM;
-    }
-    frame->rax = (uint64_t)(-ENOMEM);
-    return frame->rax;
-  }
-
-  uint32_t region_flags = prot_to_region_flags(prot);
-  if(!vm_map_physical(proc_group(current), base, result.phys_addr, aligned_len, region_flags)) {
-    if(current) {
-      current->err_no = ENOMEM;
-    }
-    frame->rax = (uint64_t)(-ENOMEM);
-    return frame->rax;
-  }
-
-  if(!used_hint) {
-    virt_addr_t next = page_align_up_addr(base + aligned_len);
-    if(next > proc_group(current)->mmap_next) {
-      proc_group(current)->mmap_next = next < proc_group(current)->mmap_limit ? next : proc_group(current)->mmap_base;
-    }
-  }
-
-  current->err_no = 0;
-  frame->rax = (uint64_t)base;
-  return frame->rax;
+  current->err_no = rc < 0 ? (int)-rc : 0;
+  return (frame->rax = (uint64_t)rc);
 }
 
 static uint64_t syscall_munmap_handler(syscall_frame_t* frame) {

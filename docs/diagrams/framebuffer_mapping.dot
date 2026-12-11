@@ -1,0 +1,19 @@
+digraph framebuffer_mapping {
+    rankdir=LR;
+    graph [label="Framebuffer mapping lifetime", labelloc=t, fontname="Helvetica"];
+    node [shape=box, style=rounded, fontname="Helvetica"];
+    edge [fontname="Helvetica", fontsize=10];
+    driver [label="Display driver"];
+    mapping [label="Parent mapping"];
+    backing [label="Software backbuffer\nreference count"];
+    ram [label="Backbuffer RAM"];
+    display [label="Hardware display memory"];
+    child [label="Forked child's private copy"];
+    private_ram [label="Child's RAM"];
+    driver -> backing [label="holds until mode change"];
+    mapping -> backing [label="pins until unmap or exit"];
+    backing -> ram [label="frees on last reference"];
+    mapping -> display [label="maps directly in hardware mode"];
+    mapping -> child [style=dashed, label="fork copies pixels"];
+    child -> private_ram [label="owns"];
+}

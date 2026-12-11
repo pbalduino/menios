@@ -328,7 +328,8 @@ bool vm_map_physical(proc_info_p proc,
                      virt_addr_t base,
                      phys_addr_t phys,
                      size_t length,
-                     uint32_t flags) {
+                     uint32_t flags, vm_backing_t* backing) {
+  (void)backing;
   (void)proc;
   (void)base;
   (void)phys;

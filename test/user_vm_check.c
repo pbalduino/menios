@@ -7,6 +7,8 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/ioctl.h>
+#include <menios/fb.h>
 #include <sys/wait.h>
 #include <signal.h>
 #include <time.h>
@@ -302,6 +304,20 @@ static int file_buffer_permissions(void) {
   return ok;
 }
 
+static int framebuffer_map_cycle(void) {
+  int fd = open("/dev/fb0", O_RDWR);
+  if(fd < 0) { return 0; }
+  if(ioctl(fd, MENIOS_FB_IOCTL_ACQUIRE, NULL) < 0) { close(fd); return 0; }
+  void* pixels = mmap(NULL, PAGE, PROT_READ, MAP_SHARED, fd, 0);
+  int released = ioctl(fd, MENIOS_FB_IOCTL_RELEASE, NULL);
+  close(fd);
+  if(pixels == MAP_FAILED) { return 0; }
+  pid_t child = fork();
+  if(child == 0) { _exit(0); }
+  int ok = wait_code(child, 0);
+  return munmap(pixels, PAGE) == 0 && released == 0 && ok;
+}
+
 int user_random_check(const char* mode);
 
 int main(int argc, char** argv) {
@@ -310,6 +326,7 @@ int main(int argc, char** argv) {
   printf("VM_CPUS online=%d\n", online);
   check(online > 0, "cpu-activity-snapshot");
   check(file_buffer_permissions(), "file-buffer-permissions");
+  check(framebuffer_map_cycle(), "framebuffer-map-lifetime");
   check(user_cpu_check(online), "user-cpu-migration");
   check(shared_remap_check(), "user-shared-remap");
   check(extended_clocks(), "extended-clocks");

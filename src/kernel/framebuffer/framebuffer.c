@@ -1,4 +1,6 @@
 #include <stddef.h>
+#include <errno.h>
+#include <kernel/vm_region.h>
 
 #include <boot/limine.h>
 
@@ -71,7 +73,7 @@ static size_t framebuffer_buffer_size = 0;
 static size_t framebuffer_buffer_size_aligned = 0;
 static phys_addr_t framebuffer_backbuffer_phys = PHYS_ADDR_INVALID;
 static void* framebuffer_backbuffer_virt = NULL;
-static size_t framebuffer_backbuffer_pages = 0;
+static vm_backing_t* framebuffer_backing;
 static uint64_t framebuffer_view_width = 0;
 static uint64_t framebuffer_view_height = 0;
 static size_t framebuffer_view_pitch = 0;
@@ -105,15 +107,6 @@ static bool csi_private_sequence;
 
 static void clear_line_segment(uint64_t row, uint32_t start_col, uint32_t end_col, const ansi_style_t* style);
 static void render_viewport(void);
-static void fb_release_backbuffer(void) {
-  if(framebuffer_backbuffer_phys != PHYS_ADDR_INVALID && framebuffer_backbuffer_pages > 0) {
-    pmm_free_pages(framebuffer_backbuffer_phys, framebuffer_backbuffer_pages);
-  }
-  framebuffer_backbuffer_phys = PHYS_ADDR_INVALID;
-  framebuffer_backbuffer_virt = NULL;
-  framebuffer_backbuffer_pages = 0;
-}
-
 static void fb_console_set_enabled(bool enable) {
   framebuffer_console_enabled = enable;
 }
@@ -381,7 +374,7 @@ void framebuffer_initialize(void) {
   framebuffer_buffer_size_aligned = 0;
   framebuffer_backbuffer_phys = PHYS_ADDR_INVALID;
   framebuffer_backbuffer_virt = NULL;
-  framebuffer_backbuffer_pages = 0;
+  framebuffer_backing = NULL;
 
   if(!fb_set_mode(framebuffer->width, framebuffer->height, framebuffer->bpp)) {
     framebuffer_view_width = framebuffer->width;
@@ -915,11 +908,24 @@ phys_addr_t fb_physical_address(void) {
   return framebuffer_phys;
 }
 
-phys_addr_t fb_backbuffer_physical(void) {
-  if(!fb_backbuffer_available()) {
-    return PHYS_ADDR_INVALID;
+int fb_pin_mapping(uint32_t pid, size_t length, file_mmap_result_t* result) {
+  uint64_t irq = interrupts_save_disable();
+  int rc = 0;
+  if(fb_has_owner() && !fb_is_owner(pid)) {
+    rc = -EPERM;
+  } else if(!framebuffer || !framebuffer_buffer_size) {
+    rc = -ENODEV;
+  } else {
+    phys_addr_t phys = framebuffer_backing ? framebuffer_backbuffer_phys : framebuffer_phys;
+    if(!phys || phys == PHYS_ADDR_INVALID) { rc = -ENODEV; }
+    else {
+      size_t span = length < framebuffer_buffer_size ? length : framebuffer_buffer_size;
+      vm_backing_ref(framebuffer_backing);
+      *result = (file_mmap_result_t){.phys_addr=phys, .length=span, .writable=true, .backing=framebuffer_backing};
+    }
   }
-  return framebuffer_backbuffer_phys;
+  interrupts_restore(irq);
+  return rc;
 }
 
 void* fb_backbuffer_virtual(void) {
@@ -929,7 +935,7 @@ void* fb_backbuffer_virtual(void) {
 bool fb_backbuffer_available(void) {
   return framebuffer_backbuffer_phys != PHYS_ADDR_INVALID &&
          framebuffer_backbuffer_virt != NULL &&
-         framebuffer_backbuffer_pages > 0;
+         framebuffer_backing != NULL;
 }
 
 size_t fb_buffer_size(void) {
@@ -937,20 +943,26 @@ size_t fb_buffer_size(void) {
 }
 
 void fb_flush_backbuffer(void) {
+  uint64_t irq = interrupts_save_disable();
   if(!fb_backbuffer_available() || framebuffer == NULL) {
+    interrupts_restore(irq);
     return;
   }
 
   uint8_t* dest = (uint8_t*)framebuffer->address;
   const uint8_t* src = (const uint8_t*)framebuffer_backbuffer_virt;
   size_t hw_pitch = framebuffer->pitch;
-  size_t copy_pitch = framebuffer_view_pitch;
+  size_t src_pitch = framebuffer_view_pitch;
+  size_t copy_pitch = src_pitch;
   uint64_t view_height = framebuffer_view_height;
+  vm_backing_t* backing = framebuffer_backing;
+  vm_backing_ref(backing);
+  interrupts_restore(irq);
   if(copy_pitch > hw_pitch) {
     copy_pitch = hw_pitch;
   }
   for(uint64_t y = 0; y < view_height; y++) {
-    memcpy(dest + y * hw_pitch, src + y * framebuffer_view_pitch, copy_pitch);
+    memcpy(dest + y * hw_pitch, src + y * src_pitch, copy_pitch);
     if(copy_pitch < hw_pitch) {
       memset(dest + y * hw_pitch + copy_pitch, 0, hw_pitch - copy_pitch);
     }
@@ -958,6 +970,7 @@ void fb_flush_backbuffer(void) {
   for(uint64_t y = view_height; y < framebuffer->height; y++) {
     memset(dest + y * hw_pitch, 0, hw_pitch);
   }
+  vm_backing_unref(backing);
 }
 
 bool fb_set_mode(uint64_t width, uint64_t height, uint16_t bpp) {
@@ -1011,21 +1024,28 @@ bool fb_set_mode(uint64_t width, uint64_t height, uint16_t bpp) {
     }
   }
 
+  vm_backing_t* new_backing = NULL;
   if(new_phys != PHYS_ADDR_INVALID) {
-    fb_release_backbuffer();
-    framebuffer_backbuffer_phys = new_phys;
-    framebuffer_backbuffer_pages = new_pages;
-    framebuffer_backbuffer_virt = new_virt;
-  } else {
-    fb_release_backbuffer();
+    new_backing = vm_backing_take_pages(new_phys, new_pages);
+    if(!new_backing) {
+      pmm_free_pages(new_phys, new_pages);
+      new_phys = PHYS_ADDR_INVALID;
+      new_virt = NULL;
+    }
   }
-
+  uint64_t irq = interrupts_save_disable();
+  vm_backing_t* old_backing = framebuffer_backing;
+  framebuffer_backing = new_backing;
+  framebuffer_backbuffer_phys = new_phys;
+  framebuffer_backbuffer_virt = new_virt;
   framebuffer_view_width = width;
   framebuffer_view_height = height;
   framebuffer_view_pitch = new_pitch;
   framebuffer_buffer_size = new_size;
   framebuffer_buffer_size_aligned = new_size_aligned;
   fb_console_set_enabled(same_as_boot);
+  interrupts_restore(irq);
+  vm_backing_unref(old_backing);
 
   return true;
 }

@@ -18,6 +18,8 @@ static bool used[MAX_FRAMES];
 static struct mapping { phys_addr_t root, phys; virt_addr_t addr; bool write, user, exec; } maps[MAX_MAPS];
 static unsigned heap_allocations, frame_allocations, frame_frees;
 static bool fail_alloc;
+static virt_addr_t fail_map_at;
+static bool expect_private_device_copy;
 
 void* kmalloc(size_t size) { void* p = malloc(size); if(p) { heap_allocations++; } return p; }
 void kfree(void* p) { if(p) { heap_allocations--; } free(p); }
@@ -60,6 +62,7 @@ bool pmm_get_mapping(phys_addr_t root, virt_addr_t addr, phys_addr_t* out, bool*
   return true;
 }
 bool pmm_map_page_in_root(phys_addr_t root, virt_addr_t addr, phys_addr_t phys, bool write, bool user) {
+  if(addr == fail_map_at) { return false; }
   TEST_ASSERT_NULL(find(root, addr));
   for(size_t i = 0; i < MAX_MAPS; i++) {
     if(!maps[i].root) {
@@ -90,6 +93,7 @@ bool pmm_remove_mapping_in_root(phys_addr_t root, virt_addr_t addr) {
 
 bool proc_register_user_segment(proc_info_p proc, phys_addr_t phys, size_t count) {
   (void)proc; (void)phys; (void)count;
+  if(expect_private_device_copy && proc == &child && count == 1) { return true; }
   TEST_FAIL_MESSAGE("Lazy mappings must not depend on the legacy segment registry"); return false;
 }
 void proc_unregister_user_segment(proc_info_p proc, phys_addr_t phys, size_t count) {
@@ -105,6 +109,7 @@ void setUp(void) {
   memset(maps, 0, sizeof(maps)); memset(used, 0, sizeof(used));
   parent.address_space_root = 0x100000; child.address_space_root = 0x200000;
   parent.user_mode = true; parent.mmap_base = 0x40000000; parent.mmap_limit = 0x80000000;
+  fail_map_at = 0; expect_private_device_copy = false;
   current = &parent; fail_alloc = false; heap_allocations = frame_allocations = frame_frees = 0;
 }
 static void clear(proc_info_p p) {
@@ -292,8 +297,40 @@ static void test_detaching_shared_mapping_preserves_other_attachment(void) {
   pmm_free_pages(frame, 1);
 }
 
+static void test_device_mapping_lifetime(void) {
+  phys_addr_t device = pmm_alloc_pages(1);
+  vm_backing_t* owner = vm_backing_take_pages(device, 1);
+  TEST_ASSERT_NOT_NULL(owner);
+  TEST_ASSERT_TRUE(vm_map_physical(&parent, BASE, device, PAGE_SIZE, VM_REGION_FLAG_USER | VM_REGION_FLAG_READ, owner));
+  vm_backing_unref(owner); // Mode switch releases the driver's own reference.
+  TEST_ASSERT_EQUAL_UINT(0, frame_frees);
+  expect_private_device_copy = true;
+  TEST_ASSERT_TRUE(vm_clone(&child, &parent));
+  struct mapping* copy = find(child.address_space_root, BASE);
+  TEST_ASSERT_NOT_NULL(copy);
+  TEST_ASSERT_TRUE(copy->phys != device);
+  TEST_ASSERT_EQUAL_MEMORY(frames[device / PAGE_SIZE - 1], frames[copy->phys / PAGE_SIZE - 1], PAGE_SIZE);
+  TEST_ASSERT_EQUAL_INT(0, kmunmap((void*)BASE, PAGE_SIZE));
+  TEST_ASSERT_EQUAL_UINT(1, frame_frees);
+  clear(&child);
+  TEST_ASSERT_EQUAL_UINT(2, frame_frees);
+}
+
+static void test_device_rollback_and_exit_only_detach_unowned_frames(void) {
+  const phys_addr_t device = 0x200000;
+  fail_map_at = BASE + PAGE_SIZE;
+  TEST_ASSERT_FALSE(vm_map_physical(&parent, BASE, device, 2*PAGE_SIZE, VM_REGION_FLAG_USER, NULL));
+  TEST_ASSERT_NULL(find(parent.address_space_root, BASE));
+  TEST_ASSERT_EQUAL_UINT(0, parent.vm_region_count);
+  TEST_ASSERT_TRUE(vm_map_physical(&parent, BASE, device, PAGE_SIZE, VM_REGION_FLAG_USER, NULL));
+  clear(&parent);
+  TEST_ASSERT_EQUAL_UINT(0, frame_frees);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_device_mapping_lifetime);
+  RUN_TEST(test_device_rollback_and_exit_only_detach_unowned_frames);
   RUN_TEST(test_reserve_sparse_clone_and_free_committed_pages_only);
   RUN_TEST(test_detaching_shared_mapping_preserves_other_attachment);
   RUN_TEST(test_snapshot_survives_parent_unmap_and_clones_untouched_pages);

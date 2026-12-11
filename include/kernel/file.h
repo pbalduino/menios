@@ -24,6 +24,7 @@ typedef struct file_mmap_result_t {
   phys_addr_t phys_addr;
   size_t      length;
   bool        writable;
+  struct vm_backing* backing; // Retained on success, NULL for permanent device memory.
 } file_mmap_result_t;
 
 typedef struct file_ops_t {

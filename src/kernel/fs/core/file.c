@@ -921,16 +921,6 @@ static int generic_char_stat(file_t* file, struct stat* out_stat) {
   return 0;
 }
 
-static size_t align_up_size(size_t value) {
-  if(value == 0) {
-    return PAGE_SIZE;
-  }
-  size_t remainder = value % PAGE_SIZE;
-  if(remainder == 0) {
-    return value;
-  }
-  return value + (PAGE_SIZE - remainder);
-}
 
 static int framebuffer_ioctl_impl(file_t* file, unsigned long request, void* argp) {
   (void)file;
@@ -1073,45 +1063,8 @@ static int framebuffer_mmap_impl(file_t* file,
     return -EINVAL;
   }
 
-  uint32_t pid = current ? current->pid : (uint32_t)-1;
-  if(fb_has_owner() && !fb_is_owner(pid)) {
-    return -EPERM;
-  }
-
-  framebuffer_geometry_t geo;
-  fb_get_geometry(&geo);
-  if(geo.width == 0 || geo.height == 0 || geo.pitch == 0) {
-    return -ENODEV;
-  }
-
-  size_t fb_size = fb_buffer_size();
-  if(fb_size == 0) {
-    fb_size = geo.pitch * geo.height;
-  }
-  size_t fb_size_aligned = align_up_size(fb_size);
-
-  if(request->length == 0) {
-    return -EINVAL;
-  }
-  size_t map_length = request->length;
-  if(map_length > fb_size) {
-    map_length = fb_size;
-  }
-  size_t aligned_length = align_up_size(map_length);
-  if(aligned_length > fb_size_aligned) {
-    aligned_length = fb_size_aligned;
-  }
-
-  phys_addr_t phys = fb_backbuffer_available() ? fb_backbuffer_physical()
-                                               : fb_physical_address();
-  if(phys == PHYS_ADDR_INVALID || phys == 0) {
-    return -ENODEV;
-  }
-
-  result->phys_addr = phys;
-  result->length = aligned_length;
-  result->writable = true;
-  return 0;
+  if(!request->length) { return -EINVAL; }
+  return fb_pin_mapping(current ? current->pid : (uint32_t)-1, request->length, result);
 }
 
 static const file_ops_t serial_file_ops = {
