@@ -1,5 +1,6 @@
 #include "runqueue.h"
 #include <kernel/percpu.h>
+#include <kernel/smp.h>
 #include <kernel/console.h>
 #include <kernel/futex.h>
 #include <kernel/framebuffer.h>
@@ -718,6 +719,9 @@ cpu_state_p proc_switch(cpu_state_p frame) {
 
   current->state = PROC_STATE_RUNNING;
   current->dispatch_count++;
+#ifdef MENIOS_KERNEL
+  __atomic_add_fetch(&smp_cpu_at(0)->dispatches, 1, __ATOMIC_RELAXED);
+#endif
   current->time_slice_remaining_us = current->quantum_us;
   current->last_dispatch_us = now;
 

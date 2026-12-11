@@ -252,7 +252,24 @@ static int extended_clocks(void) {
          cpu_ns(CLOCK_PROCESS_CPUTIME_ID) >= process + 3000000;
 }
 
+static int online_cpu_count(void) {
+  FILE* cpus = fopen("/proc/cpus", "r");
+  if(!cpus) { return -1; }
+  char line[192];
+  int count = 0;
+  if(fgets(line, sizeof(line), cpus) && strstr(line, "callbacks dispatches steals")) {
+    while(fgets(line, sizeof(line), cpus)) {
+      if(strstr(line, " online ")) { ++count; }
+    }
+  }
+  fclose(cpus);
+  return count;
+}
+
 int main(void) {
+  int online = online_cpu_count();
+  printf("VM_CPUS online=%d\n", online);
+  check(online > 0, "cpu-activity-snapshot");
   check(extended_clocks(), "extended-clocks");
   check(stack_probe(), "sparse-stack-growth");
   pid_t overflow = fork();

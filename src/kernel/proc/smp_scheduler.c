@@ -86,12 +86,16 @@ bool smp_schedule_one(void) {
   }
   proc_info_p task = take_task(cpu, false);
   for(size_t i = 1; !task && i < smp_cpu_count(); ++i) {
-    if(i != cpu && online(i)) { task = take_task(i, true); }
+    if(i != cpu && online(i)) {
+      task = take_task(i, true);
+      if(task) { __atomic_add_fetch(&smp_cpu_at(cpu)->steals, 1, __ATOMIC_RELAXED); }
+    }
   }
   set_ticks(local, task || local->sleepers);
   if(!task) { return false; }
   task->state = PROC_STATE_RUNNING;
   ++task->dispatch_count;
+  __atomic_add_fetch(&smp_cpu_at(cpu)->dispatches, 1, __ATOMIC_RELAXED);
   current = task;
   uint64_t start = read_tsc();
   context_switch(&local->dispatcher_rsp, task->kernel_rsp);

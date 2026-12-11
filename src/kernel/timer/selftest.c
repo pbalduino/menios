@@ -153,6 +153,56 @@ static void smp_test_tlb(void) {
   serial_printf("SMP tlb cpus=%zu status=%s\n", count, passed ? "PASS" : "FAIL");
 }
 
+struct bench_worker {
+  struct smp_call call;
+  uint64_t seed, result, expected;
+};
+
+static void bench_compute(void* argument) {
+  struct bench_worker* worker = argument;
+  uint64_t x = worker->seed;
+  for(unsigned i = 0; i < 65536; ++i) {
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+  }
+  worker->result = x;
+}
+
+static void smp_benchmark(void) {
+  size_t count = smp_cpu_count();
+  struct percpu* workers = percpu_alloc(sizeof(struct bench_worker), 64);
+  if(!workers) { return; }
+  uint64_t start = read_tsc();
+  for(size_t i = 0; i < count; ++i) {
+    struct bench_worker* w = percpu_at(workers, i);
+    w->seed = i + 1;
+    bench_compute(w);
+    w->expected = w->result;
+    w->result = 0;
+  }
+  uint64_t serial = read_tsc() - start;
+  start = read_tsc();
+  bool ok = true;
+  for(size_t i = 1; i < count; ++i) {
+    struct bench_worker* w = percpu_at(workers, i);
+    if(smp_call_submit(i, &w->call, bench_compute, w)) { ok = false; }
+  }
+  bench_compute(percpu_at(workers, 0));
+  for(size_t i = 0; i < count; ++i) {
+    struct bench_worker* w = percpu_at(workers, i);
+    while(!smp_call_done(&w->call)) {
+      if(read_tsc() - start > 3 * tsc_frequency_hz()) { panic("benchmark stalled on CPU %zu", i); }
+      asm volatile("pause");
+    }
+    if(w->expected != w->result) { ok = false; }
+  }
+  uint64_t parallel = read_tsc() - start;
+  serial_printf("SMP bench cpus=%zu serial_ticks=%lu parallel_ticks=%lu status=%s\n",
+                count, serial, parallel, ok ? "PASS" : "FAIL");
+  percpu_free(workers);
+}
+
 static void smp_test_calls(void) {
   struct percpu* probes = percpu_alloc(sizeof(struct smp_probe), 64);
   if(!probes) { serial_log("SMP selftest allocation failed"); return; }
@@ -197,6 +247,7 @@ void timer_selftest_start(void) {
   smp_test_calls();
   smp_test_tlb();
   smp_test_irq_affinity();
+  smp_benchmark();
   smp_thread_selftest_start();
   if(kthread_create(&owner,"timer-owner",hold_mutex,NULL)) {
     serial_printf("TIMER_MUTEX failed to start owner\n");

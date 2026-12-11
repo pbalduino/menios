@@ -73,3 +73,18 @@ lifetime. Lower-half mappings currently execute exclusively on the BSP.
 
 The native regression primes the same kernel virtual address on every CPU,
 remaps it to a second frame with different contents and checks every CPU again.
+
+### CPU activity and performance
+
+Read `/proc/cpus` for a snapshot of each logical CPU, its hardware APIC ID,
+online state, received wake IPIs, completed callbacks, dispatch count and
+successful work steals. Boot failures remain visible as offline or failed
+CPUs. The native VM regression opens the file from user space and compares
+the online count with QEMU's configured CPU count.
+
+The SMP runner also compares sequential and concurrent execution of the
+same per-CPU integer workload. It checks each result against its sequential
+reference and prints the ratio of elapsed guest TSC ticks. An example QEMU
+run measured 0.98×, 1.73×, 3.14×, 3.90× and 4.57× at 1, 2, 4, 8 and 16
+vCPUs. Host scheduling affects the ratios. The test asserts correct results
+and reports timings for comparison across runs.

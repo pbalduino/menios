@@ -37,6 +37,9 @@ def check(image, count, out, calls):
         ipis = re.findall(r'SMP ipi cpu=(\d+) received=(\d+)', log)
         assert {cpu for cpu, n in ipis if int(n) == 1} == {r[0] for r in rows[1:]}, ipis
         if calls:
+            bench = re.search(rf'SMP bench cpus={count} serial_ticks=(\d+) parallel_ticks=(\d+) status=PASS', log)
+            assert bench and all(int(t) > 0 for t in bench.groups()), serial
+            print(f'{count} vCPU(s), serial/parallel guest ticks: {int(bench[1])/int(bench[2]):.2f}x')
             assert f'SMP tlb cpus={count} status=PASS' in log, serial
             if count > 1:
                 assert f'SMP rtc target={count-1} observed={count-1} status=PASS' in log, serial

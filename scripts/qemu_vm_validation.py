@@ -119,6 +119,8 @@ def main():
                     qmp('human-monitor-command', {'command-line': 'sendkey ' + key + ' 40'})
                     time.sleep(.09)
                 text = wait_for(r'VM_CHECK (?:PASS|FAIL) failures=\d+')
+                if f'VM_CPUS online={args.cpus}\n' not in text:
+                    raise AssertionError('Unexpected online CPU count in /proc/cpus')
                 cases = re.findall(r'VM_CASE (PASS|FAIL) ([a-z0-9-]+)', text)
                 for result, name in cases:
                     print(result, name, flush=True)

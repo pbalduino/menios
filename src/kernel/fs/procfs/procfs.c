@@ -12,6 +12,7 @@
 #include <kernel/fs/devfs/devfs.h>
 #include <kernel/heap.h>
 #include <kernel/pmm.h>
+#include <kernel/smp.h>
 #include <kernel/netdev.h>
 #include <kernel/tsc.h>
 #include <kernel/fs/vfs/vfs.h>
@@ -39,6 +40,7 @@ static bool procfs_generate_netdev(char** out_buffer, size_t* out_size);
 
 static bool procfs_generate_meminfo(char** out_buffer, size_t* out_size);
 static bool procfs_generate_devices(char** out_buffer, size_t* out_size);
+static bool procfs_generate_cpus(char** out_buffer, size_t* out_size);
 static bool procfs_generate_heapinfo(char** out_buffer, size_t* out_size);
 static bool procfs_generate_heap_profile(char** out_buffer, size_t* out_size);
 
@@ -47,6 +49,7 @@ static const procfs_entry_t procfs_entries[] = {
   { "heapinfo", procfs_generate_heapinfo },
   { "heap_profile", procfs_generate_heap_profile },
   { "devices", procfs_generate_devices },
+  { "cpus", procfs_generate_cpus },
   { "netdev", procfs_generate_netdev },
 };
 
@@ -483,6 +486,32 @@ static bool procfs_append(char* buffer, size_t capacity, size_t* used, const cha
   *used += (size_t)written;
   return true;
 }
+
+static bool procfs_generate_cpus(char** out_buffer, size_t* out_size) {
+  static const char* const states[] = {"offline", "starting", "online", "failed"};
+  size_t count = smp_cpu_count();
+  if(count > (SIZE_MAX - 64) / 160) { return false; }
+  size_t capacity = 64 + count * 160;
+  char* buffer = kmalloc(capacity);
+  if(!buffer) { return false; }
+  size_t used = 0;
+  bool ok = procfs_append(buffer, capacity, &used, "cpu apic state ipis callbacks dispatches steals\n");
+  for(size_t i = 0; ok && i < count; ++i) {
+    struct smp_cpu* cpu = smp_cpu_at(i);
+    enum cpu_state state = __atomic_load_n(&cpu->state, __ATOMIC_ACQUIRE);
+    ok = procfs_append(buffer, capacity, &used, "%zu %u %s %lu %lu %lu %lu\n",
+                       i, cpu->apic_id, states[state],
+                       __atomic_load_n(&cpu->ipi_count, __ATOMIC_RELAXED),
+                       __atomic_load_n(&cpu->calls_completed, __ATOMIC_RELAXED),
+                       __atomic_load_n(&cpu->dispatches, __ATOMIC_RELAXED),
+                       __atomic_load_n(&cpu->steals, __ATOMIC_RELAXED));
+  }
+  if(!ok) { kfree(buffer); return false; }
+  *out_buffer = buffer;
+  *out_size = used;
+  return true;
+}
+
 
 static bool procfs_generate_netdev(char** out_buffer, size_t* out_size) {
   const size_t capacity = 4096;

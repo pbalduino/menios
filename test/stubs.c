@@ -1,3 +1,4 @@
+#include <kernel/smp.h>
 #include <kernel/heap.h>
 #include <kernel/condvar.h>
 #include <kernel/file.h>
@@ -935,3 +936,9 @@ uint64_t epoll_syscall(syscall_frame_t* frame) { return (frame->rax = -ENOSYS); 
 uint64_t poll_syscall(syscall_frame_t* frame) { return (frame->rax = -ENOSYS); }
 
 __attribute__((weak)) void lapic_timer_deadline_us(uint64_t delay_us) { (void)delay_us; }
+
+size_t smp_cpu_count(void) { return 1; }
+struct smp_cpu* smp_cpu_at(size_t index) {
+  static struct smp_cpu bsp = {.state = CPU_ONLINE};
+  return index == 0 ? &bsp : NULL;
+}

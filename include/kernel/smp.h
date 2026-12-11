@@ -20,6 +20,8 @@ struct smp_cpu {
   struct smp_call* call_head;
   struct smp_call* call_tail;
   uint64_t calls_completed;
+  uint64_t dispatches;
+  uint64_t steals;
 };
 
 void smp_start_aps(void);
