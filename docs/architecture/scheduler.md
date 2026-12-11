@@ -154,7 +154,7 @@ return frame to the libc cleanup routine.
 
 `make check-vm` runs the pthread lifecycle regression inside the guest.
 `make test-scheduler` checks task-table capacity and process-scoped TID lookup.
-The scheduler currently runs on one CPU. Exec prepares the new image and
+User pthreads can run on APs. Exec on the BSP prepares the new image and
 argument stack before asking sibling tasks to unwind. A worker that calls exec
 becomes the new leader and preserves the process PID and parent/child links.
 
@@ -175,10 +175,9 @@ or withdrawal must unlink the node and withdraw its donation before its stack
 can unwind. A spurious scheduler wake alone does not confer ownership.
 
 This design applies to locks with one identifiable owner. Condition variables
-and semaphores retain their predicate and counting semantics. SMP bring-up
-requires a cross-CPU lock for the dependency graph and ready queues plus a
-remote reschedule mechanism. Disabling local interrupts serializes the graph
-on the current single-CPU scheduler.
+and semaphores retain their predicate and counting semantics. The BSP owns the donation graph. A remote
+owner changes priority under its AP queue lock and receives a reschedule IPI.
+See [kernel mutexes across CPUs](synchronization.md#kernel-mutexes-across-cpus).
 
 `kmutex_lock_timeout` takes relative milliseconds. A zero timeout still
 tries an immediate acquisition. Timed waiters use the scheduler sleep queue.

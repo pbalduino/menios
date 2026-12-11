@@ -50,7 +50,7 @@ digraph Issues {
     issue52 [label="#52  closed\nImplement syscall dispatcher and\nentry path", fillcolor="#d7eddf"];
     issue53 [label="#53  closed\nUpdate README to reflect Limine\nbootloader v10", fillcolor="#d7eddf"];
     issue54 [label="#54  closed\nEvolve mosh shell to be the\ndefault userland shell for meniOS", fillcolor="#d7eddf"];
-    issue55 [label="#55  open\nDesign formal per-process virtual\nmemory layout system", fillcolor="#fff0c5"];
+    issue55 [label="#55  closed\nDesign formal per-process virtual\nmemory layout system", fillcolor="#d7eddf"];
     issue56 [label="#56  closed\nImplement lazy allocation with\nguard pages and on-demand paging", fillcolor="#d7eddf"];
     issue57 [label="#57  closed\nBuild lightweight virtual memory\nmanager (vm_map/vm_unmap/vm_clone)", fillcolor="#d7eddf"];
     issue58 [label="#58  closed\nIntegrate VM manager with loader\nand scheduler", fillcolor="#d7eddf"];
@@ -441,6 +441,7 @@ digraph Issues {
     issue462 [label="#462  closed\nExtend poll readiness to console,\nTTY and raw devices", fillcolor="#d7eddf"];
     issue463 [label="#463  closed\nFix timing-dependent netctl TCP\nregression for a relay with closed\nstdout", fillcolor="#d7eddf"];
     issue464 [label="#464  closed\nRefresh documentation after SMP\nintegration and clarify kernel\npriorities", fillcolor="#d7eddf"];
+    issue465 [label="#465  open\nSecurity audit: ring-0 escalation\nvia sigreturn, kernel R/W via\nread/write, framebuffer frames\nfreed to PMM", fillcolor="#fff0c5"];
 
     issue6 -> issue99;
     issue28 -> issue55;

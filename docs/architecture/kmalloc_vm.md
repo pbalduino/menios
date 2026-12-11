@@ -7,7 +7,7 @@ access, but the normal heap is not a raw HHDM allocation range.
 
 ## Region Lifecycle
 
-`heap_map_region()` reserves virtual space, obtains physical pages and maps them.
+`heap_grow()` obtains physical pages, then `heap_map_region()` finds a virtual range and maps those pages.
 Region descriptors track the mapping and its ownership. Failure paths roll back
 partial allocations and mappings.
 

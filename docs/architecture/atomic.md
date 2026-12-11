@@ -66,11 +66,11 @@ Implementation notes:
    * Replace remaining ad-hoc busy-wait loops and manual `lock xchg` sequences with `atomic_exchange`/`compare_exchange`.
 
 2. **SMP & Kernel Usage**
-   * Use the barrier wrappers (`smp_mb`/`smp_rmb`/`smp_wmb`) in scheduler, IPC, and future per-CPU structures once SMP lands.
+   * Use acquire/release ordering when publishing per-CPU state and scheduling work. The [SMP ownership rules](../road/road_to_smp.md#ownership-and-lock-order) describe the locks for shared structures.
 
 3. **Testing**
    * Extend unit tests to cover failure paths (CAS failing) and ensure fences compile on all platforms we support.
-   * When SMP support is in place, add runtime stress tests to validate memory ordering.
+   * The SMP boot probes exercise concurrent counters, unique frame allocation and translation invalidation. See the [validation matrix](../road/road_to_smp.md).
 
 4. **Documentation & Examples**
    * Add cookbook examples (CAS loops, reference counting) once the primitives are used in-tree.
