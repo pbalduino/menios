@@ -581,8 +581,8 @@ sdk: docker $(SDK_LIB) $(SDK_LIB_DIR)/libpthread.a $(SDK_STARTUP) $(SDK_LINKER_S
 $(BUILD_DIR)/.timer-selftest-config: timer-selftest-config
 	@mkdir -p $(BUILD_DIR)
 	@printf '%s\n' '$(TIMER_SELFTEST)' | cmp -s - $@ || printf '%s\n' '$(TIMER_SELFTEST)' > $@
-src/kernel/proc/smp_selftest.o src/kernel/timer/selftest.o: $(BUILD_DIR)/.timer-selftest-config
-src/kernel/proc/smp_selftest.o src/kernel/timer/selftest.o: override CFLAGS += $(if $(filter 1,$(TIMER_SELFTEST)),-DMENIOS_TIMER_SELFTEST,)
+src/kernel/proc/proc.o src/kernel/timer/timer.o src/kernel/proc/smp_selftest.o src/kernel/timer/selftest.o: $(BUILD_DIR)/.timer-selftest-config
+src/kernel/proc/proc.o src/kernel/timer/timer.o src/kernel/proc/smp_selftest.o src/kernel/timer/selftest.o: override CFLAGS += $(if $(filter 1,$(TIMER_SELFTEST)),-DMENIOS_TIMER_SELFTEST,)
 
 .PHONY: net-selftest-config
 $(BUILD_DIR)/.net-selftest-config: net-selftest-config

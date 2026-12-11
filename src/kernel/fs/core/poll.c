@@ -87,7 +87,7 @@ void poll_waiter_changed(void* context) {
 // Timer interrupt, before the scheduler may switch stacks. Independent of NICs.
 void poll_tick(void) {
   uint64_t flags=interrupts_save_disable(); spinlock_lock(&poll_lock);
-  uint64_t now=ns_from_boot();
+  uint64_t now = poll_waiters ? ns_from_boot() : 0;
   for(poll_waiter_t* w=poll_waiters; w; w=w->next) {
     if(w->done) { continue; }
     if(proc_signal_has_unblocked(w->proc)) { poll_complete(w,-EINTR); }

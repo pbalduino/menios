@@ -13,26 +13,49 @@
 #include <kernel/tsc.h>
 
 static kmutex_t measured_lock;
-static kthread_t owner, waiter;
+static kthread_t owner, waiter, load;
+static volatile bool load_done;
+static volatile unsigned load_iterations;
+
+static int consume_slice(void* unused) {
+  (void)unused;
+  while(!load_done) { ++load_iterations; }
+  return 0;
+}
+
+static int measure_samples(bool loaded) {
+  unsigned within_budget = 0;
+  const char* phase = loaded ? "loaded" : "idle";
+  const char* label = loaded ? "TIMER_MUTEX_LOAD" : "TIMER_MUTEX";
+  serial_printf("%s requested_us=2000 tolerance_us=1000 samples=5\n", label);
+  for(unsigned i = 0; i < 5; ++i) {
+    unsigned before = load_iterations;
+    timer_waiter_irq_us = 0;
+    uint64_t start = ns_from_boot();
+    int result = kmutex_lock_timeout(&measured_lock, 2);
+    uint64_t end = ns_from_boot();
+    uint64_t elapsed = (end - start) / 1000;
+    uint64_t resumed = unix_time_us(), irq = timer_waiter_irq_us;
+    uint64_t due = current->sleep_until, wake = current->last_wake_us;
+    if(result == -ETIMEDOUT && elapsed >= 2000 && elapsed <= 3000) { ++within_budget; }
+    serial_printf("TIMER_SAMPLE phase=%s n=%u due=%lu irq=%lu wake=%lu resumed=%lu work=%u\n",
+                  phase, i, due, irq, wake, resumed, load_iterations - before);
+    serial_printf("%s elapsed_us=%lu result=%d\n", label, elapsed, result);
+    if(!result) { kmutex_unlock(&measured_lock); break; }
+  }
+  serial_printf("%s within_budget=%u/5 status=%s\n", label, within_budget, within_budget == 5 ? "PASS" : "FAIL");
+  return within_budget == 5 ? 0 : 1;
+}
 
 static int measure_timeout(void* unused) {
   (void)unused;
-  unsigned within_budget = 0;
-  serial_printf("TIMER_MUTEX requested_us=2000 tolerance_us=1000 samples=5\n");
-  for(unsigned i = 0; i < 5; ++i) {
-    uint64_t start = ns_from_boot();
-    int result = kmutex_lock_timeout(&measured_lock,2);
-    uint64_t elapsed = (ns_from_boot() - start) / 1000;
-    if(result == -ETIMEDOUT && elapsed >= 2000 && elapsed <= 3000) { ++within_budget; }
-    uint64_t resumed = unix_time_us();
-    uint64_t due = current->sleep_until, wake = current->last_wake_us;
-    serial_printf("TIMER_WAKE late_us=%lu resume_us=%lu\n",
-                  wake > due ? wake - due : 0, resumed > wake ? resumed - wake : 0);
-    serial_printf("TIMER_MUTEX elapsed_us=%lu result=%d\n",(unsigned long)elapsed,result);
-    if(!result) { kmutex_unlock(&measured_lock); break; }
-  }
-  serial_printf("TIMER_MUTEX within_budget=%u/5 status=%s\n",within_budget,within_budget == 5 ? "PASS" : "FAIL");
-  return within_budget == 5 ? 0 : 1;
+  int idle = measure_samples(false);
+  if(kthread_create(&load, "timer-load", consume_slice, NULL)) { return 1; }
+  int loaded = measure_samples(true);
+  load_done = true;
+  kthread_join(&load);
+  serial_log("TIMER_SAMPLE complete");
+  return idle || loaded;
 }
 
 static int hold_mutex(void* unused) {

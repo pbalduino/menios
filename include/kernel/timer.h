@@ -7,6 +7,10 @@ extern "C" {
 
 #include <types.h>
 
+#ifdef MENIOS_TIMER_SELFTEST
+extern uint64_t timer_irq_entry_us;
+extern uint64_t timer_waiter_irq_us;
+#endif
 void timer_initialize(void);
 void timer_selftest_start(void);
 void timer_eoi();

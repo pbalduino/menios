@@ -122,7 +122,15 @@ static void proc_table_remove(proc_info_p proc) {
   }
 }
 
+#ifdef MENIOS_TIMER_SELFTEST
+static uint64_t scheduling_irq_us;
+uint64_t timer_waiter_irq_us;
+#endif
+
 static void scheduler_timer_callback(void* arg) {
+#ifdef MENIOS_TIMER_SELFTEST
+  scheduling_irq_us = timer_irq_entry_us;
+#endif
   (void)proc_switch((cpu_state_p)arg);
 }
 
@@ -413,6 +421,9 @@ static void scheduler_wake_sleepers(uint64_t now) {
     proc->state = PROC_STATE_READY;
     proc->time_slice_remaining_us = proc->quantum_us;
     if(proc->waiting_on_kmutex) {
+#ifdef MENIOS_TIMER_SELFTEST
+      timer_waiter_irq_us = scheduling_irq_us;
+#endif
       // Expiry withdraws the donation even if the owner is still executing.
       proc->wait_owner = NULL;
       proc->donate_priority = false;
@@ -424,7 +435,15 @@ static void scheduler_wake_sleepers(uint64_t now) {
     proc_update_donations();
     scheduler_actions |= SCHED_ACTION_FORCE;
   }
-  if(sleep_queue_head) { lapic_timer_deadline_us(sleep_queue_head->sleep_until - now); }
+#ifdef MENIOS_TIMER_SELFTEST
+  scheduling_irq_us = 0;
+#endif
+  if(sleep_queue_head) {
+    // Donation updates and page-table IPIs can consume part of the interval.
+    uint64_t arm_time = scheduler_now_us();
+    uint64_t due = sleep_queue_head->sleep_until;
+    lapic_timer_deadline_us(due > arm_time ? due - arm_time : 0);
+  }
 }
 
 static void scheduler_check_itimers(uint64_t now) {

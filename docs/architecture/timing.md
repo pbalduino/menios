@@ -85,7 +85,7 @@ interruption. A short timeout programs the LAPIC once for the deadline and
 avoids an additional virtual interrupt just to switch off the waiting stack.
 The serial measurement includes interrupt delivery and scheduler dispatch.
 
-Each sample also logs `TIMER_WAKE late_us=... resume_us=...`. The first
+Earlier images logged `TIMER_WAKE late_us=... resume_us=...`. The first
 interval runs from the deadline to removal from the sleep queue. The second
 runs from that removal to the resumed waiter observing the clock. On a
 host-paced one-vCPU QEMU run the two intervals reached 898 µs and 402 µs
@@ -102,3 +102,40 @@ checks in each configuration. The strict timeout check produced these results.
 | PIT, host clock | 4617, 3191, 2760, 2308, 3183 | 2/5 |
 | HPET, instruction-counted | 2038, 2038, 2041, 2038, 2039 | 5/5 |
 | PIT, instruction-counted | 2042, 2043, 2045, 2043, 2043 | 5/5 |
+
+### Interrupt, wake and return under load
+
+Build with `make TIMER_SELFTEST=1 build` and run
+`python3 -B scripts/qemu_timer_validation.py`. The runner boots four q35
+guests sequentially with one vCPU, 512 MiB, no NIC and a disposable disk
+snapshot. It measures the default host-paced clock and
+`-icount shift=3,align=off,sleep=off`. Each guest takes five uncontended-CPU
+samples and five with a runnable CPU-bound kernel thread. The runner checks
+ETIMEDOUT and requires the load thread to execute during every loaded wait.
+The serial records contain deadline, interrupt entry, wake and return-observation
+timestamps in microseconds. A zero IRQ timestamp identifies a scheduler
+observation outside the timer callback.
+
+The scheduler now reads the clock again before programming its next deadline
+after donation processing. An empty poll wait list avoids a second clock read
+on the IRQ path. The following QEMU samples use the same 2000 µs request
+throughout. A 1% return-time error permits at most 20 µs of absolute error.
+Jitter here is the peak-to-peak spread of return times within a five-sample
+run. Neither measure substitutes for the separate 2000–3000 µs mutex budget.
+
+| Reference | QEMU clock | Load | Five returns (µs) | Deadline to IRQ (µs) | IRQ to wake (µs) | Wake to observed return (µs) | Within 1% | Jitter (µs) | Within mutex budget |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| HPET | host | idle | 3960, 3524, 3524, 3355, 2566 | 449–1351 | 30–39 | 80–713 | 0/5 | 1394 | 1/5 |
+| HPET | host | loaded | 3778, 3180, 3149, 5296, 3408 | 1020–1691 | 10–22 | 40–1821 | 0/5 | 2147 | 0/5 |
+| HPET | icount | idle | 2040, 2040, 2040, 2040, 2039 | 2–2 | 3–3 | 33–34 | 0/5 | 1 | 5/5 |
+| HPET | icount | loaded | 2082, 2041, 2041, 2082, 2041 | 2–2 | 3–3 | 34–75 | 0/5 | 41 | 5/5 |
+| PIT | host | idle | 3743, 2959, 3317, 2566, 3425 | 481–1348 | 17–50 | 50–506 | 0/5 | 1177 | 2/5 |
+| PIT | host | loaded | 3348, 5508, 3435, 3103, 3117 | 1056–1144 | 6–29 | 30–2445 | 0/5 | 2405 | 0/5 |
+| PIT | icount | idle | 2045, 2045, 2045, 2045, 2044 | 2–3 | 4–5 | 35–36 | 0/5 | 1 | 5/5 |
+| PIT | icount | loaded | 2091, 2046, 2046, 2090, 2046 | 2–3 | 4–5 | 37–81 | 0/5 | 45 | 5/5 |
+
+Only the two idle instruction-counted runs met the <10 µs jitter target.
+The IRQ arrived within 1% in every instruction-counted sample. End-to-end
+return missed 1% in all configurations. The host-paced runs show lateness at
+interrupt entry and additional delay before resumption. These measurements
+cover QEMU on this host. Physical timer accuracy is still unverified.

@@ -28,7 +28,14 @@ static uint64_t tick = 0;
 void (*callback[16])(void*);
 int last_callback = 0;
 
+#ifdef MENIOS_TIMER_SELFTEST
+uint64_t timer_irq_entry_us;
+#endif
+
 void timer_handler(void* arg) {
+#ifdef MENIOS_TIMER_SELFTEST
+  timer_irq_entry_us = unix_time_us();
+#endif
   tick++;
   // Scheduling callbacks can switch stacks before returning. Acknowledge now
   // so the next process can receive timer interrupts and be preempted.
