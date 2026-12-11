@@ -134,14 +134,15 @@ def main():
                     raise AssertionError('VM regression failed; inspect serial.log')
                 names = [name for _, name in cases]
                 for required in ('user-cpu-migration', 'user-shared-remap', 'futex-cancel-fork-unmap', 'extended-clocks', 'pthread-debug-profile', 'pthread-sync-phases', 'pthread-sync-condition', 'pthread-robust-shared',
+                                 'canonical-image-and-stack', 'image-guard-sigsegv', 'elf-rodata-write-sigsegv',
                                  'init-reaps-orphans', 'futex-wait-requeue', 'libc-threads', 'pthread-lifecycle', 'stack-overflow-sigsegv', 'kernel-text-isolated', 'rapid-heap-growth-and-exit'):
                     if required not in names:
                         raise AssertionError(f'Missing VM regression: {required}')
                 if names.count('free-pages-after-waitpid') != 3 or names.count('concurrent-resident-heaps') != 3:
                     raise AssertionError('Expected three measured heap batches')
                 faults = re.findall(r'User page fault at .*terminating pid=(\d+)', text)
-                if len(faults) != 7 or len(set(faults)) != 7:
-                    raise AssertionError('Expected one diagnostic for each of seven fatal user faults')
+                if len(faults) != 9 or len(set(faults)) != 9:
+                    raise AssertionError('Expected one diagnostic for each of nine fatal user faults')
                 if not re.search(r'User page fault at 0xffffffff80000000 \(present=yes write=no\)', text):
                     raise AssertionError('Expected a supervisor-page protection fault')
                 if args.mutex_timing:

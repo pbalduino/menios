@@ -10,7 +10,7 @@
 
 #define MAX_FRAMES 32
 #define MAX_MAPS 64
-#define BASE 0x400000
+#define BASE (VM_MMAP_BASE + PAGE_SIZE)
 static proc_info_t parent, child;
 proc_info_p current;
 static unsigned char frames[MAX_FRAMES][PAGE_SIZE];
@@ -225,31 +225,55 @@ static Elf64_Ehdr* make_image(void) {
   memcpy(hdr->e_ident, "\177ELF\2\1", 6);
   hdr->e_type = ET_EXEC; hdr->e_machine = EM_X86_64; hdr->e_version = EV_CURRENT;
   hdr->e_phoff = sizeof(*hdr); hdr->e_phentsize = sizeof(Elf64_Phdr); hdr->e_phnum = 1;
-  hdr->e_entry = BASE + 17;
+  hdr->e_entry = VM_TEXT_BASE + 17;
   Elf64_Phdr* ph = (Elf64_Phdr*)(image + hdr->e_phoff);
   *ph = (Elf64_Phdr){.p_type=PT_LOAD, .p_flags=PF_R|PF_X, .p_offset=256,
-                    .p_vaddr=BASE+17, .p_filesz=3, .p_memsz=2*PAGE_SIZE};
+                    .p_vaddr=VM_TEXT_BASE+17, .p_filesz=3, .p_memsz=2*PAGE_SIZE};
   memcpy(image+256, "elf", 3); return hdr;
 }
 void test_elf_reserves_and_retains_image_without_allocating_frames(void) {
   make_image(); uint64_t entry = 0;
   TEST_ASSERT_TRUE(elf64_load_image(&parent, parent.address_space_root, image, sizeof(image), &entry));
-  TEST_ASSERT_EQUAL_UINT64(BASE+17, entry);
+  TEST_ASSERT_EQUAL_UINT64(VM_TEXT_BASE+17, entry);
   TEST_ASSERT_EQUAL_UINT(0, frame_allocations);
   memset(image, 0, sizeof(image));
-  TEST_ASSERT_TRUE(vm_region_handle_fault(&parent, BASE+17, false, false, true, true));
-  struct mapping* m = find(parent.address_space_root, BASE);
+  TEST_ASSERT_TRUE(vm_region_handle_fault(&parent, VM_TEXT_BASE+17, false, false, true, true));
+  struct mapping* m = find(parent.address_space_root, VM_TEXT_BASE);
   uint8_t* p = (uint8_t*)physical_to_virtual(m->phys);
   TEST_ASSERT_EQUAL_MEMORY("elf", p+17, 3);
   TEST_ASSERT_EACH_EQUAL_UINT8(0, p+20, PAGE_SIZE-20);
   TEST_ASSERT_FALSE(m->write); TEST_ASSERT_TRUE(m->exec);
 }
 void test_invalid_elf_rolls_back_reserved_regions_and_backing(void) {
-  Elf64_Ehdr* hdr = make_image(); hdr->e_entry = BASE + 99 * PAGE_SIZE;
+  Elf64_Ehdr* hdr = make_image(); hdr->e_entry = VM_TEXT_BASE + 99 * PAGE_SIZE;
   TEST_ASSERT_FALSE(elf64_load_image(&parent, parent.address_space_root, image, sizeof(image), NULL));
   TEST_ASSERT_EQUAL_size_t(0, parent.vm_region_count); TEST_ASSERT_EQUAL_UINT(0, heap_allocations);
   hdr = make_image(); hdr->e_phoff = UINT64_MAX - 10;
   TEST_ASSERT_FALSE(elf64_load_image(&parent, parent.address_space_root, image, sizeof(image), NULL));
+}
+
+static void test_image_windows_and_guard_boundaries(void) {
+  Elf64_Ehdr* hdr = make_image();
+  Elf64_Phdr* ph = (Elf64_Phdr*)(image + hdr->e_phoff);
+  hdr->e_phnum = 2;
+  ph[1] = (Elf64_Phdr){.p_type=PT_LOAD, .p_flags=PF_R|PF_W,
+                         .p_vaddr=VM_DATA_BASE, .p_memsz=PAGE_SIZE};
+  TEST_ASSERT_TRUE(elf64_load_image(&parent, parent.address_space_root, image, sizeof(image), NULL));
+  clear(&parent);
+  const virt_addr_t invalid[] = {VM_DATA_BASE - PAGE_SIZE, VM_RODATA_BASE, VM_IMAGE_LIMIT,
+                                 VM_STACK_TOP - PAGE_SIZE, VM_MMAP_BASE, UINT64_MAX - PAGE_SIZE};
+  for(size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++) {
+    ph[1].p_vaddr = invalid[i];
+    TEST_ASSERT_FALSE(elf64_load_image(&parent, parent.address_space_root, image, sizeof(image), NULL));
+    TEST_ASSERT_EQUAL_size_t(0, parent.vm_region_count);
+  }
+  vm_map_params_t map = {VM_MMAP_BASE, PAGE_SIZE, VM_REGION_FLAG_USER, VM_REGION_MMAP};
+  TEST_ASSERT_FALSE(vm_map(&parent, &map));
+  map.base = VM_MMAP_LIMIT - PAGE_SIZE;
+  TEST_ASSERT_FALSE(vm_map(&parent, &map));
+  map.base -= PAGE_SIZE;
+  TEST_ASSERT_TRUE(vm_map(&parent, &map));
+  TEST_ASSERT_TRUE(vm_region_is_guard(vm_region_find(&parent, VM_MMAP_LIMIT-1), VM_MMAP_LIMIT-1));
 }
 
 static void test_detaching_shared_mapping_preserves_other_attachment(void) {
@@ -275,6 +299,7 @@ int main(void) {
   RUN_TEST(test_snapshot_survives_parent_unmap_and_clones_untouched_pages);
   RUN_TEST(test_mmap_guards_hints_overflow_and_reuse);
   RUN_TEST(test_elf_reserves_and_retains_image_without_allocating_frames);
+  RUN_TEST(test_image_windows_and_guard_boundaries);
   RUN_TEST(test_invalid_elf_rolls_back_reserved_regions_and_backing);
   RUN_TEST(test_clone_allocation_failure_releases_child_backing_reference);
   RUN_TEST(test_file_snapshot_short_reads_bounds_and_permissions);

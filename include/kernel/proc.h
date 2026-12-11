@@ -11,6 +11,7 @@ extern "C" {
 #include <kernel/tls.h>
 #include <menios/thread_debug.h>
 #include <kernel/vm_region.h>
+#include <kernel/vm_layout.h>
 #include <kernel/signal.h>
 
 struct syscall_frame_t;
@@ -59,7 +60,7 @@ struct syscall_frame_t;
 #define RLIMIT_DATA (4 * 1024 * 1024)
 
 #define PROC_STACK_SIZE (64 * 1024)
-#define PROC_USER_STACK_SIZE (1 * 1024 * 1024)
+#define PROC_USER_STACK_SIZE VM_STACK_SIZE
 #define PROC_INITIAL_STACK_PAGES 4
 #define PROC_MAX_USER_SEGMENTS 4096
 #define PROC_MAX_VM_REGIONS 32

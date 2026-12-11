@@ -920,28 +920,6 @@ void proc_create(proc_info_p proc, const char* name, void (*entrypoint)(void *),
   proc_create_with_id(proc, proc_allocate_id(), name, entrypoint, arg);
 }
 
-static inline virt_addr_t user_code_base(uint32_t pid) {
-  const virt_addr_t base = 0x0000000000400000ull;
-  const virt_addr_t stride = 0x200000ull; // 2MB per process
-  return base + (stride * pid);
-}
-
-static inline virt_addr_t user_stack_top(uint32_t pid) {
-  const virt_addr_t base = 0x0000000000800000ull;
-  const virt_addr_t stride = 0x200000ull; // 2MB per process
-  return base + (stride * pid);
-}
-
-static inline virt_addr_t user_mmap_base(uint32_t pid) {
-  (void)pid;
-  return 0x0000000040000000ull; // 1 GiB — keep within 32-bit syscall return range
-}
-
-static inline virt_addr_t user_mmap_limit(uint32_t pid) {
-  (void)pid;
-  return 0x0000000080000000ull; // 2 GiB window for mmap allocations
-}
-
 static inline bool segment_can_extend(const proc_user_segment_t* segment,
                                       phys_addr_t phys) {
   if(segment == NULL) {
@@ -1623,6 +1601,14 @@ static void proc_exec_promote(proc_info_p owner, proc_info_p caller) {
   scheduler_retire_process(owner);
 }
 
+static bool proc_reserve_main_stack(proc_info_p proc) {
+  proc->user_stack_base_vaddr = VM_STACK_TOP - VM_STACK_SIZE;
+  proc->user_stack_size = VM_STACK_SIZE;
+  return vm_region_add(proc, proc->user_stack_base_vaddr, VM_STACK_SIZE, VM_REGION_STACK,
+                       VM_REGION_FLAG_READ | VM_REGION_FLAG_WRITE | VM_REGION_FLAG_USER |
+                       VM_REGION_FLAG_GROW_DOWN | VM_REGION_FLAG_LAZY | VM_REGION_FLAG_GUARDED);
+}
+
 int proc_exec_image(proc_info_p proc,
                     const uint8_t* image,
                     size_t size,
@@ -1665,27 +1651,17 @@ int proc_exec_image(proc_info_p proc,
   staging->pid = proc->pid;
   staging->address_space_root = new_root;
 
-
-
-  virt_addr_t stack_top = user_stack_top(proc->pid);
-  virt_addr_t stack_base_vaddr = stack_top - PROC_USER_STACK_SIZE;
-  staging->user_stack_base_vaddr = stack_base_vaddr;
-  staging->user_stack_size = PROC_USER_STACK_SIZE;
+  virt_addr_t stack_top = VM_STACK_TOP;
 
   int result = -ENOMEM;
 
-  if(!vm_region_add(staging,
-                    stack_base_vaddr,
-                    PROC_USER_STACK_SIZE,
-                    VM_REGION_STACK,
-                    VM_REGION_FLAG_READ | VM_REGION_FLAG_WRITE | VM_REGION_FLAG_USER | VM_REGION_FLAG_GROW_DOWN |
-                    VM_REGION_FLAG_LAZY | VM_REGION_FLAG_GUARDED)) {
+  if(!proc_reserve_main_stack(staging)) {
     serial_printf("proc_exec_image: vm_region_add stack failed\n");
     goto fail;
   }
   SCHED_TRACE("proc_exec_image: stack region added\n");
 
-  vm_region_t* stack_region = vm_region_find(staging, stack_base_vaddr);
+  vm_region_t* stack_region = vm_region_find(staging, staging->user_stack_base_vaddr);
   if(stack_region == NULL) {
     goto fail;
   }
@@ -1775,9 +1751,9 @@ int proc_exec_image(proc_info_p proc,
          staging->vm_region_count * sizeof(vm_region_t));
   proc->shm_attachment_count = 0;
   proc->user_mode = true;
-  proc->mmap_base = user_mmap_base(proc->pid);
+  proc->mmap_base = VM_MMAP_BASE;
   proc->mmap_next = proc->mmap_base;
-  proc->mmap_limit = user_mmap_limit(proc->pid);
+  proc->mmap_limit = VM_MMAP_LIMIT;
 
   kfree(elf_copy);
   elf_copy = NULL;
@@ -2074,22 +2050,14 @@ static void proc_create_user_with_id(proc_info_p proc, uint32_t pid, const char*
     halt();
   }
 
-  virt_addr_t stack_top = user_stack_top(proc->pid);
-  virt_addr_t stack_base_vaddr = stack_top - PROC_USER_STACK_SIZE;
+  virt_addr_t stack_top = VM_STACK_TOP;
 
-  proc->user_stack_base_vaddr = stack_base_vaddr;
-  proc->user_stack_size = PROC_USER_STACK_SIZE;
   proc->address_space_root = new_root;
-  proc->mmap_base = user_mmap_base(proc->pid);
+  proc->mmap_base = VM_MMAP_BASE;
   proc->mmap_next = proc->mmap_base;
-  proc->mmap_limit = user_mmap_limit(proc->pid);
+  proc->mmap_limit = VM_MMAP_LIMIT;
 
-  if(!vm_region_add(proc,
-                    stack_base_vaddr,
-                    PROC_USER_STACK_SIZE,
-                    VM_REGION_STACK,
-                    VM_REGION_FLAG_READ | VM_REGION_FLAG_WRITE | VM_REGION_FLAG_USER | VM_REGION_FLAG_GROW_DOWN |
-                    VM_REGION_FLAG_LAZY | VM_REGION_FLAG_GUARDED)) {
+  if(!proc_reserve_main_stack(proc)) {
     serial_printf("proc_create_user: failed to register stack region\n");
     halt();
   }

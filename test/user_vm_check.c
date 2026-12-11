@@ -9,6 +9,7 @@
 #include <sys/wait.h>
 #include <signal.h>
 #include <time.h>
+#include <kernel/vm_layout.h>
 
 #define PAGE 4096
 static volatile unsigned char bss[4 * PAGE];
@@ -292,6 +293,15 @@ int main(void) {
   check(shared_remap_check(), "user-shared-remap");
   check(extended_clocks(), "extended-clocks");
   check(orphan_reaping(), "init-reaps-orphans");
+  static const char readonly[] = "meniOS";
+  uintptr_t stack_address = (uintptr_t)&stack_address;
+  check((uintptr_t)main >= VM_TEXT_BASE && (uintptr_t)main < VM_RODATA_BASE &&
+        (uintptr_t)readonly >= VM_RODATA_BASE && (uintptr_t)readonly < VM_DATA_BASE &&
+        (uintptr_t)bss >= VM_DATA_BASE && (uintptr_t)bss < VM_IMAGE_LIMIT &&
+        stack_address >= VM_STACK_TOP - VM_STACK_SIZE && stack_address < VM_STACK_TOP,
+        "canonical-image-and-stack");
+  check(fault_case((unsigned char*)(VM_RODATA_BASE - PAGE), 1), "image-guard-sigsegv");
+  check(fault_case((unsigned char*)readonly, 0), "elf-rodata-write-sigsegv");
   check(stack_probe(), "sparse-stack-growth");
   pid_t overflow = fork();
   if(overflow == 0) {

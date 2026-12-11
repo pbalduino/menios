@@ -2,7 +2,7 @@
 
 ## Kernel integration (2026-12-11)
 
-The SMP integration pass (#42) ran the SDK suite on 1, 2, 4, 8 and 16 virtual CPUs, including user pthread migration, futex lifetime and descriptor replacement. See the [SMP validation results](road/road_to_smp.md). The next kernel review covers heap reclamation (#99), orphan adoption (#146) and the user VM layout (#55), in that order.
+The SMP integration pass (#42) ran the SDK suite on 1, 2, 4, 8 and 16 virtual CPUs, including user pthread migration, futex lifetime and descriptor replacement. See the [SMP validation results](road/road_to_smp.md). The follow-up kernel changes expose [heap reclamation metrics](architecture/kmalloc_vm.md) (#99), give PID 1 responsibility for [orphan adoption](architecture/scheduler.md#orphan-adoption-and-wait) (#146), and define [shared SDK and kernel address windows](architecture/per_process_vm.md#address-windows) (#55).
 
 This document tracks the major milestones for meniOS development.
 

@@ -40,6 +40,11 @@ bool vm_range_overlaps(proc_info_p proc, virt_addr_t base, size_t length) {
   return false;
 }
 
+static bool mmap_span_fits(virt_addr_t base, size_t length, size_t guard) {
+  return length && base >= VM_MMAP_BASE + guard && base < VM_MMAP_LIMIT - guard &&
+         length <= VM_MMAP_LIMIT - guard - base;
+}
+
 bool vm_map(proc_info_p proc, const vm_map_params_t* params) {
   if(proc == NULL || params == NULL || params->length == 0 ||
      params->length > SIZE_MAX - (PAGE_SIZE - 1) || (params->base & (PAGE_SIZE - 1)) != 0) {
@@ -49,7 +54,12 @@ bool vm_map(proc_info_p proc, const vm_map_params_t* params) {
   if(params->base >= 0x0000800000000000ull || length > 0x0000800000000000ull - params->base) {
     return false;
   }
-  return vm_region_add(proc, params->base, length, params->type, params->flags | VM_REGION_FLAG_LAZY);
+  uint32_t flags = params->flags | VM_REGION_FLAG_LAZY;
+  if(params->type == VM_REGION_MMAP) {
+    if(!mmap_span_fits(params->base, length, PAGE_SIZE)) { return false; }
+    flags |= VM_REGION_FLAG_GUARDED;
+  }
+  return vm_region_add(proc, params->base, length, params->type, flags);
 }
 
 bool vm_map_physical(proc_info_p proc,
@@ -64,10 +74,11 @@ bool vm_map_physical(proc_info_p proc,
   virt_addr_t aligned_base = align_down(base);
   size_t offset = (size_t)(base - aligned_base);
   phys_addr_t aligned_phys = phys - offset;
+  if(length > SIZE_MAX - offset - (PAGE_SIZE - 1)) { return false; }
   size_t total_length = length + offset;
   size_t aligned_len = page_align_up(total_length);
 
-  if(vm_range_overlaps(proc, aligned_base, aligned_len)) {
+  if(!mmap_span_fits(aligned_base, aligned_len, 0) || vm_range_overlaps(proc, aligned_base, aligned_len)) {
     return false;
   }
 
@@ -186,12 +197,12 @@ bool vm_map_shared(proc_info_p proc,
   }
 
   size_t page_count = shm_region_page_count(region);
-  if(page_count == 0) {
+  if(!page_count || page_count > SIZE_MAX / PAGE_SIZE || (base & (PAGE_SIZE - 1))) {
     return false;
   }
 
   size_t length = page_count * PAGE_SIZE;
-  if(vm_range_overlaps(proc, base, length)) {
+  if(!mmap_span_fits(base, length, 0) || vm_range_overlaps(proc, base, length)) {
     return false;
   }
 

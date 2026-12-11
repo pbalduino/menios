@@ -542,10 +542,10 @@ else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --platform=linux/amd64 --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' $@"
 endif
 
-$(SDK_LINKER_SCRIPT): linker/user_elf.ld
+$(SDK_LINKER_SCRIPT): linker/user_elf.ld.S include/kernel/vm_layout.h
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(SDK_LIB_DIR)
-	cp $< $@
+	$(GCC) -E -P -x assembler-with-cpp -Iinclude $< -o $@
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --platform=linux/amd64 --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' $@"
 endif
@@ -630,11 +630,11 @@ else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make build"
 endif
 
-$(USER_ELF): src/usermode/user_demo.S linker/user_elf.ld
+$(USER_ELF): src/usermode/user_demo.S $(SDK_LINKER_SCRIPT)
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(OBJDIR)/usermode
 	$(GCC) -nostdlib -nostartfiles -ffreestanding -c src/usermode/user_demo.S -o $(OBJDIR)/usermode/user_demo.o
-	$(LD) -nostdlib -static -T linker/user_elf.ld -o $@ $(OBJDIR)/usermode/user_demo.o
+	$(LD) -nostdlib -static -T $(SDK_LINKER_SCRIPT) -o $@ $(OBJDIR)/usermode/user_demo.o
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' $@"
 endif
@@ -651,11 +651,11 @@ else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' $@"
 endif
 
-$(INIT_ELF): src/usermode/init.c linker/user_elf.ld
+$(INIT_ELF): src/usermode/init.c $(SDK_LINKER_SCRIPT)
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(OBJDIR)/usermode
 	$(GCC) $(USER_CCFLAGS) $(EXTRA_CFLAGS) -c src/usermode/init.c -o $(OBJDIR)/usermode/init.o
-	$(LD) -nostdlib -static -T linker/user_elf.ld -o $@ $(OBJDIR)/usermode/init.o
+	$(LD) -nostdlib -static -T $(SDK_LINKER_SCRIPT) -o $@ $(OBJDIR)/usermode/init.o
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' $@"
 endif
@@ -671,6 +671,8 @@ ifeq ($(OS_NAME),linux)
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' $@"
 endif
+
+$(USER_PROGRAM_ELFS): $(SDK_LINKER_SCRIPT)
 
 $(MOSH_ELF): app/mosh/mosh.c | sdk
 ifeq ($(OS_NAME),linux)

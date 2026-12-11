@@ -87,7 +87,10 @@ void* kmmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset
       return MAP_FAILED;
     }
   }
-  if(!addr) { owner->mmap_next = base + aligned_len + 2 * PAGE_SIZE; }
+  if(!addr) {
+    virt_addr_t next = base + aligned_len + 2 * PAGE_SIZE;
+    owner->mmap_next = next < owner->mmap_limit ? next : first;
+  }
   current->err_no = 0;
   return (void*)base;
 }

@@ -1423,7 +1423,7 @@ static uint64_t syscall_mmap_handler(syscall_frame_t* frame) {
   if(!used_hint) {
     virt_addr_t next = page_align_up_addr(base + aligned_len);
     if(next > proc_group(current)->mmap_next) {
-      proc_group(current)->mmap_next = next;
+      proc_group(current)->mmap_next = next < proc_group(current)->mmap_limit ? next : proc_group(current)->mmap_base;
     }
   }
 
@@ -3377,7 +3377,7 @@ static uint64_t syscall_shmat_handler(syscall_frame_t* frame) {
   virt_addr_t end = base + length;
   virt_addr_t next = shm_align_up_page(end);
   if(next > proc_group(current)->mmap_next) {
-    proc_group(current)->mmap_next = next;
+    proc_group(current)->mmap_next = next < proc_group(current)->mmap_limit ? next : proc_group(current)->mmap_base;
   }
 
   frame->rax = (uint64_t)base;

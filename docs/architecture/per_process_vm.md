@@ -6,6 +6,30 @@ private file snapshots, and guarded stacks/mappings (issues #413 and #56).
 See [User Page Fault Handling](page_fault_handler.md) for fault classification,
 permissions, diagnostics, and backing-store ownership.
 
+## Address windows
+
+The kernel and SDK linker share `include/kernel/vm_layout.h`. Addresses are
+the same for every PID. Ends in the table are exclusive.
+
+| Use | Start | End | Mapping |
+| --- | --- | --- | --- |
+| SDK text | `0x00400000` | `0x07fff000` | Read and execute |
+| SDK read-only data | `0x08000000` | `0x0ffff000` | Read |
+| SDK data, TLS and BSS | `0x10000000` | `0x30000000` | Read and write |
+| Main stack payload | `0x3feff000` | `0x3ffff000` | Grows down, one guard page on each side |
+| mmap arena | `0x40000000` | `0x80000000` | Anonymous and private file mappings, libc heap, worker stacks, shared memory and device mappings |
+
+Only actual ELF segments, stacks and mappings consume region descriptors.
+The loader and mmap placement rules reserve the gaps without allocating
+frames or dummy descriptors. Fork copies reservations and committed pages.
+Exec builds the same layout in a fresh root. Worker stacks come from the
+mmap arena and keep their guards. Explicit shared-memory and device mappings
+use that arena and respect the margins of existing reservations.
+
+For older SDK executables, all loadable bytes can occupy the text window
+with the permissions stored in their original program headers. New SDK
+images separate code, constants and mutable data.
+
 ## Implementation Snapshot
 
 * `vm_regions[]` records each payload range, type, permissions, backing snapshot,
@@ -56,10 +80,6 @@ On failure the staged regions and backing references are released. Argument and
 syscall copies validate permissions and populate valid lazy destinations before
 accessing them.
 
-The existing PID-strided stack layout and kernel-address-space template remain.
-A canonical layout, concurrent threads sharing an address space, and SMP TLB
-shootdowns are separate enhancements.
-
 ## Memory Mapping Syscalls
 
 `SYS_mmap` and `SYS_munmap` expose the VM manager through the libc wrappers in
@@ -86,7 +106,9 @@ permissions independently restrict writes and execution.
 
 `make test-vm-region` runs fault-handler and VM lifecycle tests, including sparse
 commit, fork/unmap ownership, guard overlap, ELF bounds, and allocation failure.
-The regular `make test` target includes these tests.
+The regular `make test` target includes these tests. The layout integration run
+passed 60 SDK checks on 1, 2, 4, 8 and 16 QEMU CPUs. A saved executable linked
+with the preceding compact SDK passed its original 57 checks on two CPUs.
 
 Build the image and payload, run the host VM tests, and boot the QEMU suite with:
 

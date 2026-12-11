@@ -40,7 +40,9 @@ Other points:
 * The kernel heap is initialised by `heap_initialize(NULL, PAGE_SIZE * HEAP_SIZE)` in `memory_initialize()`. It maps physical pages into a managed 256 MiB virtual window at `KHEAP_BASE`; unused managed regions can be unmapped and their virtual ranges reused. See [kernel heap integration](kmalloc_vm.md).
 * The heap feeds `kmalloc`, `kfree`, and related APIs. `heap_compactor()` coalesces adjacent free blocks; unused managed regions can be released by the allocator.
 
-## User Address Spaces (Current State)
+## User address spaces
+
+The [canonical address windows](per_process_vm.md#address-windows) cover ELF segments, guarded stacks and the mmap arena used by libc. The SDK linker, boot and exec use the same layout.
 
 * `proc_create_user()` still clones the kernel PML4 via `pmm_clone_kernel_address_space()`, giving each process the shared higher-half mappings while providing a unique CR3 for user pages.
 * Each process carries `vm_regions[]` metadata. Stacks reserve guarded, non-executable ranges with four top pages initially committed for startup arguments; additional pages are populated on access.
@@ -55,9 +57,9 @@ Each pthread has a guarded user stack and a kernel stack. Threads in one
 process share the page-table root and the leader's VM region table. User copy
 helpers disable interrupts on the scheduling CPU while validating the entire
 range, resolving lazy pages, and copying bytes. They restore the original
-interrupt state on success and failure. This relies on the single-CPU
-scheduler. Running siblings simultaneously on multiple CPUs requires an
-address-space lock or page pinning.
+interrupt state on success and failure. VM mutations and fault handling run on the bootstrap processor. TLB invalidation
+reaches online peers before detached frames are reused. See the [SMP ownership
+rules](../road/road_to_smp.md#ownership-and-lock-order).
 
 Blocking file operations hold a kernel buffer across the wait. Reads validate
 the destination again when copying the result back to userspace.
@@ -66,7 +68,6 @@ the destination again when copying the result back to userspace.
 
 Work remaining after issue #28 (also expanded in `docs/architecture/per_process_vm.md`):
 
-* **Canonical Layout**: Define fixed bases for text, rodata, data/BSS, heap, stack, and mmappable regions so PIDs no longer influence addresses, preserving the existing guard margins.
 * **Native Kernel Heap Region**: Introduce a true kernel-managed grow-up heap region for `brk`/`sbrk` syscalls, and wire it into the existing region-based lazy allocation and cleanup paths. (Currently, userland uses a libc shim backed by `mmap`.)
 * **Address-Space Isolation**: Replace the "clone kernel CR3" strategy with a curated template that maps only the required shared kernel ranges plus user regions, and extend protection and teardown for threads scheduled on multiple CPUs. Region-based unmap already releases lazy frames and backing references.
 * **File Paging**: Extend the existing lazy snapshot mechanism with disk I/O on fault and a shared file-page cache if required. Shared writable file mappings and copy-on-write remain future work.
@@ -77,8 +78,8 @@ Work remaining after issue #28 (also expanded in `docs/architecture/per_process_
 * The kernel heap uses a bounded virtual arena; larger or per-CPU arenas should follow demonstrated demand.
 * `/proc/meminfo` (procfs) now reports physical allocator statistics (usable/free bytes) so userland tools can observe system memory without digging through serial logs. For user-mode heap details, libc exposes `menios_malloc_stats()` with arena/direct-mmap counters.
 
-* We have not finalised the layout for kernel modules, PCI MMIO windows, or per-CPU structures. When SMP work begins, the memory map will need to document per-CPU stacks and data segments.
+* We have not finalised the layout for kernel modules, PCI MMIO windows, or per-CPU structures. Per-CPU stacks and task state are described in the [scheduler architecture](scheduler.md).
 
 ---
 
-_Last updated: 2026-12-10_
+_Last updated: 2026-12-11_

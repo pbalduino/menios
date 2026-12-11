@@ -94,13 +94,27 @@ static bool elf_validate(const Elf64_Ehdr* hdr, size_t size) {
   return true;
 }
 
+static bool segment_in_layout(const Elf64_Phdr* ph, bool compact) {
+  uint64_t start, limit;
+  if(compact || (ph->p_flags & PF_X)) {
+    start = VM_TEXT_BASE;
+    limit = VM_RODATA_BASE - VM_LAYOUT_GUARD;
+    if(!compact && (ph->p_flags & PF_W)) { return false; }
+  } else if(ph->p_flags & PF_W) {
+    start = VM_DATA_BASE;
+    limit = VM_IMAGE_LIMIT;
+  } else {
+    start = VM_RODATA_BASE;
+    limit = VM_DATA_BASE - VM_LAYOUT_GUARD;
+  }
+  return ph->p_vaddr >= start && ph->p_vaddr < limit && ph->p_memsz <= limit - ph->p_vaddr;
+}
+
 static bool reserve_segment(proc_info_p proc, vm_backing_t* backing,
-                            size_t size, const Elf64_Phdr* phdr) {
+                            size_t size, const Elf64_Phdr* phdr, bool compact) {
   if(phdr->p_memsz == 0) { return phdr->p_filesz == 0; }
-  const virt_addr_t user_limit = 0x0000800000000000ull;
   if(phdr->p_filesz > phdr->p_memsz || phdr->p_offset > size ||
-     phdr->p_filesz > size - phdr->p_offset || phdr->p_vaddr < PAGE_SIZE ||
-     phdr->p_vaddr >= user_limit || phdr->p_memsz > user_limit - phdr->p_vaddr) {
+     phdr->p_filesz > size - phdr->p_offset || !segment_in_layout(phdr, compact)) {
     return false;
   }
   virt_addr_t base = phdr->p_vaddr & ~((virt_addr_t)PAGE_SIZE - 1);
@@ -137,11 +151,19 @@ bool elf64_load_image(proc_info_p proc, phys_addr_t root_phys, const void* image
   if(backing == NULL) { return false; }
   size_t original_regions = proc->vm_region_count;
   const Elf64_Phdr* phdrs = (const Elf64_Phdr*)(image + hdr->e_phoff);
+  // Earlier SDK binaries place all segments together at 4 MiB.
+  bool compact = true;
+  for(uint16_t i = 0; i < hdr->e_phnum; i++) {
+    if(phdrs[i].p_type == PT_LOAD && phdrs[i].p_memsz && phdrs[i].p_vaddr >= VM_RODATA_BASE) {
+      compact = false;
+      break;
+    }
+  }
   bool valid_entry = false;
   for(uint16_t i = 0; i < hdr->e_phnum; i++) {
     const Elf64_Phdr* ph = &phdrs[i];
     if(ph->p_type != PT_LOAD) { continue; }
-    if(!reserve_segment(proc, backing, size, ph)) { goto fail; }
+    if(!reserve_segment(proc, backing, size, ph, compact)) { goto fail; }
     if((ph->p_flags & PF_X) && hdr->e_entry >= ph->p_vaddr &&
        hdr->e_entry - ph->p_vaddr < ph->p_memsz) {
       valid_entry = true;

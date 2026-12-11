@@ -127,7 +127,7 @@ $(OBJDIR)/%.o: %.c | $(OBJDIR)
 	@echo "[DOOM] CC $<"
 	$(MENIOS_GCC) -c $(CFLAGS) $< -o $@
 
-$(TARGET): $(OBJS) | $(OUTPUT_DIR)
+$(TARGET): $(OBJS) $(ROOT_DIR)/build/sdk/lib/user_elf.ld | $(OUTPUT_DIR)
 	@echo "[DOOM] LD $@"
 	$(MENIOS_GCC) $(OBJS) $(LDFLAGS) -o $@
 	@mkdir -p "$(OUTPUT_DIR)/bin"
