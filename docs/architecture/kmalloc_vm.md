@@ -20,8 +20,12 @@ spinlock.
 ## Diagnostics and Validation
 
 `heap_get_stats()` reports total/free/used allocator bytes and region count.
-These totals describe managed regions, not the entire reserved virtual window
-or per-process RSS. Rejected free/realloc operations, procfs diagnostics and
+Both the snapshot and `/proc/heapinfo` also report the fixed `reserved_bytes`
+window, `committed_bytes` for currently mapped managed regions (including
+allocator headers), and cumulative `released_pages` from successful heap
+unmaps, including descriptor-registration rollback. The externally supplied
+boot region contributes to allocator totals only. The PMM unmap drops the
+backing frame reference. Freed virtual holes coalesce for later growth. Rejected free/realloc operations, procfs diagnostics and
 optional profiling are described in [allocator diagnostics](allocator_diagnostics.md).
 
 `make test-heap-lifecycle test-arena-retirement` covers heap growth and retirement

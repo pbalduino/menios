@@ -42,6 +42,9 @@ typedef struct heap_stats_t {
   size_t free_bytes;
   size_t used_bytes;
   size_t region_count;
+  size_t reserved_bytes;
+  size_t committed_bytes;
+  uint64_t released_pages;
 } heap_stats_t;
 
 typedef enum {

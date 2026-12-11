@@ -62,6 +62,7 @@ def check(image, count, out, calls, mutex_timing=False):
                     check_mutex_timeouts(log, serial)
                 assert 'SMP mutex chain status=PASS' in log, serial
                 assert 'SMP threads spinner=0 high=0 mobile=0 destructors=3 status=PASS' in log, serial
+            assert re.search(rf'SMP heap cpus={count} .* status=PASS', log), serial
             assert f'SMP calls cpus={count} increments={count * 512} status=PASS' in log, serial
         print(f'PASS {count} vCPU(s): {serial}', flush=True)
     finally:

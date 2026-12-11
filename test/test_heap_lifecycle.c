@@ -140,10 +140,16 @@ void test_descriptor_exhaustion_releases_frames_once_and_reuses_span(void) {
   TEST_ASSERT_EQUAL_HEX64(0, mappings[2]);
 
   memset(heap_region_used + 1, 0, sizeof(heap_region_used) - sizeof(heap_region_used[0]));
+  TEST_ASSERT_EQUAL_UINT(KHEAP_SIZE, heap_get_stats().reserved_bytes);
+  TEST_ASSERT_EQUAL_UINT(0, heap_get_stats().committed_bytes);
+  TEST_ASSERT_EQUAL_UINT(released_pages, heap_get_stats().released_pages);
   TEST_ASSERT_TRUE(heap_grow(2 * PAGE_SIZE));
+  TEST_ASSERT_EQUAL_UINT(2 * PAGE_SIZE, heap_get_stats().committed_bytes);
   TEST_ASSERT_EQUAL_PTR(storage + PAGE_SIZE, heap_tail);
   TEST_ASSERT_EQUAL_UINT(2, heap_get_stats().region_count);
   heap_release_region_if_unused(heap_tail);
+  TEST_ASSERT_EQUAL_UINT(0, heap_get_stats().committed_bytes);
+  TEST_ASSERT_EQUAL_UINT(released_pages, heap_get_stats().released_pages);
   TEST_ASSERT_EQUAL_UINT(allocated_pages, released_pages);
 }
 

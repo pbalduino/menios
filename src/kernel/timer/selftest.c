@@ -5,6 +5,7 @@
 #ifdef MENIOS_TIMER_SELFTEST
 #include <assert.h>
 #include <errno.h>
+#include <kernel/heap.h>
 #include <kernel/mutex.h>
 #include <kernel/irq.h>
 #include <kernel/rtc.h>
@@ -91,6 +92,7 @@ struct smp_probe {
   struct smp_call call;
   size_t observed_cpu;
   phys_addr_t frame;
+  void* heap_block;
   uint64_t timestamp;
 };
 static DEFINE_PERCPU(uint64_t, local_probe_value) = 0x1234;
@@ -102,6 +104,7 @@ static void probe_cpu(void* argument) {
   probe->observed_cpu = smp_current_index();
   if(this_cpu(local_probe_value) == 0x1234) { this_cpu(local_probe_value) = 1 + probe->observed_cpu; }
   probe->frame = pmm_alloc_pages(1);
+  probe->heap_block = kmalloc(probe->observed_cpu ? 16 * 1024 : 4 * 1024 * 1024);
   for(unsigned i = 0; i < 512; ++i) {
     spinlock_lock(&probe_lock);
     ++probe_counter;
@@ -241,6 +244,9 @@ static void smp_test_calls(void) {
   struct percpu* probes = percpu_alloc(sizeof(struct smp_probe), 64);
   if(!probes) { serial_log("SMP selftest allocation failed"); return; }
   uint64_t start = read_tsc();
+  heap_stats_t before = heap_get_stats();
+  pmm_stats_t initial_frames, final_frames;
+  pmm_get_stats(&initial_frames);
   bool passed = true;
   size_t count = smp_cpu_count();
   for(size_t i = 1; i < count; ++i) {
@@ -260,6 +266,7 @@ static void smp_test_calls(void) {
     }
   }
   uint64_t end = read_tsc();
+  heap_stats_t peak = heap_get_stats();
   for(size_t i = 0; i < count; ++i) {
     struct smp_probe* p = percpu_at(probes, i);
     if(per_cpu(local_probe_value, i) != i + 1) { passed = false; }
@@ -269,7 +276,19 @@ static void smp_test_calls(void) {
       if(p->frame == other->frame) { passed = false; }
     }
     if(p->frame) { pmm_free_pages(p->frame, 1); }
+    if(!p->heap_block) { passed = false; }
+    kfree(p->heap_block);
   }
+  heap_stats_t after = heap_get_stats();
+  pmm_get_stats(&final_frames);
+  bool reclaimed = peak.committed_bytes > before.committed_bytes &&
+                   after.committed_bytes == before.committed_bytes &&
+                   (after.released_pages - before.released_pages) * PAGE_SIZE ==
+                     peak.committed_bytes - before.committed_bytes &&
+                   initial_frames.free_pages == final_frames.free_pages;
+  serial_printf("SMP heap cpus=%zu released=%lu free_before=%zu free_after=%zu status=%s\n",
+                count, after.released_pages - before.released_pages,
+                initial_frames.free_pages, final_frames.free_pages, reclaimed ? "PASS" : "FAIL");
   serial_printf("SMP calls cpus=%zu increments=%u status=%s\n", count, probe_counter,
                 passed && probe_counter == 512 * count ? "PASS" : "FAIL");
   percpu_free(probes);

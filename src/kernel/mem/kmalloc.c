@@ -35,6 +35,7 @@ static heap_node_p     heap;
 static heap_node_p     heap_tail;
 static spinlock_t      heap_lock;
 static heap_diagnostics_t heap_diagnostics;
+static uint64_t heap_released_pages;
 static menios_profiler_t heap_profiler;
 static heap_region_t*  heap_regions_head;
 static heap_region_t*  heap_regions_tail;
@@ -188,7 +189,7 @@ static void heap_free_region_entry(heap_region_t* region) {
   for(size_t idx = 0; idx < HEAP_REGION_CAP; idx++) {
     if(&heap_region_entries[idx] == region) {
       heap_region_used[idx] = false;
-      heap_region_entries[idx].next = NULL;
+      heap_region_entries[idx] = (heap_region_t){0};
       return;
     }
   }
@@ -198,7 +199,9 @@ static void heap_unmap_pages(virt_addr_t base, size_t page_count) {
   phys_addr_t root = read_cr3();
   for(size_t page = 0; page < page_count; ++page) {
     virt_addr_t vaddr = base + (page * PAGE_SIZE);
-    if(!pmm_unmap_page_in_root(root, vaddr)) {
+    if(pmm_unmap_page_in_root(root, vaddr)) {
+      heap_released_pages++;
+    } else {
       serial_printf("heap_unmap_pages: failed to unmap %lx\n", (unsigned long)vaddr);
     }
   }
@@ -679,6 +682,7 @@ void heap_initialize(void* addr, size_t size) {
   memset(&heap_diagnostics, 0, sizeof(heap_diagnostics));
   memset(&heap_profiler, 0, sizeof(heap_profiler));
   heap_freed = false;
+  heap_released_pages = 0;
   heap = NULL;
   heap_tail = NULL;
   heap_reset_regions();
@@ -972,13 +976,15 @@ int heap_profile_snapshot(menios_alloc_profile_t* summary, menios_alloc_record_t
 }
 
 heap_stats_t heap_get_stats(void) {
-  heap_stats_t stats = {0};
+  heap_stats_t stats = { .reserved_bytes = KHEAP_SIZE };
 
   uint64_t irq_flags = heap_lock_acquire();
 
   heap_region_t* region = heap_regions_head;
 
+  stats.released_pages = heap_released_pages;
   while(region) {
+    if(region->managed) { stats.committed_bytes += region->page_count * PAGE_SIZE; }
     if(region->size_bytes > HEAP_HEADER_SIZE) {
       stats.total_bytes += region->size_bytes - HEAP_HEADER_SIZE;
     }

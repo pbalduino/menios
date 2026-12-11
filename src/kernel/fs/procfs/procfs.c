@@ -561,10 +561,13 @@ static bool procfs_generate_heapinfo(char** out_buffer, size_t* out_size) {
   size_t used = 0;
   if(!procfs_append(buffer, capacity, &used,
                     "total_bytes: %llu\nfree_bytes: %llu\nused_bytes: %llu\nregions: %llu\n"
+                    "reserved_bytes: %llu\ncommitted_bytes: %llu\nreleased_pages: %llu\n"
                     "invalid_frees: %llu\ndouble_frees: %llu\ninvalid_reallocs: %llu\n"
                     "last_kind: %u\nlast_pointer: %lx\nlast_caller: %lx\n",
                     (unsigned long long)stats.total_bytes, (unsigned long long)stats.free_bytes,
                     (unsigned long long)stats.used_bytes, (unsigned long long)stats.region_count,
+                    (unsigned long long)stats.reserved_bytes, (unsigned long long)stats.committed_bytes,
+                    (unsigned long long)stats.released_pages,
                     (unsigned long long)diagnostics.invalid_frees, (unsigned long long)diagnostics.double_frees,
                     (unsigned long long)diagnostics.invalid_reallocs, (unsigned)diagnostics.last_kind,
                     (unsigned long)diagnostics.last_pointer, (unsigned long)diagnostics.last_caller)) {
