@@ -983,7 +983,7 @@ uint64_t syscall_dispatch(syscall_frame_t* frame) {
       number == SYS_ACCEPT || number == SYS_RECVFROM || number == SYS_RECVMSG ||
       number == SYS_SENDTO || number == SYS_SENDMSG;
     current->syscall_defer_signals = true;
-    current->syscall_gs_active = true;
+    current->syscall_gs_active = (frame->cs & 3u) == 3u;
     current->syscall_gs_needs_restore = false;
   }
 

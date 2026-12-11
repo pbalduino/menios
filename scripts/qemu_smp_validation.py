@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -50,7 +51,11 @@ def check(image, count, out, calls):
     finally:
         if proc.poll() is None:
             proc.terminate()
-        proc.wait()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
 
 
 if __name__ == '__main__':
@@ -58,8 +63,13 @@ if __name__ == '__main__':
     parser.add_argument('--image', type=Path, default=Path('menios.hdd'))
     parser.add_argument('--cpus', nargs='+', type=int, default=[1, 2, 4, 8])
     parser.add_argument('--calls', action='store_true', help='check concurrent callbacks with TIMER_SELFTEST=1')
+    parser.add_argument('--users', action='store_true', help='also run the SDK VM suite at each CPU count')
     args = parser.parse_args()
     out = Path(tempfile.mkdtemp(prefix='menios-smp-'))
     print(f'Artifacts: {out}', flush=True)
     for count in args.cpus:
         check(args.image, count, out, args.calls)
+        if args.users:
+            runner = Path(__file__).with_name('qemu_vm_validation.py')
+            subprocess.run([sys.executable, '-B', str(runner), '--image', str(args.image),
+                            '--cpus', str(count)], check=True)

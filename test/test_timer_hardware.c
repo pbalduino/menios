@@ -3,12 +3,15 @@
 #include <unity.h>
 
 static uint64_t model_ns;
-static uint32_t regs[256];
+static uint32_t regs[256], count_at_periodic_enable;
 static unsigned gate, poll_count;
 static bool routed, hpet_stopped, high_byte;
 static uint16_t pit_count, latched;
 
 void write_lapic(uint32_t reg, uint32_t value) {
+  if(reg == LAPIC_TIMER_LVT && (value & (1u << 17))) {
+    count_at_periodic_enable = regs[LAPIC_TIMER_INIT/4];
+  }
   regs[reg/4] = value;
   if(reg == LAPIC_TIMER_INIT) { regs[LAPIC_TIMER_CURR/4] = value; }
 }
@@ -65,8 +68,11 @@ static void test_calibration_and_earliest_deadline(void) {
   TEST_ASSERT_UINT_WITHIN(200,62500,short_count);
   lapic_timer_deadline_us(2000);
   TEST_ASSERT_EQUAL_UINT32(short_count,regs[LAPIC_TIMER_INIT/4]);
+  lapic_timer_deadline_us(0);
+  TEST_ASSERT_EQUAL_UINT32(1,regs[LAPIC_TIMER_INIT/4]);
   TEST_ASSERT_TRUE(one_shot);
   lapic_timer_rearm();
+  TEST_ASSERT_EQUAL_UINT32(0,count_at_periodic_enable);
   TEST_ASSERT_FALSE(one_shot);
   TEST_ASSERT_EQUAL_UINT32(heartbeat_count,regs[LAPIC_TIMER_INIT/4]);
 }

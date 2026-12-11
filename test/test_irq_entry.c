@@ -1,5 +1,6 @@
 #include "unity.h"
 #include <stdint.h>
+#include <kernel/smp_scheduler.h>
 
 extern uint64_t exercise_keyboard_entry(void);
 extern uint64_t handler_alignment;
@@ -11,6 +12,8 @@ void idt_df_isr_handler(void) {}
 void idt_gpf_isr_handler(void) {}
 void idt_pf_isr_handler(void) {}
 void timer_handler(void) {}
+void smp_user_offer(cpu_state_p frame) { (void)frame; }
+void smp_user_kernel_entry(bool swapped_gs) { (void)swapped_gs; }
 void ahci_irq_handler(void) {}
 void syscall_dispatch(void) {}
 void serial_printf(void) {}

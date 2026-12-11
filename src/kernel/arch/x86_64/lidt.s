@@ -310,8 +310,13 @@ syscall_isr_handler:
   push r14
   push r15
 
-  xor edi, edi
+  ; Both user syscall gates suspend with the CPU-local kernel GS active.
+  test byte [rsp + SYSCALL_FRAME_CS], 3
+  jz .dispatch
+  swapgs
+  mov edi, 1
   call smp_user_kernel_entry
+.dispatch:
   mov rdi, rsp
   call syscall_dispatch
 
@@ -323,6 +328,13 @@ syscall_isr_handler:
   call syscall_trace_return
 %endif
 
+  test byte [rsp + SYSCALL_FRAME_CS], 3
+  jz .restore
+  cli
+  swapgs
+  mov rdi, rsp
+  call smp_user_offer
+.restore:
   pop r15
   pop r14
   pop r13

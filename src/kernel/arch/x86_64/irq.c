@@ -99,7 +99,7 @@ static inline irq_line_t* irq_find_line(uint32_t irq) {
 }
 
 static inline irq_line_t* irq_line_from_vector(uint8_t vector) {
-  if(vector < IRQ_VECTOR_BASE || vector > IRQ_VECTOR_LIMIT) {
+  if(vector < IRQ_VECTOR_BASE || vector > IRQ_VECTOR_LIMIT || vector == ISR_SYSCALL) {
     return NULL;
   }
   return &irq_lines[vector - IRQ_VECTOR_BASE];
@@ -115,7 +115,7 @@ static void irq_line_reset(irq_line_t* line, uint8_t vector) {
 static irq_line_t* irq_allocate_line(uint32_t irq) {
   for(size_t index = 0; index < IRQ_VECTOR_COUNT; ++index) {
     irq_line_t* line = &irq_lines[index];
-    if(!line->in_use && line->handler_count == 0 && line->handlers == NULL) {
+    if(line->vector != ISR_SYSCALL && !line->in_use && line->handler_count == 0 && line->handlers == NULL) {
       irq_line_reset(line, (uint8_t)(IRQ_VECTOR_BASE + index));
       line->irq = irq;
       line->in_use = true;
@@ -236,7 +236,9 @@ void irq_initialize(void) {
 
   for(size_t index = 0; index < IRQ_VECTOR_COUNT; ++index) {
     irq_line_reset(&irq_lines[index], (uint8_t)(IRQ_VECTOR_BASE + index));
-    idt_add_isr((int)(IRQ_VECTOR_BASE + index), (void*)irq_vector_stubs[index]);
+    if(irq_lines[index].vector != ISR_SYSCALL) {
+      idt_add_isr(irq_lines[index].vector, (void*)irq_vector_stubs[index]);
+    }
   }
 
   irq_system_initialized = true;

@@ -4,13 +4,13 @@ The kernel brings up application processors (APs) and runs preemptible kernel
 threads and user pthreads on them. Syscalls enter through a CPU-local stack.
 The bootstrap processor (BSP) owns process and wait-queue mutations.
 
-| Area | Implemented | Remaining work |
+| Area | Implemented | Limits and remaining work |
 | --- | --- | --- |
 | CPU discovery and startup (#80, #81, #82) | MADT topology, Limine handoff, CPU-local GDT/TSS, stack and storage | CPU hotplug is outside the initial scope |
 | Scheduling (#83) | Pinned and movable AP kernel threads, priority queues, work stealing, sleep, yield, join, local timer preemption and user pthread migration | User affinity controls and BSP-owned condition-variable waits |
-| Shared state (#85) | IRQ-safe physical frame allocation, CPU-local current task and actual CR3 | Audit VM region ownership, signal delivery, process lifetime and driver locks |
+| Shared state (#85) | IRQ-safe physical frame allocation, CPU-local current task and actual CR3 | BSP owns user VM metadata, signal queues and process lifetime. Console, storage and network wakeups retain BSP affinity. |
 | Interrupts (#84) | Directed wakeups, remote callbacks, local scheduler ticks and shared kernel TLB invalidation | Audit each device handler before routing its line to an AP |
-| Validation (#86) | QEMU topology, native TLS, lock and allocation contention, TLB replacement and preemption tests | Extend affinity and load-distribution coverage |
+| Validation (#86) | QEMU topology, kernel-thread affinity, preemption, concurrent SDK workloads and kernel/user mapping replacement on 1–16 CPUs | User placement is automatic |
 
 Run `make TIMER_SELFTEST=1 build` followed by
 `python3 -B scripts/qemu_smp_validation.py --calls --cpus 1 2 4 8 16`.
@@ -97,7 +97,7 @@ and reports timings for comparison across runs.
 | Physical frame bitmap | The bitmap lock is innermost. Its holders do not allocate from the heap or modify mappings. |
 | AP tasks | Queue locks protect remote publication and stealing. The dispatcher owns a suspended stack until it publishes the task to a queue or completes its join. IRQ callbacks can receive a TLB IPI without acquiring the page-table lock. |
 | Device IRQs | The IRQ registry lock precedes the IOAPIC selector lock. Release the registry lock before invoking a handler. Shared-line registrations must use the same target. |
-| BSP processes | The BSP owns the process table, signal queues, futex waits, user VM regions and syscall return stacks. A local interrupt mask protects this state only while all its writers run on the BSP. |
+| BSP processes | The BSP owns the process table, signal queues, futex waits and user VM regions. Local IRQ masking serializes their writers on the BSP. Each executing CPU owns its active entry stack until it hands the task to a dispatcher. |
 
 The host PMM test maps 64 pages from four workers in one address space.
 The workers share the intermediate page tables. It verifies every frame and
@@ -141,3 +141,44 @@ then blocks in a futex until its peer wakes it and joins.
 AP kernel mutex callers now use BSP wait and donation services and return to
 their AP with their task identity intact. See the timed handoff, interruption,
 priority inversion and expiry probes in [kernel synchronization](../architecture/synchronization.md).
+
+### Integration checks for #42
+
+Build each kernel variant and run its topology and native SDK suites in order.
+
+```sh
+make build vm-check-payload
+python3 -B scripts/qemu_smp_validation.py --users --cpus 1 2 4 8 16
+make TIMER_SELFTEST=1 build
+python3 -B scripts/qemu_smp_validation.py --calls --users --cpus 1 2 4 8 16
+```
+
+| Issue criterion | Evidence in the guest or host test |
+| --- | --- |
+| CPU detection and AP initialization | The runner matches MADT logical and hardware IDs, online acknowledgements, private stack bounds and directed IPIs. The SDK independently reads the CPU count from `/proc/cpus`. |
+| Per-CPU state | `SMP calls` checks each callback's CPU identity. `user-cpu-migration` checks user APIC IDs, TLS and MXCSR across preemption, signal delivery and a blocking syscall. |
+| Synchronization | `SMP calls` checks the exact shared counter. `SMP mutex chain` checks handoff, interruption and expiry under priority inversion. The SDK requeues and cancels a futex waiter while a child checks and unmaps private memory. |
+| Scheduling and load balancing | `SMP threads` exercises a pinned spinner, a higher-priority thread on the same CPU and a movable thread. `SMP bench` compares serial and distributed computations on every CPU. The SDK runs six concurrent heap workers. |
+| Affinity and interrupt distribution | Two kernel threads created for CPU 1 verify their placement across dispatch. `SMP rtc` directs a hardware IRQ to the last CPU and checks the receiver. User pthread placement is automatic. |
+| Shared memory and allocation | `SMP tlb` checks replacement of a cached kernel mapping on every CPU. `user-shared-remap` primes a user mapping on a worker, replaces it at the same address on the leader and checks the new contents after the leader signals completion. Heap batches check frame reclamation after child exit. `make test` includes concurrent PMM and page-table coverage. |
+| Single-CPU regression | The same user workload, remap, blocking futex and join run with leader and worker on CPU 0. AP-only probes require at least two CPUs. |
+
+The legacy user interrupt gate at vector `0x80` is reserved during device IRQ
+allocation. Both that gate and the fast syscall instruction enter with the
+CPU-local kernel GS active and can suspend the caller. The SDK migration
+probe waits through the legacy gate and wakes through the fast syscall path.
+
+Both images passed all 56 SDK checks at each of 1, 2, 4, 8 and 16 vCPUs
+under QEMU 11.1.4. The leader and worker both reported APIC ID 0 in the
+single-CPU guest. In every SMP guest they reported IDs 0 and 1, respectively.
+Each futex wake claimed one waiter and its peer joined successfully. The
+selftest's serial-to-parallel workload ratios were 0.96×, 1.86×, 1.47×,
+3.53× and 3.11× in CPU-count order.
+
+Earlier guests intermittently stopped during init or the user workload.
+A host trace showed QEMU repeatedly delivering local APIC timer events.
+The BSP now clears the initial count before restoring periodic mode after
+a one-shot deadline. This prevents an expired one-tick interval from being
+reused as the heartbeat. The timer hardware test checks that register order.
+After the change, 45 additional selftest boots with AHCI and 1, 2, 4 or 8
+vCPUs reached the shell.

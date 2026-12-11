@@ -15,7 +15,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', type=Path, default=Path('menios.hdd'))
     parser.add_argument('--payload', type=Path, default=Path('build/bin/vm_check.elf'))
-    parser.add_argument('--cpus', type=int, choices=(1, 2), default=2)
+    parser.add_argument('--cpus', type=int, choices=(1, 2, 4, 8, 16), default=2)
     parser.add_argument('--mutex-timing', action='store_true', help='check the 1 ms error budget with TIMER_SELFTEST=1')
     parser.add_argument('--icount', action='store_true', help='advance virtual time by the guest instruction count')
     parser.add_argument('--no-hpet', action='store_true', help='exercise PIT calibration without an HPET')
@@ -121,6 +121,9 @@ def main():
                 text = wait_for(r'VM_CHECK (?:PASS|FAIL) failures=\d+')
                 if f'VM_CPUS online={args.cpus}\n' not in text:
                     raise AssertionError('Unexpected online CPU count in /proc/cpus')
+                placement = re.search(r'VM_USER_CPU leader=(\d+) worker=(\d+) wake=1 joined=1', text)
+                if not placement or ((placement[1] != placement[2]) != (args.cpus > 1)):
+                    raise AssertionError(f'User CPU placement or futex handoff failed: {serial}')
                 cases = re.findall(r'VM_CASE (PASS|FAIL) ([a-z0-9-]+)', text)
                 for result, name in cases:
                     print(result, name, flush=True)
@@ -130,7 +133,7 @@ def main():
                 if any(result != 'PASS' for result, _ in cases) or 'VM_CHECK PASS failures=0' not in text:
                     raise AssertionError('VM regression failed; inspect serial.log')
                 names = [name for _, name in cases]
-                for required in ('user-cpu-migration', 'futex-cancel-fork-unmap', 'extended-clocks', 'pthread-debug-profile', 'pthread-sync-phases', 'pthread-sync-condition', 'pthread-robust-shared',
+                for required in ('user-cpu-migration', 'user-shared-remap', 'futex-cancel-fork-unmap', 'extended-clocks', 'pthread-debug-profile', 'pthread-sync-phases', 'pthread-sync-condition', 'pthread-robust-shared',
                                  'futex-wait-requeue', 'libc-threads', 'pthread-lifecycle', 'stack-overflow-sigsegv', 'kernel-text-isolated', 'rapid-heap-growth-and-exit'):
                     if required not in names:
                         raise AssertionError(f'Missing VM regression: {required}')

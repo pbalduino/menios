@@ -139,3 +139,25 @@ The IRQ arrived within 1% in every instruction-counted sample. End-to-end
 return missed 1% in all configurations. The host-paced runs show lateness at
 interrupt entry and additional delay before resumption. These measurements
 cover QEMU on this host. Physical timer accuracy is still unverified.
+
+### SMP integration rerun
+
+After the LAPIC heartbeat rearm change in #42, the same four guest
+configurations produced the following two-millisecond timeout samples.
+Every wait returned ETIMEDOUT. The last three latency columns give the
+minimum and maximum observed across each five-wait series.
+
+| Reference | Clock | Load | Five returns (µs) | Within 2–3 ms | Jitter (µs) | Deadline to IRQ (µs) | IRQ to wake (µs) | Wake to return (µs) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| HPET | host | idle | 4373, 2586, 2458, 2529, 3361 | 3/5 | 1915 | 313–1654 | 16–49 | 77–464 |
+| HPET | host | loaded | 2968, 3249, 4245, 3144, 2135 | 2/5 | 2110 | 91–1108 | 4–35 | 29–2122 |
+| HPET | icount | idle | 2040, 2040, 2039, 2040, 2039 | 5/5 | 1 | 2–2 | 3–4 | 32–33 |
+| HPET | icount | loaded | 2082, 2042, 2041, 2083, 2042 | 5/5 | 42 | 2–2 | 3–4 | 33–75 |
+| PIT | host | idle | 4436, 3313, 3321, 3393, 3346 | 0/5 | 1123 | 1121–1340 | 26–66 | 74–823 |
+| PIT | host | loaded | 3209, 5720, 3848, 2462, 2636 | 2/5 | 3258 | 369–1432 | 5–24 | 59–2655 |
+| PIT | icount | idle | 2043, 2045, 2044, 2045, 2044 | 5/5 | 2 | 2–3 | 4–5 | 34–36 |
+| PIT | icount | loaded | 2090, 2045, 2047, 2090, 2045 | 5/5 | 45 | 2–4 | 4–5 | 36–81 |
+
+Seven of twenty host-paced waits and all twenty instruction-counted waits
+returned within 2–3 ms. All forty missed the 1% end-to-end target. Only the
+idle instruction-counted runs stayed below 10 µs peak-to-peak jitter.

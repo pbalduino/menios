@@ -225,6 +225,9 @@ void lapic_timer_rearm(void) {
       one_shot = false;
     }
   } else if(one_shot) {
+    // An overdue deadline can leave a one-tick initial count. Disarm it
+    // before selecting periodic mode, which would repeat that interval.
+    write_lapic(LAPIC_TIMER_INIT,0);
     write_lapic(LAPIC_TIMER_LVT,TIMER_VECTOR | (1u<<17));
     write_lapic(LAPIC_TIMER_INIT,heartbeat_count);
     one_shot = false;
