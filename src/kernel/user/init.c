@@ -53,7 +53,7 @@ void user_init_launch(void) {
 
   init_mount_root();
 
-  proc_create_user(proc, "init", init_elf_start, code_size, NULL);
+  proc_create_init(proc, init_elf_start, code_size);
   proc_set_priority(proc, PROC_PRIO_NORMAL);
   serial_printf("user_init_launch: queued init process pid %u\n", proc->pid);
   proc_execute(proc);

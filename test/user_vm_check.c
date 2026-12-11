@@ -29,6 +29,21 @@ static int wait_code(pid_t pid, int code) {
   int status = 0;
   return pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == code;
 }
+// More orphans than process slots can only complete if init reaps them.
+static int orphan_reaping(void) {
+  const struct timespec poll_interval = {.tv_nsec = 125000000};
+  for(unsigned i = 0; i < 20; i++) {
+    pid_t parent = fork();
+    if(parent == 0) {
+      pid_t child = fork();
+      if(child == 0) { _exit(23); }
+      _exit(child > 0 ? 7 : 1);
+    }
+    if(!wait_code(parent, 7)) { return 0; }
+    nanosleep(&poll_interval, NULL);
+  }
+  return 1;
+}
 static int fault_case(unsigned char* p, int kind) {
   pid_t pid = fork();
   if(pid == 0) {
@@ -276,6 +291,7 @@ int main(void) {
   check(user_cpu_check(online), "user-cpu-migration");
   check(shared_remap_check(), "user-shared-remap");
   check(extended_clocks(), "extended-clocks");
+  check(orphan_reaping(), "init-reaps-orphans");
   check(stack_probe(), "sparse-stack-growth");
   pid_t overflow = fork();
   if(overflow == 0) {

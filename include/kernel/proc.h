@@ -16,6 +16,7 @@ extern "C" {
 struct syscall_frame_t;
 
 #define PROC_KERNEL 0
+#define PROC_INIT_PID 1u
 #define PROC_MAX   16
 
 /*
@@ -303,6 +304,7 @@ void proc_execute(proc_info_p proc);
 void proc_exit(int code);
 void proc_exit_signal(int signo);
 cpu_state_p proc_switch(cpu_state_p state);
+void proc_create_init(proc_info_p proc, const void* code_blob, size_t code_size);
 void proc_create_user(proc_info_p proc, const char* name, const void* code_blob, size_t code_size, void* arg);
 bool proc_register_user_segment(proc_info_p proc, phys_addr_t phys, size_t pages);
 void proc_unregister_user_segment(proc_info_p proc, phys_addr_t phys, size_t pages);

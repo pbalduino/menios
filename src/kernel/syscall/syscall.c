@@ -2320,7 +2320,9 @@ static uint64_t syscall_kill_handler(syscall_frame_t* frame) {
     return frame->rax;
   }
 
-  if(target == &kernel_process_info) {
+  if(target == &kernel_process_info ||
+     (target->pid == PROC_INIT_PID && proc_group(current) != target &&
+      target->signal_actions[signo].sa_handler == SIG_DFL)) {
     frame->rax = (uint64_t)(-EPERM);
     return frame->rax;
   }

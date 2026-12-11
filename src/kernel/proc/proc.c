@@ -41,8 +41,8 @@
 #define SCHED_TRACE(...) ((void)0)
 #endif
 
-uint64_t last_pid = 0;
-uint32_t proc_allocate_id(void) { return __atomic_fetch_add(&last_pid, 1, __ATOMIC_RELAXED); }
+static uint64_t next_task_id = PROC_INIT_PID + 1;
+uint32_t proc_allocate_id(void) { return __atomic_fetch_add(&next_task_id, 1, __ATOMIC_RELAXED); }
 static uint64_t last_exec = 0;
 
 static void __attribute__((noreturn)) proc_first_entry(void);
@@ -239,6 +239,7 @@ static void proc_link_child(proc_info_p parent, proc_info_p child) {
   if(parent == NULL || child == NULL) {
     return;
   }
+  child->parent = parent;
   child->sibling_next = parent->first_child;
   parent->first_child = child;
   parent->children_count++;
@@ -820,14 +821,15 @@ cpu_state_p proc_switch(cpu_state_p frame) {
   return frame;
 }
 
-void proc_create(proc_info_p proc, const char* name, void (*entrypoint)(void *), void* arg) {
+static void proc_create_with_id(proc_info_p proc, uint32_t pid, const char* name,
+                                void (*entrypoint)(void *), void* arg) {
   memset(proc->name, 0, sizeof(proc->name));
   strncpy(proc->name, name, sizeof(proc->name) - 1);
   proc->first_child = NULL;
   proc->sibling_next = NULL;
   proc->children_count = 0;
   proc->parent = current;
-  proc->pid = proc_allocate_id();
+  proc->pid = pid;
   proc->tid = proc->pid;
   proc->group_leader = NULL;
   proc->thread_name_set = false;
@@ -912,6 +914,10 @@ void proc_create(proc_info_p proc, const char* name, void (*entrypoint)(void *),
   proc->shm_attachment_count = 0;
   proc_set_priority(proc, PROC_PRIO_NORMAL);
   proc->time_slice_remaining_us = proc->quantum_us;
+}
+
+void proc_create(proc_info_p proc, const char* name, void (*entrypoint)(void *), void* arg) {
+  proc_create_with_id(proc, proc_allocate_id(), name, entrypoint, arg);
 }
 
 static inline virt_addr_t user_code_base(uint32_t pid) {
@@ -2051,8 +2057,9 @@ bool proc_user_copy_out(proc_info_p proc, virt_addr_t dest, const void* src, siz
   return proc_user_copy(proc, dest, (void*)src, length, true);
 }
 
-void proc_create_user(proc_info_p proc, const char* name, const void* code_blob, size_t code_size, void* arg) {
-  proc_create(proc, name, NULL, arg);
+static void proc_create_user_with_id(proc_info_p proc, uint32_t pid, const char* name,
+                                     const void* code_blob, size_t code_size, void* arg) {
+  proc_create_with_id(proc, pid, name, NULL, arg);
 
   proc->user_mode = true;
 
@@ -2131,6 +2138,14 @@ void proc_create_user(proc_info_p proc, const char* name, const void* code_blob,
   proc->cpu_state->rflags = 0x202;
 }
 
+void proc_create_init(proc_info_p proc, const void* code_blob, size_t code_size) {
+  proc_create_user_with_id(proc, PROC_INIT_PID, "init", code_blob, code_size, NULL);
+}
+
+void proc_create_user(proc_info_p proc, const char* name, const void* code_blob, size_t code_size, void* arg) {
+  proc_create_user_with_id(proc, proc_allocate_id(), name, code_blob, code_size, arg);
+}
+
 void proc_execute(proc_info_p proc) {
   if(proc == NULL) {
     return;
@@ -2168,7 +2183,7 @@ void scheduler_initialize(void) {
   memset(current->cpu_state, 0, sizeof(cpu_state_t));
   current->kernel_rsp = (uint64_t)current->cpu_state;
 
-  current->pid = proc_allocate_id();
+  current->pid = 0;
   current->address_space_root = pmm_get_kernel_cr3();
   proc_set_priority(current, PROC_PRIO_IDLE);
   current->state = PROC_STATE_RUNNING;
@@ -2280,6 +2295,30 @@ static inline int encode_signal_status(int signo) {
   return signo & 0x7f;
 }
 
+static void proc_become_zombie(proc_info_p owner, int status) {
+  if(owner->pid == PROC_INIT_PID) {
+    serial_printf("init exited with status %d; system halted\n", status);
+    halt();
+  }
+  if(owner->first_child) {
+    proc_info_p init = proc_find_by_pid(PROC_INIT_PID);
+    if(!init) { serial_printf("missing init during orphan adoption\n"); halt(); }
+    while(owner->first_child) {
+      proc_info_p child = owner->first_child;
+      owner->first_child = child->sibling_next;
+      proc_link_child(init, child);
+      if(child->state == PROC_STATE_ZOMBIE || child->stop_status_pending || child->continued_pending) {
+        proc_wake_waiting_parent(child);
+      }
+    }
+    owner->children_count = 0;
+  }
+  owner->state = PROC_STATE_ZOMBIE;
+  owner->exit_code = status;
+  owner->stopped = owner->stop_status_pending = owner->continued_pending = false;
+  proc_wake_waiting_parent(owner);
+}
+
 void proc_thread_exit(uintptr_t result) {
   proc_info_p owner = proc_group(current);
   ktls_cleanup(current);
@@ -2310,11 +2349,8 @@ void proc_thread_exit(uintptr_t result) {
       if(t && t != current && t->group_leader == owner) { scheduler_retire_process(t); }
     }
     if(current != owner) { current->state = PROC_STATE_TERMINATED; }
-    owner->state = PROC_STATE_ZOMBIE;
-    owner->exit_code = owner->group_status;
+    proc_become_zombie(owner, owner->group_status);
     serial_printf("proc_exit: Process %s exited with status %d\n", owner->name, owner->exit_code);
-    owner->stopped = owner->stop_status_pending = owner->continued_pending = false;
-    proc_wake_waiting_parent(owner);
   }
   scheduler_actions |= SCHED_ACTION_FORCE;
 }
@@ -2349,6 +2385,7 @@ int proc_kill_pid(uint32_t pid, int code) {
     return -ESRCH;
   }
 
+  if(target->pid == PROC_INIT_PID) { return -EPERM; }
   if(target->state == PROC_STATE_ZOMBIE || target->state == PROC_STATE_TERMINATED) {
     return -ESRCH;
   }
@@ -2369,20 +2406,7 @@ int proc_kill_pid(uint32_t pid, int code) {
     target->exit_pending = true;
     return proc_signal_send(target, SIGKILL);
   }
-  target->exit_code = code;
-  target->state = PROC_STATE_ZOMBIE;
-  target->stopped = false;
-  target->stop_status_pending = false;
-  target->continued_pending = false;
-  proc_info_p parent = target->parent;
-  if(parent != NULL && parent->waitpid_waiting) {
-    if(parent->waitpid_target == -1 || parent->waitpid_target == (int)target->pid) {
-      parent->waitpid_waiting = false;
-      parent->waitpid_target = -1;
-      proc_mark_ready(parent);
-    }
-  }
-
+  proc_become_zombie(target, code);
   scheduler_actions |= SCHED_ACTION_FORCE;
   return 0;
 }

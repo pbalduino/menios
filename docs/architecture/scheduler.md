@@ -17,6 +17,19 @@ higher-priority task becomes ready.
 * Terminated processes are drained lazily when encountered, which triggers the
   existing stack and address-space teardown path.
 
+## Orphan adoption and wait
+
+PID 0 belongs to the bootstrap kernel task. PID 1 is reserved for user init
+even when boot-time kernel threads start first. A process remains the parent
+until its last thread exits. At that point its live and zombie children move
+to init, retaining pending wait statuses. A successful wait consumes a zombie
+once and releases its process slot, mappings and descriptors.
+
+Init drains `waitpid(-1, ..., WNOHANG)` while supervising the shell and network
+service. Adopted children need no service-specific restart action. The kernel
+rejects external signals with default disposition sent to init and halts if init
+itself exits.
+
 ## Time Slicing
 
 * Default quanta: idle (1 ms), low (4 ms), normal (6 ms), high (8 ms), realtime

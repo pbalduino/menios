@@ -191,13 +191,7 @@ static void run_shell(void) {
 // Network policy is read by /bin/netctl from /etc/network.conf. Init only
 // supervises this child; shell respawns never reapply network configuration.
 static void supervise_network(long* pid, unsigned* retry_ticks, unsigned* attempts) {
-  if(*pid>0) {
-    int status=0;
-    long rc=__menios_syscall3(SYS_WAITPID,*pid,(long)&status,1); // WNOHANG
-    if(rc==0) { return; }
-    write_log_num("[init] network exited status=",status);
-    *pid=-1; *retry_ticks=50;
-  }
+  if(*pid > 0) { return; }
   if(*retry_ticks) { (*retry_ticks)--; return; }
   if(*attempts>=3) {
     if(*pid!=-2) { write_log("[init] network restart budget exhausted; shell remains available\n"); *pid=-2; }
@@ -215,6 +209,23 @@ static void supervise_network(long* pid, unsigned* retry_ticks, unsigned* attemp
   }
   if(child>0) { *pid=child; write_log_num("[init] network pid=",child); }
   else { write_log("[init] network fork failed\n"); *retry_ticks=50; }
+}
+
+static int reap_children(long shell, long* network, unsigned* retry, int* shell_status) {
+  int shell_exited = 0;
+  int status;
+  long pid;
+  while((pid = __menios_syscall3(SYS_WAITPID, -1, (long)&status, 1)) > 0) {
+    if(pid == shell) {
+      *shell_status = status;
+      shell_exited = 1;
+    } else if(pid == *network) {
+      write_log_num("[init] network exited status=", status);
+      *network = -1;
+      *retry = 50;
+    }
+  }
+  return shell_exited;
 }
 
 void _start(void) {
@@ -244,6 +255,8 @@ void _start(void) {
     }
 
     if(pid < 0) {
+      reap_children(-1, &network_pid, &network_retry, NULL);
+      supervise_network(&network_pid, &network_retry, &network_attempts);
       write_str(STDERR_FILENO, "[init] fork failed\n");
       write_log("[init] fork failed path\n");
       sleep_us(500000);
@@ -254,20 +267,12 @@ void _start(void) {
     write_log("[init] parent fork branch\n");
 
     int status = 0;
-    long rc;
-    do {
-      supervise_network(&network_pid,&network_retry,&network_attempts);
-      rc=__menios_syscall3(SYS_WAITPID,pid,(long)&status,1); // WNOHANG
-      if(rc==0) { sleep_us(100000); }
-    } while(rc==0);
-    write_log_num("[init] waitpid rc=", rc);
-    write_log_num("[init] waitpid status=", status);
-    if(rc < 0) {
-      write_str(STDERR_FILENO, "[init] waitpid failed\n");
-      write_log("[init] waitpid failure loop\n");
-      sleep_us(500000);
-      continue;
+    while(!reap_children(pid, &network_pid, &network_retry, &status)) {
+      supervise_network(&network_pid, &network_retry, &network_attempts);
+      sleep_us(100000);
     }
+    write_log_num("[init] waitpid rc=", pid);
+    write_log_num("[init] waitpid status=", status);
 
     write_str(STDOUT_FILENO, "[init] shell exited, restarting\n");
     write_log("[init] restarting shell\n");

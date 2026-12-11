@@ -134,7 +134,7 @@ def main():
                     raise AssertionError('VM regression failed; inspect serial.log')
                 names = [name for _, name in cases]
                 for required in ('user-cpu-migration', 'user-shared-remap', 'futex-cancel-fork-unmap', 'extended-clocks', 'pthread-debug-profile', 'pthread-sync-phases', 'pthread-sync-condition', 'pthread-robust-shared',
-                                 'futex-wait-requeue', 'libc-threads', 'pthread-lifecycle', 'stack-overflow-sigsegv', 'kernel-text-isolated', 'rapid-heap-growth-and-exit'):
+                                 'init-reaps-orphans', 'futex-wait-requeue', 'libc-threads', 'pthread-lifecycle', 'stack-overflow-sigsegv', 'kernel-text-isolated', 'rapid-heap-growth-and-exit'):
                     if required not in names:
                         raise AssertionError(f'Missing VM regression: {required}')
                 if names.count('free-pages-after-waitpid') != 3 or names.count('concurrent-resident-heaps') != 3:

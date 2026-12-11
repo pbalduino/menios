@@ -326,6 +326,38 @@ void test_waitpid_releases_files_mappings_and_framebuffer(void) {
   TEST_ASSERT_EQUAL_INT(-ECHILD, proc_waitpid(&first, -1, 0, &status));
 }
 
+void test_init_adopts_live_and_zombie_children_before_parent_is_reaped(void) {
+  first.pid = PROC_INIT_PID;
+  proc_table_insert(&first);
+  proc_info_p parent = make_process(false);
+  proc_info_p live = make_process(false);
+  proc_info_p zombie = make_process(false);
+  live->pid = 43;
+  zombie->pid = 44;
+  proc_link_child(&first, parent);
+  proc_link_child(parent, live);
+  proc_link_child(parent, zombie);
+  TEST_ASSERT_EQUAL_INT(0, proc_kill_pid(44, 9 << 8));
+  current = parent;
+  proc_exit(7);
+  current = &first;
+  TEST_ASSERT_EQUAL_PTR(&first, live->parent);
+  TEST_ASSERT_EQUAL_PTR(&first, zombie->parent);
+  TEST_ASSERT_EQUAL_UINT(3, first.children_count);
+  int status;
+  TEST_ASSERT_EQUAL_INT(42, proc_waitpid(&first, 42, 0, &status));
+  TEST_ASSERT_EQUAL_INT(7 << 8, status);
+  TEST_ASSERT_EQUAL_INT(44, proc_waitpid(&first, -1, 0, &status));
+  TEST_ASSERT_EQUAL_INT(9 << 8, status);
+  TEST_ASSERT_EQUAL_INT(-ECHILD, proc_waitpid(&first, 44, 0, NULL));
+  TEST_ASSERT_EQUAL_INT(0, proc_kill_pid(43, 3 << 8));
+  TEST_ASSERT_EQUAL_INT(43, proc_waitpid(&first, -1, 0, &status));
+  TEST_ASSERT_EQUAL_INT(3 << 8, status);
+  TEST_ASSERT_EQUAL_INT(-ECHILD, proc_waitpid(&first, -1, 0, NULL));
+  TEST_ASSERT_NULL(proc_find_by_pid(43));
+  current = &kernel_process_info;
+}
+
 void test_cleanup_preserves_shared_files_and_kernel_page_table(void) {
   proc_info_p proc = make_process(false);
   file_t* shared = proc->files[0].file;
@@ -891,6 +923,7 @@ int main(void) {
   RUN_TEST(test_wakeup_removes_sleeping_task_and_does_not_enqueue_twice);
   RUN_TEST(test_terminated_task_is_not_woken);
   RUN_TEST(test_waitpid_releases_files_mappings_and_framebuffer);
+  RUN_TEST(test_init_adopts_live_and_zombie_children_before_parent_is_reaped);
   RUN_TEST(test_cleanup_preserves_shared_files_and_kernel_page_table);
   RUN_TEST(test_cleanup_unlinks_ready_and_sleeping_processes);
   RUN_TEST(test_switch_keeps_active_stack_and_address_space_until_switched);
