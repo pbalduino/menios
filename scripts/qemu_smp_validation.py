@@ -18,7 +18,7 @@ def check(image, count, out, calls):
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             log = serial.read_text(errors='replace') if serial.exists() else ''
-            threads_done = not calls or count == 1 or 'SMP threads spinner=' in log
+            threads_done = not calls or count == 1 or 'SMP mutex chain status=' in log
             if 'Kernel entering idle loop' in log and threads_done:
                 break
             if proc.poll() is not None:
@@ -43,6 +43,7 @@ def check(image, count, out, calls):
             assert f'SMP tlb cpus={count} status=PASS' in log, serial
             if count > 1:
                 assert f'SMP rtc target={count-1} observed={count-1} status=PASS' in log, serial
+                assert 'SMP mutex chain status=PASS' in log, serial
                 assert 'SMP threads spinner=0 high=0 mobile=0 destructors=3 status=PASS' in log, serial
             assert f'SMP calls cpus={count} increments={count * 512} status=PASS' in log, serial
         print(f'PASS {count} vCPU(s): {serial}', flush=True)

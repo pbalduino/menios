@@ -26,7 +26,7 @@ and queue insertion to `proc_mark_ready()`; it does not assign `READY` first.
 
 Mutex operations require thread context. `kmutex_lock()` returns zero on success
 and a negative errno on failure, including recursive acquisition (`-EDEADLK`)
-and failure to allocate a contended wait node (`-ENOMEM`). Masking the internal
+and interruption of an interruptible wait (`-EINTR`). Masking the internal
 spinlock does not make the blocking mutex suitable for IRQ handlers.
 
 ## Condition Variables
@@ -84,5 +84,58 @@ contended mutex handoffs, duplicate/terminated wakeups, signal and broadcast,
 spurious-wake cleanup, and semaphore/cache progress under allocation failure.
 `make test-workqueue` checks the separate IRQ-safe submission contract.
 Native shell and SCI checks are described in [shell validation](../shell_validation.md).
-These guarantees apply to the current scheduler; SMP synchronization remains
-separate work.
+
+
+### Kernel mutexes across CPUs
+
+AP kernel threads hand their own stack to the BSP for mutex operations. A
+dispatcher publishes a saved stack under the service queue lock and sends a
+reschedule IPI. The BSP performs the owner check, registers an interruptible
+or timed wait, and updates the donation graph. It sends the task back to its
+AP runqueue only after switching off that stack. The mutex owner retains its
+task identity across both handoffs. A try operation checks the mutex once in
+the service context. Wait timeouts include transfer to the BSP.
+
+The donation graph contains BSP tasks and AP kernel threads that have entered
+mutex service. The BSP recomputes effective priorities across the full chain.
+It updates a remote runnable owner's queue under its AP queue lock and kicks
+the CPU to reconsider the boosted owner. Unlock, interruption and expiry
+withdraw the corresponding donation. The service queue lock is released
+before scheduling. No mutex spinlock crosses a stack switch. AP threads must
+release their locks before exiting. Condition-variable and semaphore wait
+queues continue to require BSP task context.
+
+Build with `make TIMER_SELFTEST=1 build` and run
+`python3 scripts/qemu_smp_validation.py --calls --cpus 2 4 8 16`. A low-priority
+AP owner competes with a higher-priority CPU-bound task. The low owner runs
+again when a waiter on a second mutex donates through the middle owner.
+Handoff, SIGTERM and expiry check the return value, final ownership, waiter
+counts and priority withdrawal. With four vCPUs the low, middle and high tasks
+run on CPUs 1, 0 and 2. The boundary test times a second AP waiter as the BSP
+owner releases its mutex before, at, and after the 2 ms deadline.
+
+| vCPUs | Five boundary waits in µs, with return codes |
+| --- | --- |
+| 2 | 184 (0), 1940 (0), 2062 (-110), 2128 (-110), 2132 (-110) |
+| 4 | 185 (0), 1932 (0), 2068 (-110), 2131 (-110), 2130 (-110) |
+| 8 | 178 (0), 1942 (0), 2061 (-110), 2131 (-110), 2129 (-110) |
+| 16 | 214 (0), 1953 (0), 2064 (-110), 2137 (-110), 2132 (-110) |
+
+For the separate 2–3 ms return-time criterion, run
+`python3 scripts/qemu_timer_validation.py`. QEMU 11.1.4 used q35, 512 MiB
+and one vCPU. The HPET configuration used a LAPIC interrupt. The PIT
+calibration configuration used the LAPIC clock with PIT interrupts.
+All forty calls returned ETIMEDOUT.
+
+| Reference | Clock | CPU load | Five waits (µs) | Within 2–3 ms |
+| --- | --- | --- | --- | --- |
+| HPET | host | idle | 3309, 3407, 2439, 3221, 3349 | 1/5 |
+| HPET | host | loaded | 3368, 2379, 3238, 3250, 3269 | 1/5 |
+| HPET | icount | idle | 2040, 2040, 2040, 2039, 2039 | 5/5 |
+| HPET | icount | loaded | 2082, 2041, 2042, 2082, 2041 | 5/5 |
+| PIT | host | idle | 3660, 3418, 3337, 3436, 3181 | 0/5 |
+| PIT | host | loaded | 2270, 2427, 3235, 3959, 3687 | 2/5 |
+| PIT | icount | idle | 2043, 2045, 2044, 2045, 2044 | 5/5 |
+| PIT | icount | loaded | 2090, 2047, 2047, 2090, 2045 | 5/5 |
+
+The strict timeout criterion remains open for host-paced execution.

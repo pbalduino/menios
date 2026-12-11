@@ -5,6 +5,7 @@
 #include <kernel/mutex.h>
 #include <kernel/proc.h>
 #include <kernel/tsc.h>
+#include <kernel/smp_scheduler.h>
 
 struct kmutex_wait_node {
   kmutex_wait_node_t* next;
@@ -45,6 +46,7 @@ static void enqueue(kmutex_t* m, kmutex_wait_node_t* w) {
   ++m->stats.contentions;
   if(++m->stats.waiters > m->stats.peak_waiters) { m->stats.peak_waiters = m->stats.waiters; }
   w->proc->waiting_on_kmutex = true;
+  w->proc->mutex_interruptible = w->interruptible;
   w->proc->wait_owner = m->owner;
   w->proc->donate_priority = true;
   proc_update_donations();
@@ -58,6 +60,7 @@ static void unlink_waiter(kmutex_t* m, kmutex_wait_node_t* w) {
       if(m->waiters_tail == p) { m->waiters_tail = prev; }
       --m->stats.waiters;
       w->proc->waiting_on_kmutex = false;
+      w->proc->mutex_interruptible = false;
       w->proc->wait_owner = NULL;
       w->proc->donate_priority = false;
       return;
@@ -66,10 +69,10 @@ static void unlink_waiter(kmutex_t* m, kmutex_wait_node_t* w) {
   }
 }
 
-static int wait_locked(kmutex_t* m, bool timed, uint64_t ms, bool interruptible) {
+static int wait_locked(kmutex_t* m, bool timed, uint64_t us, bool interruptible) {
   int err = 0;
   uint64_t now = unix_time_us();
-  uint64_t deadline = !timed ? 0 : ms > (UINT64_MAX - now) / 1000 ? UINT64_MAX : now + ms * 1000;
+  uint64_t deadline = !timed ? 0 : us > UINT64_MAX - now ? UINT64_MAX : now + us;
   kmutex_wait_node_t w = {.proc = current, .deadline = deadline, .interruptible = interruptible};
   enqueue(m, &w);
   while(!w.result && !(err = stop_waiting(&w, unix_time_us()))) {
@@ -90,7 +93,16 @@ static int wait_locked(kmutex_t* m, bool timed, uint64_t ms, bool interruptible)
 
 static int take(kmutex_t* m, bool try_only, bool timed, uint64_t ms, bool interruptible) {
   if(!m || !current) { return finish(EINVAL); }
+  uint64_t remaining = ms > UINT64_MAX / 1000 ? UINT64_MAX : ms * 1000;
   uint64_t flags = interrupts_save_disable();
+#ifdef MENIOS_KERNEL
+  uint64_t start = timed && current->ap_kernel ? read_tsc() : 0;
+  bool remote = smp_enter_mutex_service();
+  if(remote && start) {
+    uint64_t transit = tsc_ticks_to_ns(read_tsc() - start) / 1000;
+    remaining = transit < remaining ? remaining - transit : 0;
+  }
+#endif
   spinlock_lock(&m->lock);
   int err = 0;
   if(!m->owner) { acquired(m, current, m->profile_hold_time ? unix_time_us() : 0); }
@@ -98,11 +110,14 @@ static int take(kmutex_t* m, bool try_only, bool timed, uint64_t ms, bool interr
     if(m->depth == UINT_MAX) { err = EAGAIN; } else { ++m->depth; }
   } else if(try_only) { err = EBUSY; }
   else if(proc_wait_cycle(current, m->owner)) { ++m->stats.deadlocks; err = EDEADLK; }
-  else if(timed && !ms) { ++m->stats.timeouts; err = ETIMEDOUT; }
+  else if(timed && !remaining) { ++m->stats.timeouts; err = ETIMEDOUT; }
   else {
-    err = wait_locked(m, timed, ms, interruptible);
+    err = wait_locked(m, timed, remaining, interruptible);
   }
   spinlock_unlock(&m->lock);
+#ifdef MENIOS_KERNEL
+  if(remote) { smp_leave_mutex_service(); }
+#endif
   interrupts_restore(flags);
   return finish(err);
 }
@@ -138,6 +153,9 @@ static void handoff(kmutex_t* m, uint64_t now) {
 int kmutex_unlock(kmutex_t* m) {
   if(!m || !current) { return finish(EINVAL); }
   uint64_t flags = interrupts_save_disable();
+#ifdef MENIOS_KERNEL
+  bool remote = smp_enter_mutex_service();
+#endif
   spinlock_lock(&m->lock);
   int err = 0;
   if(m->owner != current) { err = EPERM; }
@@ -153,6 +171,9 @@ int kmutex_unlock(kmutex_t* m) {
     if(m->waiters_head) { handoff(m, now); }
   }
   spinlock_unlock(&m->lock);
+#ifdef MENIOS_KERNEL
+  if(remote) { smp_leave_mutex_service(); }
+#endif
   interrupts_restore(flags);
   return finish(err);
 }

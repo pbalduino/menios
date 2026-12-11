@@ -7,7 +7,7 @@ The bootstrap processor (BSP) owns process and wait-queue mutations.
 | Area | Implemented | Remaining work |
 | --- | --- | --- |
 | CPU discovery and startup (#80, #81, #82) | MADT topology, Limine handoff, CPU-local GDT/TSS, stack and storage | CPU hotplug is outside the initial scope |
-| Scheduling (#83) | Pinned and movable AP kernel threads, priority queues, work stealing, sleep, yield, join, local timer preemption and user pthread migration | User affinity controls and kernel mutex blocking on APs |
+| Scheduling (#83) | Pinned and movable AP kernel threads, priority queues, work stealing, sleep, yield, join, local timer preemption and user pthread migration | User affinity controls and BSP-owned condition-variable waits |
 | Shared state (#85) | IRQ-safe physical frame allocation, CPU-local current task and actual CR3 | Audit VM region ownership, signal delivery, process lifetime and driver locks |
 | Interrupts (#84) | Directed wakeups, remote callbacks, local scheduler ticks and shared kernel TLB invalidation | Audit each device handler before routing its line to an AP |
 | Validation (#86) | QEMU topology, native TLS, lock and allocation contention, TLB replacement and preemption tests | Extend affinity and load-distribution coverage |
@@ -137,3 +137,7 @@ between remote slices. Run `make build vm-check-payload` followed by
 `python3 scripts/qemu_vm_validation.py --cpus 2`. The SDK probe reads APIC
 IDs in user mode, checks TLS and MXCSR through migration and a directed signal,
 then blocks in a futex until its peer wakes it and joins.
+
+AP kernel mutex callers now use BSP wait and donation services and return to
+their AP with their task identity intact. See the timed handoff, interruption,
+priority inversion and expiry probes in [kernel synchronization](../architecture/synchronization.md).

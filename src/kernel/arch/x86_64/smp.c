@@ -99,13 +99,18 @@ void smp_flush_kernel_tlb(void) {
 
 bool smp_kick_cpu(size_t index) {
   struct smp_cpu* cpu = smp_cpu_at(index);
-  return index && cpu && __atomic_load_n(&cpu->state, __ATOMIC_ACQUIRE) == CPU_ONLINE &&
+  return cpu && __atomic_load_n(&cpu->state, __ATOMIC_ACQUIRE) == CPU_ONLINE &&
          send_ipi(cpu->apic_id, IPI_VECTOR);
 }
 
 void smp_ipi_received(cpu_state_p frame) {
   struct smp_cpu* cpu = smp_find_cpu(apic_current_processor_id());
   if(cpu) { __atomic_add_fetch(&cpu->ipi_count, 1, __ATOMIC_RELAXED); }
+  if(!smp_current_index()) {
+    apic_send_eoi();
+    proc_switch(frame);
+    return;
+  }
   // Preempt a running AP task so requests are handled on the dispatcher stack.
   smp_timer_tick(frame);
 }

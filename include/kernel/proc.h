@@ -43,6 +43,7 @@ struct syscall_frame_t;
 #define PROC_STATE_ZOMBIE     5
 #define PROC_STATE_STOPPED    6
 #define PROC_STATE_TERMINATED 7
+#define PROC_STATE_BSP_SERVICE 8
 
 #define PROC_PRIO_IDLE    0
 #define PROC_PRIO_LOW     1
@@ -133,7 +134,13 @@ typedef struct proc_info_t {
   struct futex_owned* owned_futexes;
   struct futex_wait* futex_wait;
   proc_info_p  wait_owner;
+  proc_info_p  donation_next;
+  uint8_t      computed_priority;
+  size_t       mutex_cpu;
+  bool         mutex_service;
+  bool         ap_kernel;
   bool         waiting_on_kmutex;
+  bool         mutex_interruptible;
   bool         donate_priority;
   uint8_t      base_priority;
   proc_info_p  exec_requester;

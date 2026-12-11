@@ -529,7 +529,7 @@ static void scheduler_reap_deferred(void) {
 void proc_finish_switch(void) {
 #ifdef MENIOS_KERNEL
   if(smp_current_index()) { return; }
-  smp_user_publish();
+  smp_publish_stacks();
 #endif
   scheduler_reap_deferred();
 }
@@ -639,6 +639,7 @@ cpu_state_p proc_switch(cpu_state_p frame) {
   }
 
 #ifdef MENIOS_KERNEL
+  smp_collect_mutex_requests();
   smp_user_collect();
 #endif
   scheduler_wake_sleepers(now);
@@ -823,6 +824,8 @@ void proc_create(proc_info_p proc, const char* name, void (*entrypoint)(void *),
   proc->waiting_address = proc->wait_started_ns = proc->last_deadlock_owner = 0;
   memset(proc->lock_samples, 0, sizeof(proc->lock_samples));
   proc->ktls = (struct ktls_storage){0};
+  proc->ap_kernel = false;
+  proc->mutex_interruptible = false;
   proc->owned_futexes = NULL;
   proc->futex_wait = NULL;
   proc->wait_owner = NULL;
@@ -1219,32 +1222,45 @@ void proc_set_priority(proc_info_p proc, uint8_t priority) {
   proc->time_slice_remaining_us = proc->quantum_us;
 }
 
-// At most PROC_MAX edges can participate in a transitive donation.
+// The BSP owns the donation graph, including AP tasks while they hold locks.
 void proc_update_donations(void) {
-  uint8_t effective[PROC_MAX] = {0};
+  proc_info_p tasks = NULL;
+#ifdef MENIOS_KERNEL
+  tasks = smp_mutex_tasks;
+#endif
   for(unsigned i = 0; i < PROC_MAX; ++i) {
-    if(procs[i]) { effective[i] = procs[i]->base_priority; }
+    if(procs[i]) {
+      procs[i]->donation_next = tasks;
+      tasks = procs[i];
+    }
   }
-  for(unsigned pass = 0; pass < PROC_MAX; ++pass) {
-    bool changed = false;
-    for(unsigned i = 0; i < PROC_MAX; ++i) {
-      proc_info_p t = procs[i];
-      if(!t || !t->donate_priority || !t->wait_owner) { continue; }
-      for(unsigned j = 0; j < PROC_MAX; ++j) {
-        if(procs[j] == t->wait_owner && effective[j] < effective[i]) {
-          effective[j] = effective[i];
+  for(proc_info_p t = tasks; t; t = t->donation_next) { t->computed_priority = t->base_priority; }
+  bool changed;
+  do {
+    changed = false;
+    for(proc_info_p t = tasks; t; t = t->donation_next) {
+      proc_info_p owner = t->wait_owner;
+      if(!t->donate_priority || !owner) { continue; }
+      for(proc_info_p p = tasks; p; p = p->donation_next) {
+        if(p == owner && p->computed_priority < t->computed_priority) {
+          p->computed_priority = t->computed_priority;
           changed = true;
         }
       }
     }
-    if(!changed) { break; }
-  }
-  for(unsigned i = 0; i < PROC_MAX; ++i) {
-    proc_info_p t = procs[i];
-    if(!t || t->priority == effective[i]) { continue; }
+  } while(changed);
+  for(proc_info_p t = tasks; t; t = t->donation_next) {
+    uint8_t priority = t->computed_priority;
+    if(__atomic_load_n(&t->priority, __ATOMIC_ACQUIRE) == priority) { continue; }
+#ifdef MENIOS_KERNEL
+    if(t->ap_kernel && !t->mutex_service) {
+      smp_requeue_priority(t, priority);
+      continue;
+    }
+#endif
     if(t->state == PROC_STATE_READY) { ready_queue_remove(t); }
-    t->priority = effective[i];
-    t->quantum_us = scheduler_get_quantum(t->priority);
+    t->priority = priority;
+    t->quantum_us = scheduler_get_quantum(priority);
     if(t->state == PROC_STATE_READY) { ready_queue_push(t); }
   }
 }
@@ -1323,6 +1339,11 @@ void proc_mark_ready(proc_info_p proc) {
   }
 
   sleep_queue_remove(proc);
+  if(proc->mutex_interruptible && proc->donate_priority && proc_signal_has_unblocked(proc)) {
+    proc->wait_owner = NULL;
+    proc->donate_priority = false;
+    proc_update_donations();
+  }
   proc->state = PROC_STATE_READY;
   proc->time_slice_remaining_us = proc->quantum_us;
   proc->sleep_until = 0;

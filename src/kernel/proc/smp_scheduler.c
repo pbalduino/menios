@@ -25,6 +25,13 @@ struct ap_scheduler {
 };
 static DEFINE_PERCPU(struct ap_scheduler, ap_scheduler);
 static unsigned placement;
+// The dispatcher publishes saved stacks under this lock. Only the BSP
+// traverses the list of donation participants and the return reservation.
+static spinlock_t service_lock;
+static scheduler_queue_t service_requests;
+static bool service_pending;
+static proc_info_p returning_kernel;
+proc_info_p smp_mutex_tasks;
 
 static bool online(size_t cpu) {
   struct smp_cpu* target = smp_cpu_at(cpu);
@@ -68,7 +75,7 @@ static void make_ready(size_t cpu, proc_info_p task) {
   struct ap_scheduler* target = &per_cpu(ap_scheduler, cpu);
   spinlock_lock(&target->lock);
   task->state = PROC_STATE_READY;
-  queue_append(&proc_cpu_queues(cpu)[task->priority], task);
+  queue_append(&proc_cpu_queues(cpu)[__atomic_load_n(&task->priority, __ATOMIC_ACQUIRE)], task);
   spinlock_unlock(&target->lock);
 }
 
@@ -116,7 +123,14 @@ void smp_user_offer(cpu_state_p frame) {
   }
 }
 
-void smp_user_publish(void) {
+void smp_publish_stacks(void) {
+  if(returning_kernel) {
+    proc_info_p task = returning_kernel;
+    returning_kernel = NULL;
+    size_t cpu = task->mutex_cpu;
+    make_ready(cpu, task);
+    smp_kick_cpu(cpu);
+  }
   // The old kernel stack can only be published by the incoming stack.
   struct ap_scheduler* dest = pending_user;
   if(dest) {
@@ -235,7 +249,13 @@ bool smp_schedule_one(void) {
   // publishing the task to a thief or allowing a joiner to free its stack.
   current = NULL;
   task->exec_time += tsc_ticks_to_ns(read_tsc() - start) / 1000;
-  if(task->state == PROC_STATE_SLEEPING) {
+  if(task->state == PROC_STATE_BSP_SERVICE) {
+    spinlock_lock(&service_lock);
+    queue_append(&service_requests, task);
+    __atomic_store_n(&service_pending, true, __ATOMIC_RELEASE);
+    spinlock_unlock(&service_lock);
+    smp_kick_cpu(0);
+  } else if(task->state == PROC_STATE_SLEEPING) {
     task->next = local->sleepers;
     local->sleepers = task;
   } else if(task->state == PROC_STATE_TERMINATED) {
@@ -253,6 +273,66 @@ static void suspend_task(proc_state_t state) {
   proc_info_p task = current;
   task->state = state;
   context_switch(&task->kernel_rsp, this_cpu(ap_scheduler).dispatcher_rsp);
+}
+
+void smp_collect_mutex_requests(void) {
+  if(!__atomic_load_n(&service_pending, __ATOMIC_ACQUIRE)) { return; }
+  spinlock_lock(&service_lock);
+  proc_info_p list = service_requests.head;
+  service_requests = (scheduler_queue_t){0};
+  __atomic_store_n(&service_pending, false, __ATOMIC_RELEASE);
+  spinlock_unlock(&service_lock);
+  while(list) {
+    proc_info_p task = list;
+    list = task->next;
+    task->next = NULL;
+    task->mutex_service = true;
+    proc_info_p* link = &smp_mutex_tasks;
+    while(*link && *link != task) { link = &(*link)->donation_next; }
+    if(!*link) { *link = task; }
+    proc_mark_ready(task);
+  }
+}
+
+bool smp_enter_mutex_service(void) {
+  size_t cpu = smp_current_index();
+  if(!cpu) { return false; }
+  current->mutex_cpu = cpu;
+  suspend_task(PROC_STATE_BSP_SERVICE);
+  proc_finish_switch();
+  return true;
+}
+
+void smp_leave_mutex_service(void) {
+  current->mutex_service = false;
+  returning_kernel = current;
+  current->state = PROC_STATE_WAITING;
+  proc_request_yield();
+  proc_switch(NULL);
+}
+
+void smp_requeue_priority(proc_info_p task, uint8_t priority) {
+  __atomic_store_n(&task->priority, priority, __ATOMIC_RELEASE);
+  for(size_t cpu = 1; cpu < smp_cpu_count(); ++cpu) {
+    if(!online(cpu)) { continue; }
+    struct ap_scheduler* ap = &per_cpu(ap_scheduler, cpu);
+    scheduler_queue_t* queues = proc_cpu_queues(cpu);
+    spinlock_lock(&ap->lock);
+    for(unsigned p = 0; p < PROC_PRIORITY_COUNT; ++p) {
+      if(p == priority) { continue; }
+      proc_info_p prev = NULL;
+      for(proc_info_p t = queues[p].head; t; t = t->next) {
+        if(t == task) {
+          queue_take(&queues[p], prev, t);
+          queue_append(&queues[priority], t);
+          break;
+        }
+        prev = t;
+      }
+    }
+    spinlock_unlock(&ap->lock);
+    smp_kick_cpu(cpu);
+  }
 }
 
 void smp_timer_tick(cpu_state_p frame) {
@@ -284,6 +364,14 @@ void smp_thread_sleep(uint64_t ms) {
 void smp_thread_exit(int code) {
   ktls_cleanup(current);
   disable_interrupts();
+  if(current->mutex_cpu) {
+    smp_enter_mutex_service();
+    proc_info_p* link = &smp_mutex_tasks;
+    while(*link != current) { link = &(*link)->donation_next; }
+    *link = current->donation_next;
+    current->donation_next = NULL;
+    smp_leave_mutex_service();
+  }
   kthread_t* thread = current->arguments;
   thread->exit_code = code;
   suspend_task(PROC_STATE_TERMINATED);
@@ -309,7 +397,8 @@ int kthread_create_on(kthread_t* thread, size_t affinity, unsigned priority, con
   task->stack_base = (void*)(((uintptr_t)task->stack_pointer + 15) & ~(uintptr_t)15);
   task->pid = task->tid = proc_allocate_id();
   task->address_space_root = pmm_get_kernel_cr3();
-  task->priority = priority;
+  proc_set_priority(task, priority);
+  task->ap_kernel = true;
   task->arguments = thread;
   strncpy(task->name, name, sizeof(task->name) - 1);
   proc_prepare_kernel_frame(task, first_entry);
