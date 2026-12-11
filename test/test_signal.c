@@ -134,46 +134,49 @@ void test_signal_send_validates_signo(void) {
   TEST_ASSERT_EQUAL_INT(-EINVAL, rc);
 }
 
-void test_signal_handle_pending_invokes_handler(void) {
-#ifdef MENIOS_HOST_TEST
-  TEST_IGNORE_MESSAGE("signal frame verification requires kernel runtime");
-  return;
-#else
-  cpu_state_t frame;
-  memset(&frame, 0, sizeof(frame));
-  const size_t storage_size = sizeof(menios_signal_frame_t) + 512;
-  uint8_t stack_storage[storage_size];
-  memset(stack_storage, 0, sizeof(stack_storage));
-  uintptr_t base = (uintptr_t)stack_storage;
-  uintptr_t top = base + storage_size;
-  uintptr_t aligned_top = top & ~((uintptr_t)0xF);
-  frame.rsp = (uint64_t)aligned_top;
-  frame.rip = 0xCAFEBABE;
-
+static void check_handler_stack(bool with_info, size_t offset) {
+  uint8_t storage[768] __attribute__((aligned(16)));
+  memset(storage, 0xa5, sizeof(storage));
+  uintptr_t top = (uintptr_t)storage + sizeof(storage) - offset;
+  cpu_state_t frame = {.rsp=top, .rip=0x1234};
+  current = &proc;
+  proc.pid = 42;
+  struct sigaction action = {.sa_handler=(sighandler_t)0x2340, .sa_restorer=(sigrestorer_t)0x3450,
+                             .sa_flags=with_info ? SA_SIGINFO : 0};
+  proc.signal_actions[SIGTERM] = action;
   proc_signal_enqueue(&proc, SIGTERM);
-  proc.signal_actions[SIGTERM].sa_handler = (sighandler_t)0xDEADBEEF;
-  proc.signal_actions[SIGTERM].sa_restorer = (sigrestorer_t)0xFEEDFACE;
+  TEST_ASSERT_EQUAL_INT(PROC_SIGNAL_DELIVERY_HANDLED, proc_signal_handle_pending(&proc, &frame));
 
-  proc_signal_delivery_t result = proc_signal_handle_pending(&proc, &frame);
-
-  uintptr_t restorer_slot = (uintptr_t)frame.rsp;
-  uintptr_t frame_base = restorer_slot + sizeof(uint64_t);
-
-  TEST_ASSERT_EQUAL_INT(PROC_SIGNAL_DELIVERY_HANDLED, result);
-  TEST_ASSERT_EQUAL_UINT64((uint64_t)proc.signal_actions[SIGTERM].sa_handler, frame.rip);
+  TEST_ASSERT_TRUE(frame.rsp >= (uintptr_t)storage);
+  TEST_ASSERT_TRUE(frame.rsp + sizeof(uint64_t) + sizeof(menios_signal_frame_t) <= top - 128);
+  TEST_ASSERT_EQUAL_UINT64(8, frame.rsp % 16);
+  TEST_ASSERT_EQUAL_UINT64((uintptr_t)action.sa_restorer, *(uint64_t*)frame.rsp);
+  TEST_ASSERT_EQUAL_UINT64((uintptr_t)action.sa_handler, frame.rip);
   TEST_ASSERT_EQUAL_UINT64(SIGTERM, frame.rdi);
-  TEST_ASSERT_TRUE(restorer_slot >= base);
-  TEST_ASSERT_TRUE((restorer_slot + sizeof(uint64_t)) <= base + storage_size);
-  TEST_ASSERT_EQUAL_UINT64((uint64_t)proc.signal_actions[SIGTERM].sa_restorer,
-                           *((uint64_t*)restorer_slot));
+  menios_signal_frame_t* saved = (menios_signal_frame_t*)(frame.rsp + sizeof(uint64_t));
+  TEST_ASSERT_EQUAL_UINT64(top, saved->context.rsp);
+  TEST_ASSERT_EQUAL_UINT64(0x1234, saved->context.rip);
+  TEST_ASSERT_EQUAL_UINT64((uint64_t)(-EINTR), saved->context.rax);
+  TEST_ASSERT_EQUAL_INT(SIGTERM, saved->signo);
+  if(with_info) {
+    TEST_ASSERT_EQUAL_UINT64((uintptr_t)saved, frame.rdx);
+    TEST_ASSERT_TRUE(frame.rsi >= (uintptr_t)(saved + 1));
+    TEST_ASSERT_TRUE(frame.rsi + sizeof(siginfo_t) <= top - 128);
+    siginfo_t* info = (siginfo_t*)frame.rsi;
+    TEST_ASSERT_EQUAL_INT(SIGTERM, info->si_signo);
+    TEST_ASSERT_EQUAL_INT(proc.pid, info->si_pid);
+  } else {
+    TEST_ASSERT_EQUAL_UINT64(0, frame.rsi);
+    TEST_ASSERT_EQUAL_UINT64(0, frame.rdx);
+  }
+  TEST_ASSERT_EACH_EQUAL_UINT8(0xa5, (const void*)(top - 128), 128);
+}
 
-  menios_signal_frame_t* saved_frame = (menios_signal_frame_t*)frame_base;
-  TEST_ASSERT_TRUE(frame_base >= base);
-  TEST_ASSERT_TRUE((frame_base + sizeof(menios_signal_frame_t)) <= base + storage_size);
-  TEST_ASSERT_EQUAL_UINT64(0xCAFEBABE, saved_frame->context.rip);
-  TEST_ASSERT_EQUAL_UINT64((uint64_t)(-EINTR), saved_frame->context.rax);
-  TEST_ASSERT_EQUAL_INT(SIGTERM, saved_frame->signo);
-#endif
+void test_signal_handle_pending_invokes_handler(void) {
+  for(size_t offset = 0; offset < 16; offset++) {
+    check_handler_stack(false, offset);
+    check_handler_stack(true, offset);
+  }
 }
 
 void test_signal_handle_pending_honors_block_mask(void) {

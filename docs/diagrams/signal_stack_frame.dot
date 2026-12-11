@@ -1,0 +1,20 @@
+digraph signal_stack_frame {
+    graph [rankdir=LR, labelloc=t, label="AMD64 user stack at signal handler entry", fontname="Helvetica"];
+    node [fontname="Helvetica", fontsize=12];
+    edge [arrowsize=0.7];
+    stack [shape=plain, label=<
+        <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="7">
+        <TR><TD PORT="interrupted">Interrupted RSP (higher address)</TD></TR>
+        <TR><TD BGCOLOR="#d7eddf">128-byte red zone preserved</TD></TR>
+        <TR><TD>Alignment padding (0 to 15 bytes)</TD></TR>
+        <TR><TD PORT="info">siginfo_t (SA_SIGINFO only)</TD></TR>
+        <TR><TD PORT="frame">Saved signal frame</TD></TR>
+        <TR><TD PORT="ret">Restorer return address (lower address)</TD></TR>
+        </TABLE>>];
+    entry [shape=plaintext, label="Handler RSP"];
+    arg2 [shape=plaintext, label="RSI with SA_SIGINFO"];
+    arg3 [shape=plaintext, label="RDX with SA_SIGINFO"];
+    entry -> stack:ret:w;
+    arg2 -> stack:info:w;
+    arg3 -> stack:frame:w;
+}

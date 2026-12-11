@@ -21,6 +21,18 @@ _Static_assert(offsetof(menios_signal_context_t, cs) == offsetof(cpu_state_t, cs
 _Static_assert(offsetof(menios_signal_context_t, ss) == offsetof(cpu_state_t, ss),
                "ss offset mismatch");
 
+enum { AMD64_RED_ZONE_SIZE = 128, AMD64_STACK_ALIGNMENT = 16 };
+
+typedef struct {
+  uint64_t restorer;
+  menios_signal_frame_t saved;
+  siginfo_t info;
+} signal_stack_frame_t;
+
+// After the handler returns, the restorer takes the saved frame from RSP.
+_Static_assert(offsetof(signal_stack_frame_t, saved) == sizeof(uint64_t),
+               "saved frame must follow the handler return address");
+
 static inline uint32_t unblockable_mask(void) {
   return sigbit(SIGKILL) | sigbit(SIGSTOP);
 }
@@ -394,62 +406,44 @@ proc_signal_delivery_t proc_signal_handle_pending(proc_info_p proc,
 
     bool use_siginfo = (action.sa_flags & SA_SIGINFO) != 0;
 
-    menios_signal_frame_t sigframe;
-    memcpy(&sigframe.context, frame, sizeof(sigframe.context));
-    if(!proc->preserve_wait_result) { sigframe.context.rax = (uint64_t)(-EINTR); }
-    sigframe.signal_mask = proc->masked_wait_interrupted ? proc->masked_wait_oldmask : proc->signal_blocked;
-    sigframe.signo = signo;
-    sigframe.reserved = 0;
+    signal_stack_frame_t delivery;
+    memset(&delivery, 0, sizeof(delivery));
+    delivery.restorer = (uint64_t)action.sa_restorer;
+    memcpy(&delivery.saved.context, frame, sizeof(delivery.saved.context));
+    if(!proc->preserve_wait_result) { delivery.saved.context.rax = (uint64_t)(-EINTR); }
+    delivery.saved.signal_mask = proc->masked_wait_interrupted ? proc->masked_wait_oldmask : proc->signal_blocked;
+    delivery.saved.signo = signo;
 
-    size_t frame_size = sizeof(sigframe);
-    size_t siginfo_size = use_siginfo ? sizeof(siginfo_t) : 0;
-    size_t payload_size = frame_size + siginfo_size;
-    virt_addr_t payload_base = frame->rsp - payload_size;
-    payload_base &= ~((virt_addr_t)0xF);
-
-    virt_addr_t siginfo_addr = use_siginfo ? payload_base : 0;
-    virt_addr_t frame_base = payload_base + siginfo_size;
-
-    if(!proc_user_copy_out(proc, frame_base, &sigframe, sizeof(sigframe))) {
+    size_t delivery_size = offsetof(signal_stack_frame_t, info);
+    if(use_siginfo) {
+      delivery.info.si_signo = signo;
+      delivery.info.si_pid = proc->pid;
+      delivery_size = sizeof(delivery);
+    }
+    size_t payload_size = delivery_size - sizeof(delivery.restorer);
+    if(frame->rsp < AMD64_RED_ZONE_SIZE + payload_size + AMD64_STACK_ALIGNMENT) {
       proc_exit_signal(signo);
       return PROC_SIGNAL_DELIVERY_TERMINATED;
     }
-
-    if(use_siginfo) {
-      siginfo_t info;
-      memset(&info, 0, sizeof(info));
-      info.si_signo = signo;
-      info.si_errno = 0;
-      info.si_code = 0;
-      info.si_value.sival_ptr = NULL;
-      info.si_addr = NULL;
-      info.si_pid = proc->pid;
-      info.si_uid = 0;
-
-      if(!proc_user_copy_out(proc, siginfo_addr, &info, sizeof(info))) {
-        proc_exit_signal(signo);
-        return PROC_SIGNAL_DELIVERY_TERMINATED;
-      }
-    }
-
-    virt_addr_t restorer_slot = frame_base - sizeof(uint64_t);
-
-    if(!proc_user_write64(proc, restorer_slot, (uint64_t)action.sa_restorer)) {
+    virt_addr_t frame_base = (frame->rsp - AMD64_RED_ZONE_SIZE - payload_size) &
+                             ~(virt_addr_t)(AMD64_STACK_ALIGNMENT - 1);
+    virt_addr_t restorer_slot = frame_base - sizeof(delivery.restorer);
+    if(!proc_user_copy_out(proc, restorer_slot, &delivery, delivery_size)) {
       proc_exit_signal(signo);
       return PROC_SIGNAL_DELIVERY_TERMINATED;
     }
 
     serial_printf("deliver signal %d: rip=%lx rsp=%lx cs=%x ss=%x rax=%lx size=%lu frame_base=%lx restorer_slot=%lx frame_size=%lu\n",
                   signo,
-                  sigframe.context.rip,
-                  sigframe.context.rsp,
-                  (unsigned int)sigframe.context.cs,
-                  (unsigned int)sigframe.context.ss,
-                  sigframe.context.rax,
+                  delivery.saved.context.rip,
+                  delivery.saved.context.rsp,
+                  (unsigned int)delivery.saved.context.cs,
+                  (unsigned int)delivery.saved.context.ss,
+                  delivery.saved.context.rax,
                   (unsigned long)sizeof(menios_signal_context_t),
                   (unsigned long)frame_base,
                   (unsigned long)restorer_slot,
-                  (unsigned long)frame_size);
+                  (unsigned long)sizeof(delivery.saved));
 
     if(proc->masked_wait_interrupted) {
       uint32_t handler_mask = proc->signal_blocked | action.sa_mask;
@@ -462,7 +456,7 @@ proc_signal_delivery_t proc_signal_handle_pending(proc_info_p proc,
                    ? (uint64_t)action.sa_sigaction
                    : (uint64_t)action.sa_handler;
     frame->rdi = (uint64_t)signo;
-    frame->rsi = use_siginfo ? (uint64_t)siginfo_addr : 0;
+    frame->rsi = use_siginfo ? restorer_slot + offsetof(signal_stack_frame_t, info) : 0;
     frame->rdx = use_siginfo ? (uint64_t)frame_base : 0;
     frame->rcx = 0;
     frame->r8 = 0;

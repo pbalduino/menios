@@ -164,8 +164,17 @@ arena entirely in userspace.
   Delivers a signal to another process.  The kernel validates the signal number
   and process state.
 - **`SYS_SIGACTION` (67)** — `int sigaction(int signo, const struct sigaction *act, struct sigaction *oldact);`
-  Copies handler state between userland and the kernel.  Handlers execute on the
-  user stack.
+  Handlers run on the user stack. The kernel leaves the 128 bytes immediately
+  below the interrupted `rsp` untouched. At handler entry, `rsp + 8` is aligned
+  to 16 bytes. Returning from the handler pops the libc restorer address and
+  leaves `rsp` pointing at the saved signal frame. With `SA_SIGINFO`, the second
+  argument points to a separate `siginfo_t` above the saved frame and the third
+  points to the saved frame. `sigreturn` restores the interrupted stack pointer.
+  [Stack layout](../diagrams/signal_stack_frame.png) · [AMD64 System V ABI, §3.2.2](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex)
+
+  `make test` checks both layouts at every stack alignment modulo 16.
+  `make check-vm` fills all 128 bytes in a leaf function and checks them after
+  delivery and return for both handler types.
 - **`SYS_SIGPROCMASK` (68)** — `int sigprocmask(int how, const sigset_t *set, sigset_t *oldset);`
   Adjusts or queries the calling process's signal mask.
 

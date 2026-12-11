@@ -350,6 +350,35 @@ static int framebuffer_map_cycle(void) {
   return munmap(pixels, PAGE) == 0 && released == 0 && ok;
 }
 
+extern int signal_red_zone_probe(pid_t pid, int signo);
+static volatile int delivered_signo;
+static pid_t expected_signal_pid;
+
+static void red_zone_handler(int signo) {
+  delivered_signo = signo;
+}
+
+static void red_zone_info_handler(int signo, siginfo_t* info, void* context) {
+  if(context && info && info->si_signo == signo && info->si_pid == expected_signal_pid) {
+    delivered_signo = signo;
+  }
+}
+
+static int signal_red_zone_check(void) {
+  struct sigaction saved;
+  struct sigaction action = {.sa_handler=red_zone_handler};
+  expected_signal_pid = getpid();
+  if(sigaction(SIGTERM, &action, &saved) < 0) { return 0; }
+  delivered_signo = 0;
+  int ok = signal_red_zone_probe(expected_signal_pid, SIGTERM) && delivered_signo == SIGTERM;
+  action.sa_sigaction = red_zone_info_handler;
+  action.sa_flags = SA_SIGINFO;
+  delivered_signo = 0;
+  ok = ok && sigaction(SIGTERM, &action, NULL) == 0 &&
+       signal_red_zone_probe(expected_signal_pid, SIGTERM) && delivered_signo == SIGTERM;
+  return sigaction(SIGTERM, &saved, NULL) == 0 && ok;
+}
+
 static int exec_page_boundaries(void) {
   pid_t child = fork();
   if(child == 0) {
@@ -386,6 +415,7 @@ int main(int argc, char** argv) {
   check(online > 0, "cpu-activity-snapshot");
   check(tmpfs_gap_check(), "tmpfs-zero-filled-gap");
   check(file_buffer_permissions(), "file-buffer-permissions");
+  check(signal_red_zone_check(), "signal-red-zone");
   check(exec_page_boundaries(), "exec-user-page-boundaries");
   check(framebuffer_mode_queries(), "framebuffer-mode-queries");
   check(framebuffer_map_cycle(), "framebuffer-map-lifetime");
