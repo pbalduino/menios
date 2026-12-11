@@ -21,6 +21,9 @@ static inline proc_info_p queue_take(scheduler_queue_t* q, proc_info_p prev, pro
   return node;
 }
 
+void proc_save_fp(proc_info_p task);
+void proc_restore_fp(proc_info_p task);
+void proc_finish_switch(void);
 uint32_t proc_allocate_id(void);
 scheduler_queue_t* proc_cpu_queues(size_t cpu);
 void proc_prepare_kernel_frame(proc_info_p task, void (*entry)(void));

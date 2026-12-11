@@ -12,6 +12,7 @@
 #include <kernel/serial.h>
 #include <kernel/smp.h>
 #include <kernel/smp_call.h>
+#include <kernel/syscall_entry.h>
 #include <errno.h>
 #include <assert.h>
 #include <kernel/tsc.h>
@@ -102,11 +103,11 @@ bool smp_kick_cpu(size_t index) {
          send_ipi(cpu->apic_id, IPI_VECTOR);
 }
 
-void smp_ipi_received(void) {
+void smp_ipi_received(cpu_state_p frame) {
   struct smp_cpu* cpu = smp_find_cpu(apic_current_processor_id());
   if(cpu) { __atomic_add_fetch(&cpu->ipi_count, 1, __ATOMIC_RELAXED); }
   // Preempt a running AP task so requests are handled on the dispatcher stack.
-  smp_timer_tick();
+  smp_timer_tick(frame);
 }
 
 int smp_call_submit(size_t index, struct smp_call* call, void (*fn)(void*), void* argument) {
@@ -162,6 +163,8 @@ void smp_ap_idle(struct smp_cpu* cpu) {
   current = NULL; // The AP dispatcher has no running task until it dequeues one.
   idt_load_current();
   cpu_enable_sse();
+  pmm_enable_nx();
+  syscall_arch_initialize();
   write_lapic(LAPIC_TIMER_LVT, 1u << 16);
   write_lapic(LAPIC_SVR, SPURIOUS_VECTOR | 0x100);
   enum cpu_state expected = CPU_STARTING;

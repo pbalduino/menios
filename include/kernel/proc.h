@@ -191,6 +191,8 @@ typedef struct proc_info_t {
   virt_addr_t  user_stack_base_vaddr;
   size_t       user_stack_size;
   bool         user_mode;
+  size_t       user_cpu;  // BSP-owned reservation until the AP releases the kernel stack.
+  uint64_t     last_remote_us;
   phys_addr_t  address_space_root;
   proc_user_segment_t user_segments[PROC_MAX_USER_SEGMENTS];
   size_t       user_segment_count;

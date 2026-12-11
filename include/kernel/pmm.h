@@ -164,6 +164,9 @@ void pmm_get_stats(pmm_stats_t* stats);
 bool pmm_mark_page_user(virt_addr_t vaddr);
 bool pmm_mark_range_user(virt_addr_t start, size_t size);
 bool pmm_map_page_in_root(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t paddr, bool writable, bool user);
+bool pmm_enable_nx(void);
+bool pmm_map_page_with_permissions(phys_addr_t root, virt_addr_t address, phys_addr_t frame,
+                                   bool writable, bool user, bool executable);
 bool pmm_set_page_executable(phys_addr_t root_phys, virt_addr_t vaddr, bool executable);
 bool pmm_map_page(virt_addr_t vaddr, phys_addr_t paddr, bool writable, bool user);
 // Borrowed entries require a stable address space for the duration of use.

@@ -69,6 +69,11 @@ bool pmm_map_page_in_root(phys_addr_t root, virt_addr_t addr, phys_addr_t phys, 
   }
   return false;
 }
+
+bool pmm_map_page_with_permissions(phys_addr_t root, virt_addr_t address, phys_addr_t frame,
+                                   bool writable, bool user, bool exec) {
+  return pmm_map_page_in_root(root, address, frame, writable, user) && pmm_set_page_executable(root, address, exec);
+}
 bool pmm_set_page_executable(phys_addr_t root, virt_addr_t addr, bool exec) {
   struct mapping* m = find(root, addr); if(!m) { return false; } m->exec = exec; return true;
 }

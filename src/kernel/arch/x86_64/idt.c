@@ -1,5 +1,7 @@
 #include <kernel/console.h>
 #include <kernel/framebuffer.h>
+#include <kernel/smp_scheduler.h>
+#include <kernel/percpu.h>
 #include <kernel/arch/x86_64/gdt.h>
 #include <kernel/arch/x86_64/idt.h>
 #include <kernel/kernel.h>
@@ -178,6 +180,14 @@ void idt_pf_isr_handler(idt_exception_p cpu_state) {
   uint64_t cr2;
   asm volatile ("mov %%cr2, %0" : "=r"(cr2));
 
+#ifdef MENIOS_KERNEL
+  if(privilege_transition && smp_current_index()) {
+    // A peer may populate or remove this mapping during the handoff. Retry
+    // the user instruction under the BSP's current page tables and permissions.
+    smp_user_kernel_entry(false);
+    return;
+  }
+#endif
   idt_pf_error_info_t info;
   idt_decode_page_fault(error_code, &info);
 

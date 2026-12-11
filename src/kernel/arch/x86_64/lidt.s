@@ -16,6 +16,8 @@ extern idt_pf_isr_handler
 extern timer_handler
 extern ps2kb_handler
 extern ahci_irq_handler
+extern smp_user_kernel_entry
+extern smp_user_offer
 extern syscall_dispatch
 extern serial_printf
 extern syscall_last_return_value
@@ -189,6 +191,8 @@ idt_period_timer_isr_asm_handler:
 
   lea rdi, [rsp]
   call timer_handler
+  mov rdi, rsp
+  call smp_user_offer
 
   pop r15
   pop r14
@@ -306,6 +310,8 @@ syscall_isr_handler:
   push r14
   push r15
 
+  xor edi, edi
+  call smp_user_kernel_entry
   mov rdi, rsp
   call syscall_dispatch
 
@@ -370,6 +376,8 @@ syscall_entry:
   push r14
   push r15
 
+  mov edi, 1
+  call smp_user_kernel_entry
   mov rdi, rsp
   call syscall_dispatch
 
@@ -379,6 +387,11 @@ syscall_entry:
   mov rdi, [rsp + 14 * 8]
   call syscall_trace_return
 %endif
+
+  cli
+  swapgs
+  mov rdi, rsp
+  call smp_user_offer
 
   pop r15
   pop r14
@@ -396,7 +409,6 @@ syscall_entry:
   pop rbx
   pop rax
 
-  swapgs
   iretq
 
 %macro IRQ_PUSH_REGS 0

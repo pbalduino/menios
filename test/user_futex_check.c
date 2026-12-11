@@ -1,3 +1,5 @@
+#include <stdio.h>
+#include <signal.h>
 #include <errno.h>
 #include <limits.h>
 #include <menios/futex.h>
@@ -65,4 +67,61 @@ int futex_lifetime_check(void) {
        *page != i || munmap(page, 4096)) { return 0; }
   }
   return 1;
+}
+
+static _Thread_local volatile unsigned tls_word;
+static atomic_uint worker_cpu, signal_seen, leave_loop;
+static unsigned leader_cpu;
+
+static unsigned apic_id(void) {
+  unsigned eax, ebx, ecx, edx;
+  __asm__ volatile("cpuid" : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx) : "a"(1), "c"(0));
+  return ebx >> 24;
+}
+
+static void mark_signal(int signo) {
+  atomic_store(&signal_seen, signo == SIGTERM && tls_word == 73);
+}
+
+static void* migrating_waiter(void* arg) {
+  tls_word = 73;
+  unsigned csr;
+  __asm__ volatile("stmxcsr %0" : "=m"(csr));
+  csr ^= 1u << 13;
+  __asm__ volatile("ldmxcsr %0" : : "m"(csr));
+  for(unsigned i = 0; !atomic_load(&leave_loop); ++i) {
+    unsigned cpu = apic_id();
+    if(cpu != leader_cpu) { atomic_store(&worker_cpu, cpu); }
+    if(!(i % 256)) { thrd_yield(); }
+  }
+  long rc = futex(&word, MENIOS_FUTEX_WAIT, 9, 2000000);
+  unsigned observed;
+  __asm__ volatile("stmxcsr %0" : "=m"(observed));
+  return rc == 0 && observed == csr && tls_word == 73 ? arg : NULL;
+}
+
+int user_cpu_check(int online) {
+  if(online < 2) { return 1; }
+  leader_cpu = apic_id();
+  atomic_store(&worker_cpu, UINT_MAX);
+  tls_word = 41;
+  word = 9;
+  sighandler_t previous = signal(SIGTERM, mark_signal);
+  pthread_t thread;
+  if(previous == SIG_ERR || pthread_create(&thread, NULL, migrating_waiter, &word)) { return 0; }
+  for(unsigned i = 0; i < 20000 && atomic_load(&worker_cpu) == UINT_MAX; ++i) { thrd_yield(); }
+  int ok = atomic_load(&worker_cpu) != UINT_MAX && !pthread_kill(thread, SIGTERM);
+  for(unsigned i = 0; ok && i < 20000 && !atomic_load(&signal_seen); ++i) { thrd_yield(); }
+  atomic_store(&leave_loop, 1);
+  long woke = 0;
+  for(unsigned i = 0; i < 20000 && !woke; ++i) {
+    woke = futex(&word, MENIOS_FUTEX_WAKE, 1, 0);
+    thrd_yield();
+  }
+  void* result = NULL;
+  ok = !pthread_join(thread, &result) && result == &word && woke == 1 && tls_word == 41 &&
+       atomic_load(&signal_seen) && ok;
+  printf("VM_USER_CPU leader=%u worker=%u wake=%ld joined=%d\n", leader_cpu, atomic_load(&worker_cpu), woke, ok);
+  signal(SIGTERM, previous);
+  return ok;
 }

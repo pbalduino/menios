@@ -2,6 +2,9 @@
 #include <errno.h>
 #include <kernel/arch/x86_64/apic.h>
 #include <kernel/context_switch.h>
+#include <kernel/msr.h>
+#include <kernel/arch/x86_64/gdt.h>
+#include <kernel/syscall_entry.h>
 #include <kernel/heap.h>
 #include <kernel/kernel.h>
 #include <kernel/percpu.h>
@@ -15,6 +18,9 @@ struct ap_scheduler {
   spinlock_t lock;             // Protects remote publication and stealing.
   uint64_t dispatcher_rsp;     // Remaining fields belong to the local CPU.
   proc_info_p sleepers;
+  proc_info_p user;            // Reserved and released by the BSP.
+  unsigned user_phase;
+  uint64_t user_elapsed_us;
   bool ticks;
 };
 static DEFINE_PERCPU(struct ap_scheduler, ap_scheduler);
@@ -73,9 +79,135 @@ static void set_ticks(struct ap_scheduler* local, bool on) {
   local->ticks = on;
 }
 
+// One user stack per destination can be in transit. The BSP owns all
+// process metadata. Only the executing CPU touches the stack and FP image.
+enum { USER_IDLE, USER_READY, USER_RETURNED };
+static struct ap_scheduler* pending_user;
+static unsigned remote_users;
+static size_t user_placement;
+
+bool smp_has_remote_users(void) {
+  return __atomic_load_n(&remote_users, __ATOMIC_ACQUIRE) != 0;
+}
+
+// Called with IRQs masked at an actual return to ring 3, with user GS active.
+void smp_user_offer(cpu_state_p frame) {
+  if((frame->cs & 3) != 3 || !current->group_leader || !current->thread_context ||
+     smp_cpu_count() < 2 || current->state != PROC_STATE_RUNNING) { return; }
+  uint64_t now = unix_time_us();
+  // Give syscall-heavy workers a local slice between remote dispatches.
+  if(current->last_remote_us && now - current->last_remote_us < current->quantum_us) { return; }
+  size_t peers = smp_cpu_count() - 1;
+  for(size_t i = 0; i < peers; ++i) {
+    size_t cpu = 1 + (user_placement + i) % peers;
+    if(!online(cpu)) { continue; }
+    struct ap_scheduler* dest = &per_cpu(ap_scheduler, cpu);
+    if(dest->user) { continue; }
+    user_placement = cpu;
+    current->user_cpu = cpu;
+    current->syscall_defer_signals = true;
+    current->state = PROC_STATE_WAITING;
+    dest->user = current;
+    pending_user = dest;
+    __atomic_add_fetch(&remote_users, 1, __ATOMIC_RELEASE);
+    proc_request_yield();
+    proc_switch(NULL);
+    return;
+  }
+}
+
+void smp_user_publish(void) {
+  // The old kernel stack can only be published by the incoming stack.
+  struct ap_scheduler* dest = pending_user;
+  if(dest) {
+    pending_user = NULL;
+    if(dest->user->stopped) {
+      dest->user->user_cpu = 0;
+      dest->user->syscall_defer_signals = false;
+      dest->user = NULL;
+      __atomic_sub_fetch(&remote_users, 1, __ATOMIC_RELEASE);
+      return;
+    }
+    size_t cpu = dest->user->user_cpu;
+    __atomic_store_n(&dest->user_phase, USER_READY, __ATOMIC_RELEASE);
+    while(!smp_kick_cpu(cpu)) { spinlock_cpu_relax(); }
+  }
+}
+
+void smp_user_collect(void) {
+  if(!smp_has_remote_users()) { return; }
+  for(size_t i = 1; i < smp_cpu_count(); ++i) {
+    if(!online(i)) { continue; }
+    struct ap_scheduler* slot = &per_cpu(ap_scheduler, i);
+    if(__atomic_load_n(&slot->user_phase, __ATOMIC_ACQUIRE) != USER_RETURNED) { continue; }
+    proc_info_p task = slot->user;
+    task->exec_time += slot->user_elapsed_us;
+    proc_group(task)->process_cpu_us += slot->user_elapsed_us;
+    task->last_remote_us = unix_time_us();
+    task->user_cpu = 0;
+    slot->user = NULL;
+    __atomic_store_n(&slot->user_phase, USER_IDLE, __ATOMIC_RELEASE);
+    __atomic_sub_fetch(&remote_users, 1, __ATOMIC_RELEASE);
+    proc_mark_ready(task);
+  }
+}
+
+// The BSP invokes this with IRQs masked before snapshotting or stopping a
+// process. A peer acknowledges only after leaving its stack and CR3.
+void smp_user_quiesce(proc_info_p group) {
+  if(!smp_has_remote_users()) { return; }
+  for(size_t cpu = 1; cpu < smp_cpu_count(); ++cpu) {
+    if(!online(cpu)) { continue; }
+    struct ap_scheduler* slot = &per_cpu(ap_scheduler, cpu);
+    if(slot == pending_user || !slot->user || proc_group(slot->user) != group) { continue; }
+    smp_kick_cpu(cpu);
+    while(__atomic_load_n(&slot->user_phase, __ATOMIC_ACQUIRE) != USER_RETURNED) {
+      spinlock_cpu_relax();
+    }
+  }
+  smp_user_collect();
+}
+
+static void dispatch_user(struct ap_scheduler* local, size_t cpu) {
+  proc_info_p task = local->user;
+  uintptr_t stack = proc_kernel_stack_top(task);
+  current = task;
+  set_ticks(local, true);
+  tss_update_kernel_stack(stack);
+  syscall_set_kernel_stack(stack);
+  write_cr3(task->address_space_root);
+  msr_write(IA32_FS_BASE, task->thread_context);
+  proc_restore_fp(task);
+  __atomic_add_fetch(&smp_cpu_at(cpu)->dispatches, 1, __ATOMIC_RELAXED);
+  uint64_t start = read_tsc();
+  context_switch(&local->dispatcher_rsp, task->kernel_rsp);
+  local->user_elapsed_us = tsc_ticks_to_ns(read_tsc() - start) / 1000;
+  proc_save_fp(task);
+  msr_write(IA32_FS_BASE, 0);
+  write_cr3(pmm_get_kernel_cr3());
+  tss_update_kernel_stack(smp_cpu_at(cpu)->stack_top);
+  syscall_set_kernel_stack(smp_cpu_at(cpu)->stack_top);
+  current = NULL;
+  __atomic_store_n(&local->user_phase, USER_RETURNED, __ATOMIC_RELEASE);
+}
+
+void smp_user_kernel_entry(bool swapped_gs) {
+  if(!smp_current_index()) { return; }
+  if(swapped_gs) { asm volatile("swapgs" ::: "memory"); }
+  context_switch(&current->kernel_rsp, this_cpu(ap_scheduler).dispatcher_rsp);
+  // The BSP now owns this task's stack, address space and pending signals.
+  proc_finish_switch();
+  current->syscall_defer_signals = false;
+  if(swapped_gs) { asm volatile("swapgs" ::: "memory"); }
+}
+
 bool smp_schedule_one(void) {
   size_t cpu = smp_current_index();
   struct ap_scheduler* local = &this_cpu(ap_scheduler);
+  if(__atomic_load_n(&local->user_phase, __ATOMIC_ACQUIRE) == USER_READY) {
+    dispatch_user(local, cpu);
+    return true;
+  }
   uint64_t now = read_tsc();
   proc_info_p* link = &local->sleepers;
   while(*link) {
@@ -123,9 +255,12 @@ static void suspend_task(proc_state_t state) {
   context_switch(&task->kernel_rsp, this_cpu(ap_scheduler).dispatcher_rsp);
 }
 
-void smp_timer_tick(void) {
+void smp_timer_tick(cpu_state_p frame) {
   apic_send_eoi();
-  if(current) { suspend_task(PROC_STATE_READY); }
+  if(current && current->user_mode) {
+    smp_user_kernel_entry(false);
+    proc_switch(frame);
+  } else if(current) { suspend_task(PROC_STATE_READY); }
 }
 
 void kthread_yield(void) {

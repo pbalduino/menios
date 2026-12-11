@@ -1,5 +1,6 @@
 #include <kernel/spinlock.h>
 #include <kernel/smp.h>
+#include <kernel/smp_scheduler.h>
 #include <boot/limine.h>
 
 #include <kernel/console.h>
@@ -49,9 +50,8 @@ static inline void invlpg(void* addr) {
 static void invalidate_mapping(virt_addr_t address) {
   invlpg((void*)address);
 #if defined(MENIOS_KERNEL) && !defined(MENIOS_HOST_TEST)
-  // User address spaces currently execute only on the BSP. Upper-half
-  // mappings are shared by the kernel threads on all online CPUs.
-  if(address >> 63) { smp_flush_kernel_tlb(); }
+  // Peers may be executing either a shared process root or the kernel root.
+  if((address >> 63) || smp_has_remote_users()) { smp_flush_kernel_tlb(); }
 #endif
 }
 
@@ -349,7 +349,22 @@ bool pmm_mark_range_user(virt_addr_t start, size_t size) {
   return true;
 }
 
-static bool pmm_map_page_in_root_locked(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t paddr, bool writable, bool user) {
+bool pmm_enable_nx(void) {
+#ifndef MENIOS_HOST_TEST
+  uint64_t efer = msr_read(IA32_EFER);
+  if(efer & (1ull << 11)) { return true; }
+  uint32_t a, b, c, d;
+  asm volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0x80000000u), "c"(0));
+  if(a < 0x80000001u) { return false; }
+  asm volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0x80000001u), "c"(0));
+  if(!(d & (1u << 20))) { return false; }
+  msr_write(IA32_EFER, efer | (1ull << 11));
+#endif
+  return true;
+}
+
+static bool pmm_map_page_in_root_locked(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t paddr,
+                                        bool writable, bool user, bool executable) {
   if((paddr & (PAGE_SIZE - 1)) != 0 || root_phys == 0) {
     return false;
   }
@@ -425,7 +440,7 @@ static bool pmm_map_page_in_root_locked(phys_addr_t root_phys, virt_addr_t vaddr
   page_table_entry_t* pt_entry = &pt->entries[pt_index];
 
   bool replacing = pt_entry->present;
-  page_table_entry_t leaf = {.present = 1, .writable = writable, .user = user,
+  page_table_entry_t leaf = {.present = 1, .writable = writable, .user = user, .no_execute = !executable,
                              .frame = paddr >> 12};
   __atomic_store(pt_entry, &leaf, __ATOMIC_RELEASE);
 
@@ -435,8 +450,14 @@ static bool pmm_map_page_in_root_locked(phys_addr_t root_phys, virt_addr_t vaddr
 }
 
 bool pmm_map_page_in_root(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t paddr, bool writable, bool user) {
+  return pmm_map_page_with_permissions(root_phys, vaddr, paddr, writable, user, true);
+}
+
+bool pmm_map_page_with_permissions(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t paddr,
+                                   bool writable, bool user, bool executable) {
+  if(!executable && !pmm_enable_nx()) { return false; }
   uint64_t flags = tables_acquire();
-  bool result = pmm_map_page_in_root_locked(root_phys, vaddr, paddr, writable, user);
+  bool result = pmm_map_page_in_root_locked(root_phys, vaddr, paddr, writable, user, executable);
   tables_release(flags);
   return result;
 }
@@ -450,21 +471,7 @@ static bool pmm_set_page_executable_locked(phys_addr_t root_phys, virt_addr_t va
   if(walk.pt_entry == NULL || !walk.pt_entry->present) {
     return false;
   }
-#ifndef MENIOS_HOST_TEST
-  if(!executable) {
-    uint32_t a, b, c, d;
-    asm volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0x80000000u), "c"(0));
-    if(a < 0x80000001u) {
-      return false;
-    }
-    asm volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0x80000001u), "c"(0));
-    if((d & (1u << 20)) == 0) {
-      return false;
-    }
-    // Enable NX before publishing an NX PTE on this CPU.
-    msr_write(IA32_EFER, msr_read(IA32_EFER) | (1ull << 11));
-  }
-#endif
+  if(!executable && !pmm_enable_nx()) { return false; }
   walk.pt_entry->no_execute = !executable;
   invalidate_mapping(vaddr);
   return true;

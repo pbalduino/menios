@@ -221,7 +221,7 @@ stack. Submitting the first pending call sends a directed IPI. The AP runs
 callbacks outside the queue lock. Callers retain the request and argument
 until `smp_call_done` returns true. These callbacks can use IRQ-safe spinlocks
 and the physical frame allocator. The BSP scheduler owns blocking kernel
-threads and user processes.
+services and tracks user workers executing on APs.
 
 `DEFINE_PERCPU(type, name)` declares a statically initialized CPU-local symbol.
 The linker collects its initial value in a page-aligned template. AP startup
@@ -244,8 +244,8 @@ queue. A directed IPI wakes the destination. Local LAPIC ticks preempt compute
 threads and wake timed sleepers. Idle CPUs mask their periodic timer when
 their sleep and ready lists are empty. A retiring task publishes completion
 after switching off its stack, so a joiner can reclaim it. Use `kthread_yield`,
-`ksleep`, TLS and IRQ-safe locks in AP threads. User address spaces and blocking
-operations that use the process-wide wait lists are still scheduled on the BSP.
+`ksleep`, TLS and IRQ-safe locks in AP threads. User pthreads can execute on APs and migrate to the BSP for
+operations that use process-wide wait lists.
 
 For a native TLS regression, build with `TIMER_SELFTEST=1` and run
 `python3 scripts/qemu_smp_validation.py --calls`. A BSP thread and AP threads

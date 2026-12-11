@@ -224,6 +224,7 @@ int sync_condition_check(void);
 int sync_robust_check(void);
 int thread_debug_check(void);
 int futex_check(void);
+int user_cpu_check(int online);
 int futex_lifetime_check(void);
 int pthread_check(void);
 int libc_threads_check(void);
@@ -271,6 +272,7 @@ int main(void) {
   int online = online_cpu_count();
   printf("VM_CPUS online=%d\n", online);
   check(online > 0, "cpu-activity-snapshot");
+  check(user_cpu_check(online), "user-cpu-migration");
   check(extended_clocks(), "extended-clocks");
   check(stack_probe(), "sparse-stack-growth");
   pid_t overflow = fork();

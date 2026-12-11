@@ -1,16 +1,16 @@
 # Road to symmetric multiprocessing
 
 The kernel brings up application processors (APs) and runs preemptible kernel
-threads on them. User processes, syscall entry and process-wide waits still run
-on the bootstrap processor (BSP).
+threads and user pthreads on them. Syscalls enter through a CPU-local stack.
+The bootstrap processor (BSP) owns process and wait-queue mutations.
 
 | Area | Implemented | Remaining work |
 | --- | --- | --- |
 | CPU discovery and startup (#80, #81, #82) | MADT topology, Limine handoff, CPU-local GDT/TSS, stack and storage | CPU hotplug is outside the initial scope |
-| Scheduling (#83) | Pinned and movable AP kernel threads, priority queues, work stealing, sleep, yield, join, local timer preemption | General process scheduling, cross-CPU blocking and priority inheritance |
+| Scheduling (#83) | Pinned and movable AP kernel threads, priority queues, work stealing, sleep, yield, join, local timer preemption and user pthread migration | User affinity controls and kernel mutex blocking on APs |
 | Shared state (#85) | IRQ-safe physical frame allocation, CPU-local current task and actual CR3 | Audit VM region ownership, signal delivery, process lifetime and driver locks |
 | Interrupts (#84) | Directed wakeups, remote callbacks, local scheduler ticks and shared kernel TLB invalidation | Audit each device handler before routing its line to an AP |
-| Validation (#86) | QEMU topology, native TLS, lock and allocation contention, TLB replacement and preemption tests | Validate process migration when supported |
+| Validation (#86) | QEMU topology, native TLS, lock and allocation contention, TLB replacement and preemption tests | Extend affinity and load-distribution coverage |
 
 Run `make TIMER_SELFTEST=1 build` followed by
 `python3 -B scripts/qemu_smp_validation.py --calls --cpus 1 2 4 8 16`.
@@ -51,9 +51,8 @@ allocator lock while holding the heap lock. Frame bitmap operations must never
 allocate from the heap.
 
 Each CPU owns its active task pointer. The process table, BSP sleeping list,
-signal delivery, syscall GS context and global timer callbacks still assume BSP ownership. An interrupt mask
-only excludes local execution. General AP scheduling requires ownership or
-locking for these paths, and user-address-space tracking before running processes on APs.
+signal delivery and global timer callbacks have BSP ownership. An interrupt mask
+only excludes local execution. AP user tasks return to the BSP for these operations.
 
 With `make TIMER_SELFTEST=1 build`, run
 `python3 scripts/qemu_smp_validation.py --calls` to dispatch concurrent work
@@ -69,7 +68,7 @@ acknowledges after flushing its local translations, including global entries.
 A CPU spinning with interrupts masked can service a pending generation without
 taking another lock. Frames and detached tables become reusable after all
 online CPUs acknowledge. Process roots share upper-half PDPTs for their entire
-lifetime. Lower-half mappings currently execute exclusively on the BSP.
+lifetime. Lower-half invalidations also reach every online CPU while user stacks are reserved on APs.
 
 The native regression primes the same kernel virtual address on every CPU,
 remaps it to a second frame with different contents and checks every CPU again.
@@ -118,3 +117,23 @@ and unmaps a private page, joins the waiter, and repeats. The heap cases
 compare free-frame counts before allocation and after waitpid. Console/TTY,
 keyboard, storage and network completion paths that wake BSP waiters continue
 to use BSP interrupt affinity.
+
+### User execution on application processors
+
+A pthread with an installed FS base can leave the BSP at syscall return or
+timer return. The BSP reserves one slot on a rotating online AP and switches
+off the outgoing stack before publishing it. The AP installs CR3, FS, the
+task's FXSAVE image, its TSS ring-0 stack and its fast syscall stack. A syscall,
+page fault, directed wakeup or local preemption hands the stack back through
+the dispatcher. A faulting instruction retries under the BSP page tables so
+a page populated during migration is visible. The BSP collects the saved
+stack after the AP has restored kernel CR3. Signal delivery and teardown then
+resume. Fork and process stop recall executing siblings before proceeding.
+
+User leaders and system calls execute on the BSP. Each AP can execute one
+user slice alongside the BSP. Kernel service latency can therefore limit
+syscall-heavy workloads. The cooperative return path leaves a local quantum
+between remote slices. Run `make build vm-check-payload` followed by
+`python3 scripts/qemu_vm_validation.py --cpus 2`. The SDK probe reads APIC
+IDs in user mode, checks TLS and MXCSR through migration and a directed signal,
+then blocks in a futex until its peer wakes it and joins.

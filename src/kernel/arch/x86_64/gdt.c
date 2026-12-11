@@ -1,4 +1,5 @@
 #include <kernel/console.h>
+#include <kernel/percpu.h>
 #include <kernel/arch/x86_64/gdt.h>
 #include <kernel/serial.h>
 #include <stdio.h>
@@ -107,12 +108,14 @@ void gdt_initialize(void) {
   serial_log("Leaving gdt_initialize");
 }
 
+static DEFINE_PERCPU(tss_t*, active_tss) = &tss;
+
 void tss_update_kernel_stack(uint64_t stack_top) {
-  tss.rsp0 = stack_top;
+  this_cpu(active_tss)->rsp0 = stack_top;
 }
 
 uint64_t gdt_get_tss_stack_top(void) {
-  return tss.rsp0;
+  return this_cpu(active_tss)->rsp0;
 }
 
 struct ap_gdt {
@@ -132,6 +135,7 @@ void gdt_initialize_ap(void* storage, uintptr_t stack_top, size_t index) {
   gdt_set_tss(local->entries, (uintptr_t)&local->tss, sizeof(tss_t) - 1);
   gdt_pointer_t pointer = { sizeof(local->entries) - 1, (uintptr_t)local->entries };
   gdt_load(&pointer);
+  this_cpu(active_tss) = &local->tss;
   uint16_t selector = TSS_SEGMENT;
   asm volatile("ltr %w0" : : "r"(selector) : "memory");
 }

@@ -232,16 +232,15 @@ bool vm_region_handle_fault(proc_info_p proc, virt_addr_t address,
              region->backing->bytes + region->backing_offset + (start - region->data_start), end - start);
     }
   }
-  if(!pmm_map_page_in_root(proc->address_space_root, page, phys,
-                           (region->flags & VM_REGION_FLAG_WRITE) != 0, true)) {
+  bool lazy = (region->flags & VM_REGION_FLAG_LAZY) != 0;
+  if(!pmm_map_page_with_permissions(proc->address_space_root, page, phys,
+                                    (region->flags & VM_REGION_FLAG_WRITE) != 0, true,
+                                    !lazy || (region->flags & VM_REGION_FLAG_EXEC))) {
     pmm_free_pages(phys, 1);
     proc->vm_fault_stats.allocation_failures++;
     return false;
   }
-  bool lazy = (region->flags & VM_REGION_FLAG_LAZY) != 0;
-  if((lazy && !pmm_set_page_executable(proc->address_space_root, page,
-                                      (region->flags & VM_REGION_FLAG_EXEC) != 0)) ||
-     (!lazy && !proc_register_user_segment(proc, phys, 1))) {
+  if(!lazy && !proc_register_user_segment(proc, phys, 1)) {
     // PMM unmap owns the frame release; do not free it again.
     pmm_unmap_page_in_root(proc->address_space_root, page);
     proc->vm_fault_stats.allocation_failures++;

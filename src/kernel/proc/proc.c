@@ -1,6 +1,7 @@
 #include "runqueue.h"
 #include <kernel/percpu.h>
 #include <kernel/smp.h>
+#include <kernel/smp_scheduler.h>
 #include <kernel/console.h>
 #include <kernel/futex.h>
 #include <kernel/framebuffer.h>
@@ -154,7 +155,7 @@ static void proc_prepare_switch_frame(proc_info_p proc) { proc_prepare_kernel_fr
 
 static void __attribute__((noreturn)) proc_first_entry(void) {
   // A newly started task does not return through proc_switch.
-  scheduler_reap_deferred();
+  proc_finish_switch();
   proc_info_p proc = current;
   if(proc == NULL) {
     halt();
@@ -506,6 +507,14 @@ static void scheduler_reap_deferred(void) {
   }
 }
 
+void proc_finish_switch(void) {
+#ifdef MENIOS_KERNEL
+  if(smp_current_index()) { return; }
+  smp_user_publish();
+#endif
+  scheduler_reap_deferred();
+}
+
 void proc_debug(cpu_state_p state) {
   SCHED_TRACE("proc_debug: %p\n", state);
   SCHED_TRACE("            cs:  %lx ss:  %lx rfl: %lx\n", state->cs, state->ss, state->rflags);
@@ -516,7 +525,7 @@ void proc_debug(cpu_state_p state) {
 
 // Kernel C is built without floating point. Preserve user x87, MXCSR and XMM
 // state around switches and take a snapshot for fork and pthread creation.
-static void proc_save_fp(proc_info_p task) {
+void proc_save_fp(proc_info_p task) {
 #ifndef MENIOS_HOST_TEST
   if(task && task->user_mode) {
     uintptr_t ptr = ((uintptr_t)task->fp_storage + 15) & ~(uintptr_t)15;
@@ -528,7 +537,7 @@ static void proc_save_fp(proc_info_p task) {
 #endif
 }
 
-static void proc_restore_fp(proc_info_p task) {
+void proc_restore_fp(proc_info_p task) {
 #ifndef MENIOS_HOST_TEST
   static const unsigned char initial[512] __attribute__((aligned(16))) = {
     [0] = 0x7f, [1] = 0x03, [24] = 0x80, [25] = 0x1f
@@ -610,6 +619,9 @@ cpu_state_p proc_switch(cpu_state_p frame) {
     }
   }
 
+#ifdef MENIOS_KERNEL
+  smp_user_collect();
+#endif
   scheduler_wake_sleepers(now);
   scheduler_check_itimers(now);
 
@@ -771,7 +783,7 @@ cpu_state_p proc_switch(cpu_state_p frame) {
   proc_save_fp(previous);
   proc_restore_fp(current);
   context_switch(prev_slot, next_rsp);
-  scheduler_reap_deferred();
+  proc_finish_switch();
   // The original caller resumes here when its own stack is selected again.
   return frame;
 }
@@ -822,6 +834,8 @@ void proc_create(proc_info_p proc, const char* name, void (*entrypoint)(void *),
   proc->entrypoint = entrypoint;
   proc->arguments = arg;
   proc->user_mode = false;
+  proc->user_cpu = 0;
+  proc->last_remote_us = 0;
   proc->user_stack_base_vaddr = 0;
   proc->user_stack_size = 0;
   proc->mmap_base = 0;
@@ -1278,7 +1292,7 @@ void proc_request_block(void) {
 }
 
 void proc_mark_ready(proc_info_p proc) {
-  if(proc && (proc->thread_finished || proc->stopped)) { return; }
+  if(proc && (proc->thread_finished || proc->stopped || proc->user_cpu)) { return; }
   if(proc == NULL) {
     return;
   }
@@ -1315,6 +1329,9 @@ static void proc_wake_waiting_parent(proc_info_p owner) {
 void proc_mark_stopped(proc_info_p proc, int signo) {
   proc_info_p owner = proc_group(proc);
   if(!owner || owner == &kernel_process_info) { return; }
+#ifdef MENIOS_KERNEL
+  smp_user_quiesce(owner);
+#endif
   owner->stop_status = encode_stopped_status(signo);
   owner->stop_status_pending = true;
   owner->continue_status = 0;
@@ -1451,6 +1468,9 @@ proc_info_p proc_fork(proc_info_p parent, const syscall_frame_t* frame, int* err
   child->shm_attachment_count = 0;
   child->vm_region_count = 0;
 
+#ifdef MENIOS_KERNEL
+  smp_user_quiesce(parent);
+#endif
   if(!vm_clone(child, parent)) {
     serial_printf("proc_fork: vm_clone failed\n");
     proc_free_resources(child);
@@ -1952,7 +1972,7 @@ bool proc_user_write64(proc_info_p proc, virt_addr_t addr, uint64_t value) {
   return proc_user_copy_out(proc, addr, &value, sizeof(value));
 }
 
-// Menios schedules on a single CPU. Hold mappings stable from validation
+// The BSP owns VM metadata. Hold mappings stable from validation
 // through the byte copy, including calls resumed from an interruptible wait.
 static bool proc_user_copy(proc_info_p proc, uintptr_t user_addr, void* buffer,
                            size_t length, bool to_user) {
