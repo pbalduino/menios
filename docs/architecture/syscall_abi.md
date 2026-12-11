@@ -134,7 +134,14 @@ arena entirely in userspace.
   Parent receives the child's PID, the child sees zero, and failures return
   `-ENOMEM` or another negative errno.
 - **`SYS_EXECVE` (59)** — `int execve(const char *path, char *const argv[], char *const envp[]);`
-  Replaces the current image.  Path resolution honours the caller's `cwd`.
+  Replaces the current image. Path resolution honours the caller's `cwd`.
+  The executable file may be up to 32 MiB (33,554,432 bytes). The kernel checks
+  the reported file size before allocating an image buffer or reading file
+  contents. An oversized file returns `EFBIG`. Reads are bounded by that size.
+  A premature EOF or extra data detected at the end discards the image.
+  The ELF loader validates the complete image before replacing the process.
+  Heap, BSS, stack and mappings have their own address-space constraints.
+  [Per-process memory layout](per_process_vm.md#address-windows)
 - **`SYS_EXIT` (60)** — `void _exit(int status);`
   Terminates the calling process.  Does not return.
 - **`SYS_WAITPID` (61)** — `pid_t waitpid(pid_t pid, int *status, int options);`

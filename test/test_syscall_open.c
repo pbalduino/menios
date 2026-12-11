@@ -42,8 +42,11 @@ static bool fake_path_matches(const char* candidate, const char* requested) {
   return false;
 }
 
+static unsigned eager_reads;
+
 static bool fake_read_all(void* fs_ctx, const char* path, void** out_buffer, size_t* out_size) {
   (void)fs_ctx;
+  eager_reads++;
   if(path == NULL || out_buffer == NULL || out_size == NULL) {
     return false;
   }
@@ -72,15 +75,39 @@ static bool fake_list(void* fs_ctx, const char* path, vfs_dir_iter_t iter, void*
   return false;
 }
 
+// File contents are synthesized; even the oversized metadata has no backing allocation.
+static size_t reported_size, readable_size, read_chunk;
+static unsigned image_reads;
+
+static bool fake_image_stat(void* ctx, const char* path, fs_path_info_t* info) {
+  (void)ctx;
+  if(!fake_path_matches("/image", path)) { return false; }
+  *info = (fs_path_info_t){.size=reported_size, .has_mode=true, .mode=S_IFREG};
+  return true;
+}
+
+static bool fake_image_read(void* ctx, const char* path, size_t offset, void* buffer,
+                            size_t length, size_t* bytes_read) {
+  (void)ctx;
+  if(!fake_path_matches("/image", path)) { return false; }
+  image_reads++;
+  size_t available = offset < readable_size ? readable_size - offset : 0;
+  size_t n = length < available ? length : available;
+  if(n > read_chunk) { n = read_chunk; }
+  memset(buffer, 'x', n);
+  *bytes_read = n;
+  return true;
+}
+
 static const vfs_fs_driver_t fake_driver = {
   .list = fake_list,
-  .read = NULL,
+  .read = fake_image_read,
   .read_all = fake_read_all,
   .write = NULL,
   .write_all = NULL,
   .create_file = NULL,
   .truncate_file = NULL,
-  .stat = NULL,
+  .stat = fake_image_stat,
   .open = NULL,
   .unlink = NULL,
   .mkdir = NULL,
@@ -243,6 +270,46 @@ static void test_exec_releases_argument_copies_on_allocation_failure(void) {
   }
 }
 
+static void test_exec_checks_size_before_allocating_or_reading_the_image(void) {
+  const size_t limit = 32u * 1024u * 1024u;
+  reported_size = limit + 1;
+  read_chunk = readable_size = reported_size;
+  image_reads = eager_reads = 0;
+  fail_allocation = 1;
+  allocation_attempts = 0;
+  int64_t rc = dispatch_syscall(SYS_EXECVE, (uintptr_t)"/image", 0, 0);
+  fail_allocation = 0;
+  TEST_ASSERT_EQUAL_INT64(-EFBIG, rc);
+  TEST_ASSERT_EQUAL_UINT(0, allocation_attempts);
+  TEST_ASSERT_EQUAL_UINT(0, image_reads);
+  TEST_ASSERT_EQUAL_UINT(0, eager_reads);
+
+  reported_size = readable_size = limit;
+  // Reaching the host loader stub confirms the limit is inclusive.
+  TEST_ASSERT_EQUAL_INT64(-ENOSYS, dispatch_syscall(SYS_EXECVE, (uintptr_t)"/image", 0, 0));
+  TEST_ASSERT_GREATER_THAN_UINT(0, image_reads);
+}
+
+static void test_bounded_read_handles_short_reads_and_rejects_changed_size(void) {
+  reported_size = readable_size = 7;
+  read_chunk = 3;
+  void* data = NULL;
+  size_t size = 0;
+  TEST_ASSERT_EQUAL_INT(0, vfs_read_all_bounded("/image", 8, &data, &size));
+  TEST_ASSERT_EQUAL_UINT(7, size);
+  TEST_ASSERT_EQUAL_MEMORY("xxxxxxx", data, size);
+  kfree(data);
+
+  readable_size = 5;
+  TEST_ASSERT_EQUAL_INT(-EIO, vfs_read_all_bounded("/image", 8, &data, &size));
+  TEST_ASSERT_NULL(data);
+  TEST_ASSERT_EQUAL_UINT(0, size);
+  readable_size = 8;
+  TEST_ASSERT_EQUAL_INT(-EFBIG, vfs_read_all_bounded("/image", 7, &data, &size));
+  TEST_ASSERT_NULL(data);
+  TEST_ASSERT_EQUAL_UINT(0, size);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_syscall_open_read_close_success);
@@ -251,5 +318,7 @@ int main(void) {
   RUN_TEST(test_path_length_and_copy_failure_are_distinct);
   RUN_TEST(test_exec_argument_limits_and_copy_failures);
   RUN_TEST(test_exec_releases_argument_copies_on_allocation_failure);
+  RUN_TEST(test_exec_checks_size_before_allocating_or_reading_the_image);
+  RUN_TEST(test_bounded_read_handles_short_reads_and_rejects_changed_size);
   return UNITY_END();
 }

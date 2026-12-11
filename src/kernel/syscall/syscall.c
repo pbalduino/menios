@@ -168,6 +168,7 @@ static uint64_t syscall_shutdown_handler(syscall_frame_t* frame);
 static syscall_handler_t syscall_table[SYSCALL_MAX];
 
 #define SYSCALL_PATH_MAX 256
+#define EXECVE_MAX_IMAGE_SIZE (32u * 1024u * 1024u)
 #define EXECVE_MAX_ARGS   64
 #define EXECVE_MAX_ENVP   64
 #define EXECVE_MAX_STRING 4096
@@ -1461,40 +1462,13 @@ static uint64_t syscall_execve_handler(syscall_frame_t* frame) {
 
   void* image = NULL;
   size_t size = 0;
-  if(!vfs_read_all(absolute, &image, &size) || image == NULL || size == 0) {
-    SYSCALL_TRACE("execve: vfs_read_all failed size=%lu\n", (unsigned long)size);
-    if(image != NULL) {
-      kfree(image);
-    }
-    free_string_vector(argv, argc);
-    free_string_vector(envp, envc);
-    if(current) {
-      current->err_no = ENOENT;
-    }
-    frame->rax = (uint64_t)(-ENOENT);
-    return frame->rax;
+  int err = vfs_read_all_bounded(absolute, EXECVE_MAX_IMAGE_SIZE, &image, &size);
+  if(!err && !size) { err = -ENOENT; }
+  if(!err) {
+    proc_exec_args_t exec_args = {.argc=argc, .argv=argv, .envc=envc, .envp=envp};
+    err = proc_exec_image(current, image, size, frame, &exec_args);
   }
-
-  if(size > (32 * 1024 * 1024)) {
-    kfree(image);
-    free_string_vector(argv, argc);
-    free_string_vector(envp, envc);
-    if(current) {
-      current->err_no = EFBIG;
-    }
-    frame->rax = (uint64_t)(-EFBIG);
-    return frame->rax;
-  }
-
-  proc_exec_args_t exec_args = {
-    .argc = argc,
-    .argv = argv,
-    .envc = envc,
-    .envp = envp,
-  };
-
-  int err = proc_exec_image(current, image, size, frame, &exec_args);
-  SYSCALL_TRACE("execve: proc_exec_image err=%d\n", err);
+  if(err < 0) { current->err_no = -err; }
   kfree(image);
   free_string_vector(argv, argc);
   free_string_vector(envp, envc);

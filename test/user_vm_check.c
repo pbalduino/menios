@@ -181,6 +181,19 @@ static int heap_batch(struct heap_sample* sample) {
   return ok;
 }
 
+static int process_memory_over_32_mib(void) {
+  const size_t length = 40u * 1024u * 1024u;
+  volatile unsigned char* data = mmap(NULL, length, PROT_READ | PROT_WRITE,
+                                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if(data == MAP_FAILED) { return 0; }
+  for(size_t i = 0; i < length; i += PAGE) { data[i] = (unsigned char)(i / PAGE + 1); }
+  int ok = 1;
+  for(size_t i = 0; i < length; i += PAGE) {
+    if(data[i] != (unsigned char)(i / PAGE + 1)) { ok = 0; break; }
+  }
+  return munmap((void*)data, length) == 0 && ok;
+}
+
 static int grow_heap_and_exit(void) {
   pid_t pid = fork();
   if(pid == 0) {
@@ -427,6 +440,7 @@ int main(int argc, char** argv) {
   check(child_check(user_signal_mask_check), "signal-handler-mask");
   check(child_check(user_sigsuspend_mask_check), "sigsuspend-handler-mask");
   check(signal_red_zone_check(), "signal-red-zone");
+  check(process_memory_over_32_mib(), "process-memory-40-mib");
   check(exec_page_boundaries(), "exec-user-page-boundaries");
   check(framebuffer_mode_queries(), "framebuffer-mode-queries");
   check(framebuffer_map_cycle(), "framebuffer-map-lifetime");

@@ -585,6 +585,49 @@ bool vfs_read_all(const char* path, void** out_buffer, size_t* out_size) {
   return driver->read_all(fs_ctx, relative, out_buffer, out_size);
 }
 
+// Read through the offset-based driver hook: opening a buffered handle or
+// calling read_all can allocate the entire file before the caller sees its size.
+int vfs_read_all_bounded(const char* path, size_t limit, void** out_buffer, size_t* out_size) {
+  if(!path || !out_buffer || !out_size) { return -EINVAL; }
+  *out_buffer = NULL;
+  *out_size = 0;
+  const vfs_fs_driver_t* driver;
+  void* fs_ctx;
+  char relative[VFS_PATH_MAX];
+  if(!vfs_resolve(path, &driver, &fs_ctx, relative, sizeof(relative), NULL)) { return -ENOENT; }
+  if(!driver->stat || !driver->read) { return -ENOSYS; }
+
+  fs_path_info_t info;
+  if(!driver->stat(fs_ctx, relative, &info) || info.is_directory ||
+     (info.has_mode && !S_ISREG(info.mode))) { return -ENOENT; }
+  if(info.size > limit) { return -EFBIG; }
+  if(info.size == 0) { return 0; }
+
+  size_t size = (size_t)info.size;
+  uint8_t* data = kmalloc(size);
+  if(!data) { return -ENOMEM; }
+  size_t copied = 0;
+  while(copied < size) {
+    size_t bytes = 0;
+    if(!driver->read(fs_ctx, relative, copied, data + copied, size - copied, &bytes) ||
+       bytes == 0 || bytes > size - copied) {
+      kfree(data);
+      return -EIO;
+    }
+    copied += bytes;
+  }
+  // Refuse a prefix if the file grew since stat. Never grow the image buffer.
+  uint8_t extra;
+  size_t bytes = 0;
+  if(!driver->read(fs_ctx, relative, size, &extra, sizeof(extra), &bytes) || bytes) {
+    kfree(data);
+    return bytes && size == limit ? -EFBIG : -EIO;
+  }
+  *out_buffer = data;
+  *out_size = size;
+  return 0;
+}
+
 static int64_t vfs_file_read_impl(file_t* file, void* buffer, size_t length) {
   if(file == NULL || buffer == NULL || length == 0) {
     return 0;

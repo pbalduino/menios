@@ -66,6 +66,15 @@ void test_tmpfs_mount_and_roundtrip(void) {
 
   file_unref(file);
 
+  void* snapshot = NULL;
+  size_t size = 0;
+  TEST_ASSERT_EQUAL_INT(-EFBIG, vfs_read_all_bounded(path, strlen(message) - 1, &snapshot, &size));
+  TEST_ASSERT_NULL(snapshot);
+  TEST_ASSERT_EQUAL_INT(0, vfs_read_all_bounded(path, strlen(message), &snapshot, &size));
+  TEST_ASSERT_EQUAL_UINT(strlen(message), size);
+  TEST_ASSERT_EQUAL_MEMORY(message, snapshot, size);
+  kfree(snapshot);
+
   vfs_shutdown();
 }
 

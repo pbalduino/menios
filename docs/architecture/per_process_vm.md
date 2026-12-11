@@ -19,6 +19,13 @@ the same for every PID. Ends in the table are exclusive.
 | Main stack payload | `0x3feff000` | `0x3ffff000` | Grows down, one guard page on each side |
 | mmap arena | `0x40000000` | `0x80000000` | Anonymous and private file mappings, libc heap, worker stacks, shared memory and device mappings |
 
+The 32 MiB limit on the executable file is checked by `execve`. After loading,
+a process can use additional memory in its BSS, stack and mappings. The mmap
+arena spans 1 GiB of virtual addresses shared by all of its uses. Available
+physical pages, existing reservations and guard pages constrain allocations.
+`make check-vm` maps 40 MiB in one process and writes and reads a byte on every
+page before unmapping it.
+
 Only actual ELF segments, stacks and mappings consume region descriptors.
 The loader and mmap placement rules reserve the gaps without allocating
 frames or dummy descriptors. Fork copies reservations and committed pages.

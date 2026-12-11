@@ -46,6 +46,7 @@ bool vfs_mount_root(const vfs_fs_driver_t* driver, void* fs_ctx, bool read_only)
 bool vfs_list(const char* path, vfs_dir_iter_t iter, void* context);
 bool vfs_read(const char* path, size_t offset, void* buffer, size_t length, size_t* bytes_read);
 bool vfs_read_all(const char* path, void** out_buffer, size_t* out_size);
+int vfs_read_all_bounded(const char* path, size_t limit, void** out_buffer, size_t* out_size);
 int vfs_open(const char* path, int flags, file_t** out_file);
 bool vfs_build_absolute_path(const char* base, const char* path, char* out, size_t out_size);
 bool vfs_path_is_directory(const char* path);
