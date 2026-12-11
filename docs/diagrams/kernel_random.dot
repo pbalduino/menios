@@ -1,0 +1,15 @@
+digraph random {
+    rankdir=LR;
+    graph [label="Kernel random generator", labelloc=t, fontname="Helvetica"];
+    node [shape=box, style=rounded, fontname="Helvetica"];
+    edge [fontname="Helvetica", fontsize=10];
+    waiting [label="Waiting for first seed\nReads block or return EAGAIN"];
+    ready [label="Ready\nReads return up to 256 bytes"];
+    exhausted [label="Request limit reached\nReads block or return EAGAIN"];
+    waiting -> ready [label="80 fresh bytes from virtio-rng"];
+    ready -> ready [label="periodic reseed"];
+    ready -> exhausted [label="last allowed request"];
+    exhausted -> ready [label="fresh seed"];
+    ready -> waiting [label="new VM generation"];
+    exhausted -> waiting [label="new VM generation"];
+}

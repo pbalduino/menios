@@ -28,9 +28,10 @@ static struct used_ring* used;
 static uint8_t* seed;
 static size_t filled;
 static bool pending, work_queued, failed;
-static uint64_t next_request;
+static uint64_t next_request, seed_generation;
 
 static void request_bytes(void) {
+  if(filled == 0) { seed_generation = random_generation(); }
   descriptor->address = memory.phys + (seed - (uint8_t*)memory.virt) + filled;
   descriptor->length = RANDOM_SEED_BYTES - filled;
   descriptor->flags = 2; // VIRTQ_DESC_F_WRITE
@@ -56,8 +57,13 @@ static void collect(void* unused) {
     consumed = index;
     filled += completion.length;
     pending = false;
-    if(filled == RANDOM_SEED_BYTES) {
-      random_seed(seed);
+    if(seed_generation != random_generation()) {
+      // The completed DMA fragment and any previous fragments belong to the old VM.
+      memset(seed, 0, RANDOM_SEED_BYTES);
+      filled = 0;
+      request_bytes();
+    } else if(filled == RANDOM_SEED_BYTES) {
+      random_seed(seed, seed_generation);
       memset(seed, 0, RANDOM_SEED_BYTES);
       filled = 0;
       next_request = ns_from_boot() + 60000000000ull;
@@ -73,7 +79,7 @@ static void service_queue(void* unused) {
   (void)unused;
   if(failed || work_queued) { return; }
   if(!pending) {
-    if((uint64_t)ns_from_boot() >= next_request) { request_bytes(); }
+    if(seed_generation != random_generation() || (uint64_t)ns_from_boot() >= next_request) { request_bytes(); }
     return;
   }
   if(__atomic_load_n(&used->index, __ATOMIC_ACQUIRE) == consumed) { return; }

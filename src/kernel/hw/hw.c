@@ -3,6 +3,8 @@
 #include <kernel/heap.h>
 #include <kernel/hw.h>
 #include <kernel/serial.h>
+#include <kernel/random.h>
+#include <kernel/pmm.h>
 
 #include <uacpi/acpi.h>
 #include <uacpi/uacpi.h>
@@ -45,6 +47,29 @@ void hardware_log_devices(void) {
   }
 }
 
+static void bind_vm_generation(uacpi_namespace_node* node) {
+  uacpi_u64 status;
+  uacpi_object* addr = NULL;
+  const volatile uint64_t* id = NULL;
+  if(uacpi_eval_integer(node, "_STA", NULL, &status) == UACPI_STATUS_OK &&
+     (status & 1) && uacpi_eval_typed(node, "ADDR", NULL, UACPI_OBJECT_PACKAGE_BIT, &addr) == UACPI_STATUS_OK &&
+     addr->package->count == 2) {
+    uacpi_object** words = addr->package->objects;
+    if(words[0] && words[1] && words[0]->type == UACPI_OBJECT_INTEGER && words[1]->type == UACPI_OBJECT_INTEGER &&
+       words[0]->integer <= UINT32_MAX && words[1]->integer <= UINT32_MAX) {
+      phys_addr_t phys = (words[1]->integer << 32) | words[0]->integer;
+      virt_addr_t va = physical_to_virtual(phys);
+      if(phys && !(phys & 7) && va >= phys && va <= UINT64_MAX - 15 &&
+         virtual_to_physical(va) == phys && virtual_to_physical(va + 15) == phys + 15) {
+        id = (const volatile uint64_t*)va;
+      }
+    }
+  }
+  uacpi_object_unref(addr);
+  random_bind_generation(id);
+  serial_printf("random: VM generation ID %s\n", id ? "online" : "unavailable, entropy disabled");
+}
+
 static uacpi_ns_iteration_decision register_device(void *ctx, uacpi_namespace_node* node) {
   uacpi_namespace_node_info* info;
   uacpi_status ret = uacpi_get_namespace_node_info(node, &info);
@@ -73,6 +98,7 @@ static uacpi_ns_iteration_decision register_device(void *ctx, uacpi_namespace_no
       // errk("  Found device '%s' with HID '%s' but no driver was found\n", path, info->hid.value);
     }
 
+    if(strcmp(info->hid.value, "QEMUVGID") == 0) { bind_vm_generation(node); }
     driver_p driver = driver_load(info->hid.value);
     hardware_device_register(path, info->hid.value, driver);
   }

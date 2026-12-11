@@ -12,7 +12,9 @@ This lays the groundwork for plugging in PCI and other bus enumerators while kee
 ## VirtIO entropy device
 
 PCI enumeration probes the transitional VirtIO entropy device. Its driver owns
-the DMA queue and passes complete seeds to the kernel generator. Userspace
+the DMA queue and passes complete seeds to the kernel generator. ACPI
+enumeration binds the QEMU generation-ID device through its `ADDR` method
+so the generator can detect a restored VM. Userspace
 consumes the generator through devfs or a syscall. The hardware interface and
 seed policy are documented in [kernel randomness](random.md).
 

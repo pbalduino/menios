@@ -416,7 +416,7 @@ AR = $(GCC_DIR)/ar
 QEMU_MEMORY = size=2G,maxmem=2G
 QEMU_X86_64 = qemu-system-x86_64
 QEMU_LOG_FILE=com1.log
-QEMU_RNG ?= -object rng-builtin,id=entropy -device virtio-rng-pci,disable-modern=on,disable-legacy=off,rng=entropy
+QEMU_RNG ?= -device vmgenid,guid=auto -object rng-builtin,id=entropy -device virtio-rng-pci,disable-modern=on,disable-legacy=off,rng=entropy
 QEMU_NET ?= -nic user,model=e1000
 QEMU_OPTS = -smp cpus=2,maxcpus=4,sockets=1,dies=1,clusters=1,cores=2 \
 	-vga std \
@@ -1381,15 +1381,24 @@ check-vm: build vm-check-payload test-vm-region
 
 .PHONY: test-random
 test-random:
+ifeq ($(OS_NAME),linux)
 	mkdir -p $(BUILD_DIR)/tests
 	cc -std=c11 -Ivendor/tinycrypt/include test/hmac_drbg_check.c $(TINYCRYPT_SOURCES) -o $(BUILD_DIR)/tests/hmac_drbg
 	$(BUILD_DIR)/tests/hmac_drbg
+	cc -std=gnu11 -DMENIOS_KERNEL -DMENIOS_HOST_TEST -Iinclude -Ivendor/tinycrypt/include \
+		-ffunction-sections -fdata-sections test/random_kernel_check.c src/kernel/fs/core/poll.c \
+		$(TINYCRYPT_SOURCES) -Wl,--gc-sections -o $(BUILD_DIR)/tests/random_kernel
+	$(BUILD_DIR)/tests/random_kernel
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-random"
+endif
 
 .PHONY: check-random
 check-random: build vm-check-payload
 	@for mode in host absent delayed; do \
 		python3 scripts/qemu_vm_validation.py --rng $$mode --image $(IMAGE_NAME).hdd --payload $(OUTPUT_DIR)/vm_check.elf || exit 1; \
 	done
+	python3 scripts/qemu_random_snapshot.py --image $(IMAGE_NAME).hdd --payload $(OUTPUT_DIR)/vm_check.elf
 
 .PHONY: vm-check-payload
 vm-check-payload: sdk

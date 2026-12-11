@@ -1,0 +1,128 @@
+// Exercise kernel readiness and the real poll waiter with controlled scheduling.
+#include "../src/kernel/fs/core/random.c"
+#include "../src/kernel/drivers/random/virtio_rng.c"
+#include <kernel/kernel.h>
+#include <kernel/tsc.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#define CHECK(expr) do { if(!(expr)) { printf("random check failed at line %d\n", __LINE__); abort(); } } while(0)
+
+static proc_info_t process;
+proc_info_p current = &process;
+static uint8_t second_seed[RANDOM_SEED_BYTES];
+static unsigned wakes;
+void disable_interrupts(void) {}
+void enable_interrupts(void) {}
+uint64_t interrupts_save_disable(void) { return 0; }
+void interrupts_restore(uint64_t flags) { (void)flags; }
+void proc_request_yield(void) {}
+void proc_mark_ready(proc_info_p p) { p->state = PROC_STATE_READY; }
+bool proc_signal_has_unblocked(proc_info_p p) { (void)p; return false; }
+static useconds_t now;
+useconds_t ns_from_boot(void) { return now; }
+int workqueue_submit(workqueue_class_t cls, workqueue_handler_t task, void* ctx) {
+  CHECK(cls == WORKQUEUE_CLASS_GENERIC);
+  task(ctx);
+  return 0;
+}
+void poll_test_cycle(void) {
+  CHECK(current->state == PROC_STATE_WAITING && ready_event.subscriptions && wakes++ == 0);
+  CHECK(random_seed(second_seed, random_generation()));
+}
+
+static void check_bytes(const uint8_t* bytes, const char* hex) {
+  static const char digits[] = "0123456789abcdef";
+  for(unsigned i = 0; i < 32; ++i) {
+    CHECK(hex[2*i] == digits[bytes[i] >> 4] && hex[2*i+1] == digits[bytes[i] & 15]);
+  }
+}
+
+void outw(uint16_t address, uint16_t value) { CHECK(address == port + QUEUE_NOTIFY && value == 0); }
+void outb(uint16_t address, uint8_t value) { (void)address; (void)value; abort(); }
+#ifndef serial_printf
+int serial_printf(const char* format, ...) { (void)format; return 0; }
+#endif
+
+static void check_partial_seed(uint64_t* guid, file_t* file) {
+  // One descriptor with the same split-ring layout as the driver. Complete
+  // 31 bytes before a restore and the remaining 49 after it.
+  _Alignas(16) uint8_t dma[128] = {0};
+  memory.virt = dma;
+  memory.phys = 0x1000;
+  descriptor = (void*)dma;
+  available = (void*)(dma + 16);
+  used = (void*)(dma + 24);
+  seed = dma + 48;
+  slots = 1;
+  request_bytes();
+  memset(seed, 'X', 31);
+  used->entries[0] = (struct used_entry){.length=31};
+  used->index = 1;
+  collect(NULL);
+  CHECK(filled == 31 && descriptor->length == 49);
+
+  ++guid[1];
+  memset(seed + 31, 'Y', 49);
+  used->entries[0].length = 49;
+  used->index = 2;
+  collect(NULL);
+  CHECK(!random_poll(file) && !filled && descriptor->length == RANDOM_SEED_BYTES);
+  for(unsigned i = 0; i < RANDOM_SEED_BYTES; ++i) { CHECK(seed[i] == 0); }
+  memset(seed, 'A', RANDOM_SEED_BYTES);
+  used->entries[0].length = RANDOM_SEED_BYTES;
+  used->index = 3;
+  collect(NULL);
+  uint8_t output[32];
+  CHECK(random_read(file, output, sizeof(output)) == sizeof(output));
+  check_bytes(output, "dbe85212140f07be9e656c3c738fb2b5906625c7e6400b9fb0658b65af14e3ef");
+
+  now = 60000000000ull - 1;
+  service_queue(NULL);
+  CHECK(!pending);
+  ++now;
+  service_queue(NULL);
+  CHECK(pending && descriptor->length == RANDOM_SEED_BYTES);
+  memset(seed, 'B', RANDOM_SEED_BYTES);
+  used->index = 4;
+  service_queue(NULL);
+  CHECK(!pending && random_read(file, output, sizeof(output)) == sizeof(output));
+  check_bytes(output, "02c0623f099d1f4c28eb3152c366a8a439edf7184e985f674ab8e1cba8a98012");
+}
+
+int main(void) {
+  uint8_t first_seed[RANDOM_SEED_BYTES], output[32];
+  uint64_t guid[2] = {1, 2};
+  struct random_handle handle = {0};
+  file_t file = {.private_data=&handle};
+  random_bind_generation(guid);
+  for(unsigned i = 0; i < sizeof(first_seed); ++i) { first_seed[i] = i; }
+  // Independent SHA-256 HMAC_DRBG vectors. Both streams have one 32-byte
+  // Generate between instantiation and the second 80-byte seed.
+  const char* after_reseed[] = {
+    "f1b53ba89a5a63401c58fb8c1e04fa143b115021eff1a33b528640358378e3c2", "2a625c7dbea4b2ee85693b477c0b4ab9e1eb14a16485563f4cb83d700930e959"
+  };
+  for(unsigned run = 0; run < 2; ++run) {
+    ++guid[0];
+    uint64_t epoch = random_generation();
+    CHECK(!random_poll(&file) && !random_seed(first_seed, epoch-1));
+    CHECK(random_seed(first_seed, epoch));
+    generator.countdown = 1;
+    CHECK(random_read(&file, output, sizeof(output)) == sizeof(output));
+    check_bytes(output, "2f5885f1f6888c790867877238ab404a97e24087c72cacb79ed282029ead973c");
+    CHECK(!random_poll(&file));
+    handle.flags = O_NONBLOCK;
+    CHECK(random_read(&file, output, sizeof(output)) == -EAGAIN);
+    handle.flags = 0;
+    wakes = 0;
+    memset(second_seed, 'A'+run, sizeof(second_seed));
+    CHECK(random_read(&file, output, sizeof(output)) == sizeof(output));
+    CHECK(wakes == 1 && !ready_event.subscriptions && (random_poll(&file) & POLLIN));
+    check_bytes(output, after_reseed[run]);
+  }
+  check_partial_seed(guid, &file);
+  random_bind_generation(NULL);
+  CHECK(!random_seed(first_seed, random_generation()) && !random_poll(&file));
+  puts("PASS kernel reseed vectors, exhaustion wakeup and stale DMA discard");
+  return 0;
+}

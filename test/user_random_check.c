@@ -28,11 +28,35 @@ static int wait_for_seed(int operation, int fd) {
   }
 }
 
+// These vectors are only for disposable test guests with a fixed host fixture.
+static int restored_reader(const char* mode, int random, int urandom) {
+  static const char* expected[] = {
+    "dbe85212140f07be9e656c3c738fb2b5906625c7e6400b9fb0658b65af14e3ef",
+    "e51ee61b77773f76793d4c17a05af5668a03f57191e77f8c06488f61c7b50ae1"
+  };
+  unsigned char output[32];
+  struct pollfd readers[] = {{random, POLLIN, 0}, {urandom, POLLIN, 0}};
+  REQUIRE(getrandom(output, 1, GRND_NONBLOCK) == -1 && errno == EAGAIN);
+  REQUIRE(poll(readers, 2, 0) == 0);
+  REQUIRE(read(random, output, 1) == -1 && errno == EAGAIN);
+  REQUIRE(read(urandom, output, 1) == -1 && errno == EAGAIN);
+  puts("RNG_CLONE_WAITING");
+  fflush(stdout);
+  REQUIRE(getrandom(output, sizeof(output), 0) == sizeof(output));
+  char hex[65];
+  for(unsigned i = 0; i < sizeof(output); ++i) { snprintf(hex + 2*i, 3, "%02x", (unsigned)output[i]); }
+  REQUIRE(strcmp(hex, expected[strcmp(mode, "cloneb") == 0]) == 0);
+  REQUIRE(poll(readers, 2, 0) == 2);
+  puts("RNG_CLONE_PASS");
+  return 0;
+}
+
 int user_random_check(const char* mode) {
   int random = open("/dev/random", O_RDONLY | O_NONBLOCK);
   int urandom = open("/dev/urandom", O_RDONLY | O_NONBLOCK);
   unsigned char a[300], b[256], c[256];
   REQUIRE(random >= 0 && urandom >= 0);
+  if(!strcmp(mode, "clonea") || !strcmp(mode, "cloneb")) { return restored_reader(mode, random, urandom); }
   REQUIRE(getrandom(NULL, 0, 0) == 0 && read(random, a, 0) == 0);
   REQUIRE(getrandom(a, 1, 2) == -1 && errno == EINVAL);
   REQUIRE(getrandom(NULL, 1, 0) == -1 && errno == EFAULT);

@@ -4,6 +4,7 @@
 #include <kernel/random.h>
 #include <kernel/serial.h>
 #include <errno.h>
+#include <string.h>
 #include <fcntl.h>
 #include <sys/random.h>
 #include <tinycrypt/constants.h>
@@ -22,27 +23,78 @@ struct random_handle {
   unsigned flags;
 };
 
-void random_seed(const uint8_t seed[RANDOM_SEED_BYTES]) {
+// The hypervisor updates these two aligned firmware words before resuming a new VM generation.
+static const volatile uint64_t* generation_id;
+static uint64_t last_id[2], generation;
+static bool generation_unavailable;
+
+// Caller holds lock.
+static void invalidate_generator(void) {
+  ++generation;
+  memset(&generator, 0, sizeof(generator));
+  initialized = false;
+}
+
+static uint64_t refresh_generation(void) {
+  if(generation_id) {
+    uint64_t lo = generation_id[0], hi = generation_id[1];
+    if(lo != last_id[0] || hi != last_id[1]) {
+      last_id[0] = lo;
+      last_id[1] = hi;
+      invalidate_generator();
+    }
+  }
+  return generation;
+}
+
+void random_bind_generation(const volatile uint64_t* id) {
   uint64_t irq = spinlock_lock_irqsave(&lock);
+  generation_id = id;
+  generation_unavailable = !id;
+  if(id) {
+    last_id[0] = id[0];
+    last_id[1] = id[1];
+  }
+  invalidate_generator();
+  spinlock_unlock_irqrestore(&lock, irq);
+}
+
+uint64_t random_generation(void) {
+  uint64_t irq = spinlock_lock_irqsave(&lock);
+  uint64_t result = refresh_generation();
+  spinlock_unlock_irqrestore(&lock, irq);
+  return result;
+}
+
+bool random_seed(const uint8_t seed[RANDOM_SEED_BYTES], uint64_t source_generation) {
+  uint64_t irq = spinlock_lock_irqsave(&lock);
+  if(refresh_generation() != source_generation || generation_unavailable) {
+    spinlock_unlock_irqrestore(&lock, irq);
+    return false;
+  }
   bool was_ready = generator.countdown != 0;
+  bool was_initialized = initialized;
   if(!initialized) {
     // Instantiate with 256 bits of entropy and a 128-bit nonce, then reseed
     // from the independent remaining 256 bits as required by TinyCrypt.
     initialized = tc_hmac_prng_init(&generator, seed, 48) == TC_CRYPTO_SUCCESS;
-    if(initialized) { tc_hmac_prng_reseed(&generator, seed + 48, 32, NULL, 0); }
-  } else {
-    tc_hmac_prng_reseed(&generator, seed, RANDOM_SEED_BYTES, NULL, 0);
   }
-  if(!was_ready && generator.countdown) {
+  unsigned offset = was_initialized ? 0 : 48;
+  bool seeded = initialized && tc_hmac_prng_reseed(&generator, seed + offset, RANDOM_SEED_BYTES - offset,
+                                                    NULL, 0) == TC_CRYPTO_SUCCESS;
+  bool accepted = refresh_generation() == source_generation && seeded;
+  if(!was_ready && accepted) {
     poll_file_notify(&ready_event, POLLIN);
     poll_device_notify(open_files, POLLIN | POLLRDNORM);
   }
   spinlock_unlock_irqrestore(&lock, irq);
+  return accepted;
 }
 
 static short random_poll(file_t* file) {
   (void)file;
   uint64_t irq = spinlock_lock_irqsave(&lock);
+  refresh_generation();
   short events = generator.countdown ? POLLIN | POLLRDNORM : 0;
   spinlock_unlock_irqrestore(&lock, irq);
   return events;
@@ -60,9 +112,12 @@ static int64_t random_read(file_t* file, void* buf, size_t size) {
   for(;;) {
     uint64_t gen = poll_sequence(&waiter);
     uint64_t irq = spinlock_lock_irqsave(&lock);
+    uint64_t before = refresh_generation();
     if(generator.countdown) {
       rc = tc_hmac_prng_generate(buf, size, &generator) == TC_CRYPTO_SUCCESS ? (int64_t)size : -EIO;
+      bool changed = before != refresh_generation();
       spinlock_unlock_irqrestore(&lock, irq);
+      if(changed) { continue; }
       break;
     }
     spinlock_unlock_irqrestore(&lock, irq);
