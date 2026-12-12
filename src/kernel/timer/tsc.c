@@ -1,3 +1,4 @@
+#include <kernel/arch/x86_64/cpu.h>
 #include <kernel/console.h>
 #include <kernel/hpet.h>
 #include <kernel/arch/x86_64/apic.h>
@@ -13,18 +14,6 @@
 #include <mach/mach_time.h>
 #endif
 
-static inline void _cpuid(uint32_t eax, uint32_t ecx, uint32_t* regs) {
-#ifdef __x86_64__
-  __asm__ volatile("cpuid"
-                  : "=a"(regs[0]), "=b"(regs[1]), "=c"(regs[2]), "=d"(regs[3])
-                  : "a"(eax), "c"(ecx));
-#else
-  (void)eax;
-  (void)ecx;
-  regs[0] = regs[1] = regs[2] = regs[3] = 0;
-#endif
-}
-
 static uint64_t boot_time_sec;
 static uint64_t tick_start;
 static uint64_t tsc_freq_hz;
@@ -39,15 +28,15 @@ static uint64_t previous_tsc, previous_hpet;
 
 static uint32_t cpuid_max_basic_leaf(void) {
   uint32_t regs[4];
-  _cpuid(0, 0, regs);
+  cpu_cpuid(0, 0, regs);
   return regs[0];
 }
 
 bool has_invariant_tsc() {
   uint32_t regs[4];
-  _cpuid(0x80000000, 0, regs);
+  cpu_cpuid(0x80000000, 0, regs);
   if(regs[0] < 0x80000007) { return false; }
-  _cpuid(0x80000007, 0, regs);
+  cpu_cpuid(0x80000007, 0, regs);
   return (regs[3] & (1 << 8)) != 0;
 }
 
@@ -78,7 +67,7 @@ static void tsc_calibrate(void) {
   uint64_t freq = 0;
 
   if(max_basic >= 0x15) {
-    _cpuid(0x15, 0, regs);
+    cpu_cpuid(0x15, 0, regs);
     uint32_t denom = regs[0];
     uint32_t numer = regs[1];
     uint32_t ref = regs[2];
@@ -91,7 +80,7 @@ static void tsc_calibrate(void) {
   }
 
   if(freq == 0 && max_basic >= 0x16) {
-    _cpuid(0x16, 0, regs);
+    cpu_cpuid(0x16, 0, regs);
     uint32_t base_mhz = regs[0];
     if(base_mhz != 0) {
       freq = (uint64_t)base_mhz * 1000000ull;

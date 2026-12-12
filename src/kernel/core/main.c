@@ -174,7 +174,7 @@ void _start() {
   workqueue_initialize();
   ioport_manager_initialize();
 
-  cpu_enable_sse();
+  cpu_initialize();
 
   syscall_initialize();
 

@@ -45,7 +45,7 @@ void syscall_arch_initialize(void) {
   msr_write(IA32_STAR, star_value);
   msr_write(IA32_LSTAR, (uint64_t)&syscall_entry);
 
-  const uint64_t rflags_mask = (1ull << 9) | (1ull << 8) | (1ull << 10); // IF, TF, DF
+  const uint64_t rflags_mask = (1ull << 9) | (1ull << 8) | (1ull << 10) | (1ull << 18); // IF, TF, DF, AC
   msr_write(IA32_FMASK, rflags_mask);
 
   syscall_cpu_context_t* context = &this_cpu(syscall_context);

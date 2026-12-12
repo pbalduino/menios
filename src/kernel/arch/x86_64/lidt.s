@@ -49,6 +49,13 @@ extern syscall_trace_return
 %define IRQ_VECTOR_LIMIT 0xEF
 %define IRQ_VECTOR_COUNT ((IRQ_VECTOR_LIMIT - IRQ_VECTOR_BASE) + 1)
 
+; Clear live AC and DF without requiring SMAP. IRETQ restores the hardware frame.
+%macro KERNEL_ENTRY_FLAGS 0
+  pushfq
+  and qword [rsp], ~((1 << 18) | (1 << 10))
+  popfq
+%endmacro
+
 idt_load:
   lidt [rdi]   ; Load the IDT from the memory location pointed to by rdi
   ret
@@ -56,6 +63,7 @@ idt_load:
 ; This function is the ISR for the "Division by Zero" exception.
 ; It is called when a division by zero occurs.
 idt_generic_isr_asm_handler:
+  KERNEL_ENTRY_FLAGS
   pushfq                     ; Push the flags register (RFLAGS)
   push rax                   ; Push the accumulator register (RAX)
   push rcx                   ; Push a general-purpose register (RCX) for backup
@@ -73,6 +81,7 @@ idt_generic_isr_asm_handler:
   iretq                      ; Return from the interrupt
 
 idt_df_isr_asm_handler:
+  KERNEL_ENTRY_FLAGS
   pushfq                     ; Push the flags register (RFLAGS)
   push rax                   ; Push the accumulator register (RAX)
   push rcx                   ; Push a general-purpose register (RCX) for backup
@@ -90,6 +99,7 @@ idt_df_isr_asm_handler:
   iretq                      ; Return from the interrupt
 
 idt_gpf_isr_asm_handler:
+  KERNEL_ENTRY_FLAGS
   pushfq                     ; Save RFLAGS
   push rax                   ; Save RAX
   push rcx                   ; Save RCX
@@ -130,6 +140,7 @@ idt_gpf_isr_asm_handler:
   iretq                      ; Return from the interrupt
 
 idt_pf_isr_asm_handler:
+  KERNEL_ENTRY_FLAGS
   pushfq
   push rax
   push rcx
@@ -171,6 +182,7 @@ idt_pf_isr_asm_handler:
   iretq
 
 idt_period_timer_isr_asm_handler:
+  KERNEL_ENTRY_FLAGS
   push rax
   push rbx
   push rcx
@@ -186,8 +198,6 @@ idt_period_timer_isr_asm_handler:
   push r13
   push r14
   push r15
-
-  cld
 
   lea rdi, [rsp]
   call timer_handler
@@ -214,6 +224,7 @@ idt_period_timer_isr_asm_handler:
   iretq
 
 ps2kb_isr_handler:
+  KERNEL_ENTRY_FLAGS
   ; An interrupt can arrive with every register live, regardless of the C ABI.
   push rax
   push rbx
@@ -231,7 +242,6 @@ ps2kb_isr_handler:
   push r14
   push r15
 
-  cld
   call ps2kb_handler
 
   pop r15
@@ -253,6 +263,7 @@ ps2kb_isr_handler:
   iretq
 
 ahci_isr_handler:
+  KERNEL_ENTRY_FLAGS
   push rax
   push rbx
   push rcx
@@ -268,8 +279,6 @@ ahci_isr_handler:
   push r13
   push r14
   push r15
-
-  cld
 
   call ahci_irq_handler
 
@@ -292,7 +301,7 @@ ahci_isr_handler:
   iretq
 
 syscall_isr_handler:
-  cld
+  KERNEL_ENTRY_FLAGS
 
   push rax
   push rbx
@@ -463,8 +472,8 @@ syscall_entry:
 %rep IRQ_VECTOR_COUNT
 global irq_stub_%+__irq_vector
 irq_stub_%+__irq_vector:
+  KERNEL_ENTRY_FLAGS
   IRQ_PUSH_REGS
-  cld
   mov edi, __irq_vector
   call irq_dispatch
   IRQ_POP_REGS

@@ -22,7 +22,9 @@ exercise_keyboard_entry:
   mov r9, 7
   mov r10, 8
   mov r11, 9
-  std
+  pushfq
+  or qword [rsp], (1 << 18) | (1 << 10)
+  popfq
   call ps2kb_isr_handler
   cld
   cmp rax, 1

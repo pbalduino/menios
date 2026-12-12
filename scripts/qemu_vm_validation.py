@@ -18,6 +18,8 @@ def main():
     parser.add_argument('--image', type=Path, default=Path('menios.hdd'))
     parser.add_argument('--payload', type=Path, default=Path('build/bin/vm_check.elf'))
     parser.add_argument('--cpus', type=int, choices=(1, 2, 4, 8, 16), default=2)
+    parser.add_argument('--cpu-protection', choices=('none', 'smep', 'smap', 'both'),
+                        help='select SMEP/SMAP support and verify CR4 on every vCPU')
     parser.add_argument('--mutex-timing', action='store_true', help='check the 1 ms error budget with TIMER_SELFTEST=1')
     parser.add_argument('--icount', action='store_true', help='advance virtual time by the guest instruction count')
     parser.add_argument('--no-hpet', action='store_true', help='exercise PIT calibration without an HPET')
@@ -39,6 +41,10 @@ def main():
                    '-device', 'ahci,id=ahci', '-device', 'ide-hd,drive=hd0,bus=ahci.0',
                    '-drive', f'file={disk},format=raw,if=none,id=hd0', '-serial', f'file:{serial}',
                    '-qmp', f'unix:{qmp_path},server=on,wait=off', '-rtc', 'base=utc,clock=host']
+        if args.cpu_protection:
+            smep = args.cpu_protection in ('smep', 'both')
+            smap = args.cpu_protection in ('smap', 'both')
+            command.extend(['-cpu', f'qemu64,smep={"on" if smep else "off"},smap={"on" if smap else "off"}'])
         if args.rng in ('host', 'delayed'):
             if args.rng == 'delayed':
                 entropy_path = Path(temporary) / 'entropy'
@@ -116,6 +122,18 @@ def main():
 
                 qmp('qmp_capabilities')
                 boot = wait_for(r'\[mosh\] entering main loop|\[mosh\] main entry')
+                if args.cpu_protection:
+                    expected = (int(smep) << 20) | (int(smap) << 21)
+                    cpus = qmp('query-cpus-fast')
+                    if len(cpus) != args.cpus:
+                        raise AssertionError(f'Expected {args.cpus} vCPUs, found {len(cpus)}')
+                    for cpu in cpus:
+                        index = cpu['cpu-index']
+                        registers = qmp('human-monitor-command', {'command-line': 'info registers', 'cpu-index': index})
+                        cr4 = re.search(r'\bCR4=([0-9a-fA-F]+)', registers)
+                        if not cr4 or int(cr4[1], 16) & (3 << 20) != expected:
+                            raise AssertionError(f'CPU {index}: expected {args.cpu_protection}, got {cr4 and cr4[0]}')
+                        print(f'PASS CPU {index} {cr4[0]} ({args.cpu_protection})', flush=True)
                 reference = 'PIT' if args.no_hpet else 'HPET'
                 if not re.search(rf'timer: LAPIC [1-9]\d* Hz reference={reference} reload=[1-9]', boot):
                     raise AssertionError(f'Missing calibrated LAPIC using {reference}')
@@ -177,7 +195,7 @@ def main():
                 if any(result != 'PASS' for result, _ in cases) or 'VM_CHECK PASS failures=0' not in text:
                     raise AssertionError('VM regression failed; inspect serial.log')
                 names = [name for _, name in cases]
-                for required in ('process-memory-40-mib', 'signal-handler-mask', 'sigsuspend-handler-mask', 'signal-red-zone', 'exec-user-page-boundaries', 'framebuffer-mode-queries', 'tmpfs-zero-filled-gap', 'framebuffer-map-lifetime', 'file-buffer-permissions', 'user-cpu-migration', 'user-shared-remap', 'futex-cancel-fork-unmap', 'extended-clocks', 'pthread-debug-profile', 'pthread-sync-phases', 'pthread-sync-condition', 'pthread-robust-shared',
+                for required in ('process-memory-40-mib', 'signal-handler-mask', 'sigsuspend-handler-mask', 'signal-red-zone', 'exec-user-page-boundaries', 'framebuffer-mode-queries', 'tty-window-size', 'tmpfs-zero-filled-gap', 'framebuffer-map-lifetime', 'file-buffer-permissions', 'user-cpu-migration', 'user-shared-remap', 'futex-cancel-fork-unmap', 'extended-clocks', 'pthread-debug-profile', 'pthread-sync-phases', 'pthread-sync-condition', 'pthread-robust-shared',
                                  'canonical-image-and-stack', 'image-guard-sigsegv', 'elf-rodata-write-sigsegv',
                                  'init-reaps-orphans', 'futex-wait-requeue', 'libc-threads', 'pthread-lifecycle', 'stack-overflow-sigsegv', 'kernel-text-isolated', 'rapid-heap-growth-and-exit'):
                     if required not in names:

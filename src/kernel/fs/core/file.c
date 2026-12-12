@@ -1121,9 +1121,6 @@ static int tty_ioctl_impl(file_t* file, unsigned long request, void* argp) {
       if(argp == NULL) {
         return -EINVAL;
       }
-      if(current != NULL && !proc_user_buffer_accessible(current, argp, sizeof(struct winsize))) {
-        return -EFAULT;
-      }
       struct winsize ws = {
         .ws_row = 25,
         .ws_col = 80,
@@ -1131,8 +1128,7 @@ static int tty_ioctl_impl(file_t* file, unsigned long request, void* argp) {
         .ws_ypixel = 0,
       };
       fb_console_size(&ws.ws_row, &ws.ws_col);
-      memcpy(argp, &ws, sizeof(ws));
-      return 0;
+      return user_buffer_out(argp, &ws, sizeof(ws)) ? 0 : -EFAULT;
     }
     default:
       return -ENOTTY;

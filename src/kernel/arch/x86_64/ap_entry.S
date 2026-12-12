@@ -14,7 +14,10 @@ smp_enter_stack:
     .globl \name
     .type \name, @function
 \name:
-    cld
+    # Clear live AC and DF while preserving the hardware interrupt frame.
+    pushfq
+    andq $~((1 << 18) | (1 << 10)), (%rsp)
+    popfq
     pushq %rax
     pushq %rbx
     pushq %rcx

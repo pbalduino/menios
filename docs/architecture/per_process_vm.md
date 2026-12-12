@@ -37,6 +37,39 @@ For older SDK executables, all loadable bytes can occupy the text window
 with the permissions stored in their original program headers. New SDK
 images separate code, constants and mutable data.
 
+## Supervisor access to user pages
+
+At startup each x86-64 CPU checks CPUID leaf 7, subleaf 0, and independently
+enables the SMEP and SMAP features it reports. SMEP blocks instruction fetches
+from user pages while the kernel is executing. SMAP blocks ordinary kernel data
+accesses through user mappings while the access-control flag (AC) is clear.
+See the paging access-rights section in volume 3A of the
+[Intel system programming guide](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
+
+Kernel code transfers user data through `proc_user_copy_in` and
+`proc_user_copy_out`. They check the region and effective page-table permissions
+in the requested direction, resolving demand faults before copying. With
+interrupts masked and the target page tables active, the copy routine sets AC
+with `stac`, copies the bytes with `rep movsb`, and immediately clears AC with
+`clac`. On CPUs without SMAP the same validated copy uses plain `rep movsb`.
+The fast syscall masks AC on entry. Interrupt, exception and compatibility
+syscall handlers clear live AC before calling C. The interrupt return frame
+retains the flags for the interrupted context.
+
+After building the disk image and VM test payload, exercise the four feature
+combinations with QEMU. The runner reads CR4 on every vCPU and then runs the
+guest VM suite, including cross-page copies, terminal I/O and worker migration.
+
+```sh
+make build vm-check-payload
+for mode in none smep smap both; do
+    python3 scripts/qemu_vm_validation.py --cpus 4 --cpu-protection "$mode" || exit 1
+done
+```
+
+These configurations have been validated under emulation. Repeat the checks
+on physical processors when meniOS supports a hardware test target.
+
 ## Implementation Snapshot
 
 * `vm_regions[]` records each payload range, type, permissions, backing snapshot,

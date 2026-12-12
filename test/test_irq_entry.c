@@ -28,7 +28,7 @@ void tearDown(void) {}
 void test_keyboard_interrupt_preserves_live_registers(void) {
   TEST_ASSERT_EQUAL_HEX64(0, exercise_keyboard_entry());
   TEST_ASSERT_EQUAL_UINT64(8, handler_alignment);
-  TEST_ASSERT_EQUAL_HEX64(0, handler_flags & (1u << 10));
+  TEST_ASSERT_EQUAL_HEX64(0, handler_flags & ((1u << 10) | (1u << 18)));
 }
 
 int main(void) {

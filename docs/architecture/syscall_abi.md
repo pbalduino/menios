@@ -16,6 +16,10 @@ stable specification.
   `include/menios/syscall_user.h` which emit `syscall` directly.
 - **CPU mode**: long mode (x86-64). All arguments and return values are 64-bit.
 
+Both syscall gates clear AC before dispatch. Kernel services copy buffers through
+the checked user-copy routines, including the writable result of `TIOCGWINSZ`.
+See [Supervisor access to user pages](per_process_vm.md#supervisor-access-to-user-pages).
+
 ### Register usage
 
 | Register | On entry | On return |

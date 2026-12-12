@@ -442,6 +442,8 @@ int main(int argc, char** argv) {
   check(signal_red_zone_check(), "signal-red-zone");
   check(process_memory_over_32_mib(), "process-memory-40-mib");
   check(exec_page_boundaries(), "exec-user-page-boundaries");
+  struct winsize ws = {0};
+  check(ioctl(STDIN_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_row && ws.ws_col, "tty-window-size");
   check(framebuffer_mode_queries(), "framebuffer-mode-queries");
   check(framebuffer_map_cycle(), "framebuffer-map-lifetime");
   check(user_cpu_check(online), "user-cpu-migration");

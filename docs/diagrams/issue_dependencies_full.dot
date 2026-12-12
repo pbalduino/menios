@@ -441,7 +441,7 @@ digraph Issues {
     issue462 [label="#462  closed\nExtend poll readiness to console,\nTTY and raw devices", fillcolor="#d7eddf"];
     issue463 [label="#463  closed\nFix timing-dependent netctl TCP\nregression for a relay with closed\nstdout", fillcolor="#d7eddf"];
     issue464 [label="#464  closed\nRefresh documentation after SMP\nintegration and clarify kernel\npriorities", fillcolor="#d7eddf"];
-    issue465 [label="#465  open\nSecurity audit: ring-0 escalation\nvia sigreturn, kernel R/W via\nread/write, framebuffer frames\nfreed to PMM", fillcolor="#fff0c5"];
+    issue465 [label="#465  closed\nSecurity audit: ring-0 escalation\nvia sigreturn, kernel R/W via\nread/write, framebuffer frames\nfreed to PMM", fillcolor="#d7eddf"];
 
     issue6 -> issue99;
     issue12 -> issue101;

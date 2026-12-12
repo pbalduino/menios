@@ -167,7 +167,7 @@ void smp_ap_idle(struct smp_cpu* cpu) {
   gdt_initialize_ap(cpu->local_gdt, cpu->stack_top, cpu - smp_cpu_at(0));
   current = NULL; // The AP dispatcher has no running task until it dequeues one.
   idt_load_current();
-  cpu_enable_sse();
+  cpu_initialize();
   pmm_enable_nx();
   syscall_arch_initialize();
   write_lapic(LAPIC_TIMER_LVT, 1u << 16);
