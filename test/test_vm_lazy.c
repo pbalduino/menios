@@ -102,7 +102,7 @@ void proc_unregister_user_segment(proc_info_p proc, phys_addr_t phys, size_t cou
 file_t* proc_file_get(proc_info_p proc, int fd, uint32_t* flags) {
   (void)proc; (void)fd; (void)flags; return NULL;
 }
-void file_unref(file_t* file) { (void)file; }
+int file_unref(file_t* file) { (void)file; return 0; }
 
 void setUp(void) {
   memset(&parent, 0, sizeof(parent)); memset(&child, 0, sizeof(child));

@@ -4,6 +4,7 @@
 #include <kernel/heap.h>
 #include <kernel/mutex.h>
 #include <kernel/console.h>
+#include <kernel/serial.h>
 #include <ext4.h>
 #include <ext4_types.h>
 #include <ext4_inode.h>
@@ -20,20 +21,28 @@ struct volume {
   block_device_t* disk;
   char prefix[40];
   struct open_file* open_files;
+  struct volume* next_teardown;
+  bool mounted;
+  uint64_t unmount_errors;
 };
 // lwext4 resolves every path through a shared mountpoint array.
 static kmutex_t library_lock;
+static struct volume* pending_teardowns;
 #define EXT_PATH (VFS_PATH_MAX + 40)
 static void unlock(kmutex_t** lock) { kmutex_unlock(*lock); }
 #define LOCK_LIBRARY() kmutex_t* held __attribute__((cleanup(unlock))) = &library_lock; kmutex_lock(held)
 
 static int disk_open(struct ext4_blockdev* bd) { (void)bd; return 0; }
-static int disk_close(struct ext4_blockdev* bd) { return block_device_flush(bd->bdif->p_user) ? 0 : EIO; }
+static int disk_close(struct ext4_blockdev* bd) { (void)bd; return 0; }
+static int disk_sync(struct ext4_blockdev* bd) { return block_device_flush(bd->bdif->p_user) ? 0 : EIO; }
 static int disk_read(struct ext4_blockdev* bd, void* buf, uint64_t start, uint32_t count) {
   return block_device_read(bd->bdif->p_user, start, buf, count) ? 0 : EIO;
 }
 static int disk_write(struct ext4_blockdev* bd, const void* buf, uint64_t start, uint32_t count) {
-  return block_device_write(bd->bdif->p_user, start, buf, count) ? 0 : EIO;
+  block_device_t* disk = bd->bdif->p_user;
+  if(block_device_write(disk, start, buf, count)) { return 0; }
+  block_device_writeback_failed(disk);
+  return EIO;
 }
 static void full_path(struct volume* v, const char* relative, char out[EXT_PATH]) {
   strcpy(out,v->prefix);
@@ -113,6 +122,7 @@ struct open_file {
   struct volume* volume;
   struct open_file* next;
   bool unlinked;
+  uint64_t seen_errors;
 };
 
 static struct open_file* find_open(struct volume* volume, uint32_t inode) {
@@ -225,6 +235,28 @@ static int handle_utimens(file_t* file, const struct timespec times[2]) {
   return -ext4_finode_set(&f->handle, NULL, &atime, &mtime, now);
 }
 
+// One cursor per open description. dup and fork share it; independent opens
+// each observe failures since their own open, including background eviction.
+static int consume_error(struct open_file* f) {
+  uint64_t seq = block_device_error_seq(f->volume->disk);
+  if(f->seen_errors == seq) { return 0; }
+  f->seen_errors = seq;
+  return -EIO;
+}
+
+static int handle_check_error(file_t* file) {
+  LOCK_LIBRARY();
+  return consume_error(file->private_data);
+}
+
+static int handle_sync(file_t* file) {
+  struct open_file* f = file->private_data;
+  LOCK_LIBRARY();
+  int rc = ext4_volume_sync(f->volume->prefix);
+  int pending = consume_error(f);
+  return rc ? -rc : pending;
+}
+
 static int handle_close(file_t* file) {
   struct open_file* f = file->private_data;
   if(!f) { return 0; }
@@ -235,17 +267,24 @@ static int handle_close(file_t* file) {
   int rc = 0;
   if(f->unlinked && !find_open(f->volume, f->handle.inode)) { rc = ext4_reap_unlinked(&f->handle); }
   ext4_fclose(&f->handle);
+  int pending = consume_error(f);
   kfree(f);
-  return -rc;
+  return rc ? -rc : pending;
 }
 
 static const file_ops_t regular_ops = {
   .read = handle_read, .read_at = handle_read_at, .write = handle_write,
   .seek = handle_seek, .stat = handle_stat, .chmod = handle_chmod,
   .utimens = handle_utimens, .close = handle_close,
+  .sync = handle_sync, .check_error = handle_check_error,
 };
 
-static int open_regular(void* ctx, const char* path, int flags, mode_t mode, file_t** out) {
+static const file_ops_t directory_ops = {
+  .stat = handle_stat, .close = handle_close, .sync = handle_sync,
+  .check_error = handle_check_error, .chmod = handle_chmod, .utimens = handle_utimens,
+};
+
+static int open_inode(void* ctx, const char* path, int flags, mode_t mode, file_t** out) {
   struct volume* v = ctx;
   LOCK_LIBRARY();
   char name[EXT_PATH];
@@ -254,18 +293,26 @@ static int open_regular(void* ctx, const char* path, int flags, mode_t mode, fil
   int status = ext4_raw_inode_fill(name, NULL, &inode);
   if(status && (status != ENOENT || !(flags & O_CREAT))) { return -status; }
   if(!status && (flags & O_CREAT) && (flags & O_EXCL)) { return -EEXIST; }
-  if(!status && S_ISDIR(inode.mode)) { return -EISDIR; }
-  if(flags & O_DIRECTORY) { return -ENOTDIR; }
-  if(!status && !S_ISREG(inode.mode)) { return -EINVAL; }
+  bool directory = !status && S_ISDIR(inode.mode);
+  if(directory && (flags & (O_ACCMODE | O_CREAT | O_TRUNC))) { return -EISDIR; }
+  if(!directory && (flags & O_DIRECTORY)) { return -ENOTDIR; }
+  if(!directory && !status && !S_ISREG(inode.mode)) { return -EINVAL; }
   int access = flags & O_ACCMODE;
   if(access == O_ACCMODE || ((flags & O_EXCL) && !(flags & O_CREAT))) { return -EINVAL; }
   struct open_file* f = kcalloc(1, sizeof(*f));
   if(!f) { return -ENOMEM; }
   uint32_t rights = access == O_RDONLY ? FILE_MODE_READ : FILE_MODE_WRITE;
   if(access == O_RDWR) { rights |= FILE_MODE_READ; }
-  file_t* file = file_create(&regular_ops, NULL, rights);
+  file_t* file = file_create(directory ? &directory_ops : &regular_ops, NULL, rights);
   if(!file) { kfree(f); return -ENOMEM; }
-  int rc = ext4_fopen2(&f->handle, name, flags);
+  int rc;
+  if(directory) {
+    ext4_dir dir;
+    rc = ext4_dir_open(&dir, name);
+    if(!rc) { f->handle = dir.f; }
+  } else {
+    rc = ext4_fopen2(&f->handle, name, flags);
+  }
   if(!rc && status == ENOENT) {
     uint32_t now = unix_time_us() / 1000000ull, bits = mode;
     rc = ext4_finode_set(&f->handle, &bits, &now, &now, now);
@@ -277,6 +324,7 @@ static int open_regular(void* ctx, const char* path, int flags, mode_t mode, fil
   if(rc) { kfree(f); file_unref(file); return -rc; }
   file->private_data = f;
   f->volume = v;
+  f->seen_errors = block_device_error_seq(v->disk);
   f->next = v->open_files;
   v->open_files = f;
   *out = file;
@@ -300,6 +348,7 @@ static int remove_dir(void* ctx,const char* path) {
   ext4_dir dir;
   int rc = ext4_dir_open(&dir,name);
   if(rc) { return -rc; }
+  if(find_open(v, dir.f.inode)) { ext4_dir_close(&dir); return -EBUSY; }
   const ext4_direntry* e;
   while((e = ext4_dir_entry_next(&dir))) {
     if((e->name_length == 1 && e->name[0] == '.') ||
@@ -359,12 +408,48 @@ static int change_times(void* ctx,const char* path,const struct timespec times[2
   int rc = ext4_atime_set(name,times ? times[0].tv_sec : now);
   return rc ? -rc : -ext4_mtime_set(name,times ? times[1].tv_sec : now);
 }
-static void destroy_locked(void* ctx) {
+static int unmount_volume(void* ctx) {
   struct volume* v = ctx;
-  ext4_umount(v->prefix);
+  LOCK_LIBRARY();
+  uint64_t seq = block_device_error_seq(v->disk);
+  if(v->unmount_errors != seq) {
+    v->unmount_errors = seq;
+    return -EIO;
+  }
+  int rc = ext4_umount(v->prefix);
+  v->unmount_errors = block_device_error_seq(v->disk);
+  if(!rc) { v->mounted = false; }
+  return -rc;
+}
+static int release_volume(struct volume* v) {
+  int rc = v->mounted ? ext4_umount(v->prefix) : 0;
+  if(rc) { return -rc; }
   ext4_device_unregister(v->disk->name);
   kfree(v->io.ph_bbuf);
   kfree(v);
+  return 0;
+}
+
+static void destroy_locked(struct volume* v) {
+  if(release_volume(v)) {
+    // A failed attach or forced shutdown has no VFS entry to retry through.
+    // Keep the dirty cache until the next mount of this device.
+    v->next_teardown = pending_teardowns;
+    pending_teardowns = v;
+    serial_printf("ext2: pending teardown for %s\n", v->prefix);
+  }
+}
+
+static int retry_teardown(block_device_t* disk) {
+  for(struct volume** slot = &pending_teardowns; *slot; slot = &(*slot)->next_teardown) {
+    struct volume* v = *slot;
+    if(v->disk != disk) { continue; }
+    struct volume* next = v->next_teardown;
+    int rc = release_volume(v);
+    if(!rc) { *slot = next; }
+    return rc;
+  }
+  return 0;
 }
 static void destroy(void* ctx) {
   LOCK_LIBRARY();
@@ -390,16 +475,19 @@ static int read_link(void* ctx,const char* path,char* buf,size_t size) {
 }
 static const vfs_fs_driver_t driver = {
   .name="ext2", .symlink=make_link, .readlink=read_link, .list=list, .stat=stat_path, .read=read_bytes, .read_all=read_all,
-  .open=open_regular, .mkdir=make_dir,
+  .open=open_inode, .mkdir=make_dir,
   .rmdir=remove_dir, .unlink=remove_file, .rename=rename_file, .chmod=change_mode,
-  .link=hard_link, .chown=change_owner, .utimens=change_times, .destroy=destroy,
+  .link=hard_link, .chown=change_owner, .utimens=change_times, .destroy=destroy, .unmount=unmount_volume,
 };
 int ext2_mount_at(block_device_t* d,const char* path,unsigned long flags) {
   if(!d || !d->parent || d->block_size < 512 || d->block_size > 4096 ||
      (d->block_size & (d->block_size-1)) || d->block_count > UINT64_MAX/d->block_size) { return -ENODEV; }
+  LOCK_LIBRARY();
+  int rc = retry_teardown(d);
+  if(rc) { return rc; }
   struct volume* v = kcalloc(1,sizeof(*v));
   if(!v) { return -ENOMEM; }
-  v->io = (struct ext4_blockdev_iface){.open=disk_open,.close=disk_close,
+  v->io = (struct ext4_blockdev_iface){.open=disk_open,.close=disk_close,.sync=disk_sync,
     .bread=disk_read,.bwrite=disk_write,.ph_bsize=d->block_size,.ph_bcnt=d->block_count,.p_user=d};
   v->io.ph_bbuf = kmalloc(d->block_size);
   if(!v->io.ph_bbuf) { kfree(v); return -ENOMEM; }
@@ -422,12 +510,13 @@ int ext2_mount_at(block_device_t* d,const char* path,unsigned long flags) {
   v->bd.bdif = &v->io;
   v->bd.part_size = d->block_count*d->block_size;
   v->disk = d;
+  v->unmount_errors = block_device_error_seq(d);
   vprintk(v->prefix,"/%s/",d->name);
-  LOCK_LIBRARY();
-  int rc = ext4_device_register(&v->bd,d->name);
+  rc = ext4_device_register(&v->bd,d->name);
   if(!rc) {
     rc = ext4_mount(d->name,v->prefix,!!(flags & MS_RDONLY));
     if(!rc) {
+      v->mounted = true;
       char source[40]; vprintk(source,"/dev/%s",d->name);
       int result = recover ? -ext4_recover_unlinked(v->prefix) : 0;
       if(!result) { result = vfs_attach(path,&driver,v,source,flags); }

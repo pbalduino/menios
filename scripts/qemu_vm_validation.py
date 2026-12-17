@@ -31,6 +31,18 @@ def main():
                         help='run the entropy regression with this host source')
     parser.add_argument('--storage', action='store_true', help='exercise a second MBR disk and ext2 remounts')
     args = parser.parse_args()
+    if args.storage:
+        with tempfile.TemporaryDirectory(prefix='ext2-', dir='/tmp') as work:
+            scratch = make_storage_fixture(Path(work))
+            run_guest(args, scratch, 'syncseed')
+            run_guest(args, scratch, 'storage')
+            verify_storage_fixture(scratch)
+            print('PASS ext2 fsync across QEMU restart, secondary MBR disk and offline e2fsck')
+    else:
+        run_guest(args)
+
+
+def run_guest(args, scratch=None, storage_mode=None):
     out = Path(tempfile.mkdtemp(prefix='menios-vm-')).resolve()
     serial = out / 'serial.log'
     print(f'Artifacts: {out}', flush=True)
@@ -45,7 +57,6 @@ def main():
                    '-qmp', f'unix:{qmp_path},server=on,wait=off', '-rtc', 'base=utc,clock=host']
         if args.storage:
             command.remove('-snapshot')
-            scratch = make_storage_fixture(Path(temporary))
             command.extend(['-drive', f'file={scratch},format=raw,if=none,id=scratch',
                             '-device', 'ide-hd,drive=scratch,bus=ahci.1'])
         if args.cpu_protection:
@@ -171,18 +182,22 @@ def main():
                             raise RuntimeError(f'GDB startup failed; see {out / "gdb.log"}')
                         time.sleep(.1)
                 keys = {'/': 'slash', '_': 'shift-minus', ' ': 'spc', '>': 'shift-dot'}
-                payload_args = ' storage' if args.storage else (' ' + args.rng if args.rng else '')
+                payload_args = ' ' + storage_mode if args.storage else (' ' + args.rng if args.rng else '')
                 for char in f'/bin/vm_check{payload_args} > /dev/ttyS0\n':
                     key = 'ret' if char == '\n' else keys.get(char, 'shift-' + char.lower() if char.isupper() else char)
                     qmp('human-monitor-command', {'command-line': 'sendkey ' + key + ' 40'})
                     time.sleep(.09)
                 if args.storage:
+                    if storage_mode == 'syncseed':
+                        if 'STORAGE_SYNC_READY' not in wait_for(r'STORAGE_SYNC_READY|STORAGE_CHECK FAIL'):
+                            raise AssertionError('Guest fsync failed before restart')
+                        process.kill()  # No close, unmount or orderly emulator shutdown.
+                        process.wait(timeout=10)
+                        return
                     if 'STORAGE_CHECK PASS' not in wait_for(r'STORAGE_CHECK (PASS|FAIL)'):
                         raise AssertionError(serial.read_text(errors='replace')[-2000:])
                     qmp('quit')
                     process.wait(timeout=10)
-                    verify_storage_fixture(scratch)
-                    print('PASS ext2 on secondary MBR disk, including offline e2fsck')
                     return
                 if args.rng:
                     if feed is not None:

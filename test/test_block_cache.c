@@ -86,6 +86,25 @@ void tearDown(void) {
   host_cond_destroy(cache_cond);
   host_mutex_destroy(cache_mutex);
 }
+static void test_explicit_flush_retries_dirty_write(void) {
+  uint64_t previous = block_device_error_seq(&device);
+  buffer_head_t* buffer = bget(&device, 1);
+  TEST_ASSERT_NOT_NULL(buffer);
+  memset(buffer->data, 0x73, 512);
+  bdirty(buffer);
+  brelse(buffer);
+  fail_write = true;
+  TEST_ASSERT_FALSE(block_cache_flush_device(&device));
+  TEST_ASSERT_TRUE(buffer->dirty);
+  TEST_ASSERT_EQUAL_HEX8(0, disk[1][511]);
+  TEST_ASSERT_EQUAL_UINT64(previous + 1, block_device_error_seq(&device));
+  fail_write = false;
+  TEST_ASSERT_TRUE(block_cache_flush_device(&device));
+  TEST_ASSERT_FALSE(buffer->dirty);
+  TEST_ASSERT_EQUAL_HEX8(0x73, disk[1][511]);
+  TEST_ASSERT_EQUAL_UINT64(previous + 1, block_device_error_seq(&device));
+}
+
 static void test_failed_eviction_retains_dirty_data_until_retry(void) {
   buffer_head_t* first = bget(&device, 1);
   TEST_ASSERT_NOT_NULL(first);
@@ -347,6 +366,7 @@ int main(void) {
   RUN_TEST(test_bget_waits_for_existing_read_instead_of_zeroing_it);
   RUN_TEST(test_failed_fill_wakes_waiter_to_retry);
   RUN_TEST(test_dirty_eviction_rechecks_destination_after_unlocked_io);
+  RUN_TEST(test_explicit_flush_retries_dirty_write);
   RUN_TEST(test_failed_eviction_retains_dirty_data_until_retry);
   return UNITY_END();
 }

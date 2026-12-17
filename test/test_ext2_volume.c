@@ -9,10 +9,12 @@
 #include <stdio.h>
 #include <sys/mount.h>
 #include <fcntl.h>
+#include <errno.h>
 #include <ext4.h>
 
 static FILE* image;
 static bool writable;
+static bool fail_write, fail_flush, fail_attach;
 static size_t live;
 static const vfs_fs_driver_t* mounted;
 static void* context;
@@ -31,8 +33,9 @@ file_t* file_create(const file_ops_t* ops, void* data, uint32_t mode) {
   if(f) { f->ops = ops; f->private_data = data; f->mode = mode; f->refcount = 1; }
   return f;
 }
-void file_unref(file_t* f) {
-  if(--f->refcount == 0) { f->ops->close(f); kfree(f); }
+int file_unref(file_t* f) {
+  if(--f->refcount == 0) { int rc = f->ops->close(f); kfree(f); return rc; }
+  return 0;
 }
 int kmutex_lock(kmutex_t* lock) { (void)lock; return 0; }
 int kmutex_unlock(kmutex_t* lock) { (void)lock; return 0; }
@@ -44,6 +47,7 @@ int vprintk(char* dest,const char* fmt,...) {
 }
 int vfs_attach(const char* path,const vfs_fs_driver_t* driver,void* ctx,const char* source,unsigned long flags) {
   (void)path; (void)source; (void)flags;
+  if(fail_attach) { return -EBUSY; }
   mounted=driver; context=ctx; return 0;
 }
 bool block_device_read(block_device_t* d,uint64_t start,void* buf,size_t count) {
@@ -51,11 +55,15 @@ bool block_device_read(block_device_t* d,uint64_t start,void* buf,size_t count) 
          !fseek(image,start*512,SEEK_SET) && fread(buf,512,count,image)==count;
 }
 bool block_device_write(block_device_t* d,uint64_t start,const void* buf,size_t count) {
+  if(fail_write) { return false; }
   if(!writable) { TEST_FAIL_MESSAGE("read-only mount attempted a block write"); return false; }
   return d == &disk && start < d->block_count && count <= d->block_count-start &&
          !fseek(image,start*512,SEEK_SET) && fwrite(buf,512,count,image)==count;
 }
-bool block_device_flush(block_device_t* d) { return d == &disk; }
+bool block_device_flush(block_device_t* d) {
+  if(fail_flush) { block_device_writeback_failed(d); return false; }
+  return d == &disk && !fflush(image);
+}
 void setUp(void) {}
 void tearDown(void) {}
 static void test_read_only_cycles(void) {
@@ -73,6 +81,57 @@ static void test_read_only_cycles(void) {
     TEST_ASSERT_EQUAL_UINT(0,live);
   }
 }
+static void test_retry_failed_mount_rollback(void) {
+  fail_attach = fail_flush = true;
+  TEST_ASSERT_EQUAL_INT(-EBUSY, ext2_mount_at(&disk,"/test",0));
+  fail_attach = false;
+  TEST_ASSERT_EQUAL_INT(-EIO, ext2_mount_at(&disk,"/test",0));
+  fail_flush = false;
+  TEST_ASSERT_EQUAL_INT(0, ext2_mount_at(&disk,"/test",0));
+  TEST_ASSERT_EQUAL_INT(0, mounted->unmount(context));
+  mounted->destroy(context);
+  TEST_ASSERT_EQUAL_UINT(0,live);
+}
+
+static void test_sync_retry_and_visibility(void) {
+  file_t *writer, *reader, *directory, *fresh;
+  TEST_ASSERT_EQUAL_INT(0, ext2_mount_at(&disk,"/test",0));
+  TEST_ASSERT_EQUAL_INT(0, mounted->open(context,"/sync",O_CREAT|O_RDWR,0600,&writer));
+  TEST_ASSERT_EQUAL_INT(0, mounted->open(context,"/sync",O_RDONLY,0,&reader));
+  TEST_ASSERT_EQUAL_INT(0, mounted->open(context,"/",O_DIRECTORY|O_RDONLY,0,&directory));
+  TEST_ASSERT_EQUAL_INT(5, writer->ops->write(writer,"saved",5));
+  fail_write = true;
+  TEST_ASSERT_EQUAL_INT(-EIO, writer->ops->sync(writer));
+  fail_write = false;
+  TEST_ASSERT_EQUAL_INT(0, writer->ops->sync(writer));
+  TEST_ASSERT_EQUAL_INT(-EIO, reader->ops->sync(reader));
+  TEST_ASSERT_EQUAL_INT(0, reader->ops->sync(reader));
+  fail_flush = true;
+  TEST_ASSERT_EQUAL_INT(-EIO, writer->ops->sync(writer));
+  fail_flush = false;
+  TEST_ASSERT_EQUAL_INT(0, mounted->open(context,"/sync",O_RDONLY,0,&fresh));
+  TEST_ASSERT_EQUAL_INT(0, fresh->ops->sync(fresh));
+  TEST_ASSERT_EQUAL_INT(0, file_unref(fresh));
+  TEST_ASSERT_EQUAL_INT(-EIO, file_unref(reader));
+  TEST_ASSERT_EQUAL_INT(-EIO, directory->ops->sync(directory));
+  TEST_ASSERT_EQUAL_INT(0, directory->ops->sync(directory));
+  TEST_ASSERT_EQUAL_INT(0, file_unref(directory));
+  TEST_ASSERT_EQUAL_INT(0, file_unref(writer));
+  TEST_ASSERT_EQUAL_INT(-EIO, mounted->unmount(context)); // earlier delayed error
+  fail_flush = true;
+  TEST_ASSERT_EQUAL_INT(-EIO, mounted->unmount(context)); // current disk failure
+  fail_flush = false;
+  char data[5];
+  size_t count = 0;
+  TEST_ASSERT_TRUE(mounted->read(context,"/sync",0,data,sizeof(data),&count));
+  TEST_ASSERT_EQUAL_UINT(sizeof(data),count);
+  TEST_ASSERT_EQUAL_MEMORY("saved",data,count);
+  TEST_ASSERT_EQUAL_INT(0, mounted->unlink(context,"/sync"));
+  TEST_ASSERT_EQUAL_INT(0, mounted->unmount(context));
+  mounted->destroy(context);
+  TEST_ASSERT_EQUAL_UINT(0,live);
+}
+
 static void test_unlinked_descriptions(void) {
   TEST_ASSERT_EQUAL_INT(0, ext2_mount_at(&disk, "/test", 0));
   struct ext4_mount_stats before, after;
@@ -176,6 +235,8 @@ int main(int argc,char** argv) {
     RUN_TEST(test_read_only_cycles);
     writable = true;
     RUN_TEST(test_unlinked_descriptions);
+    RUN_TEST(test_sync_retry_and_visibility);
+    RUN_TEST(test_retry_failed_mount_rollback);
   } else {
     if(!strcmp(argv[2],"recover")) { RUN_TEST(test_read_only_cycles); }
     writable = true;

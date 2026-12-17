@@ -446,7 +446,7 @@ digraph Issues {
     issue467 [label="#467  open\nAdd tar and gzip archive support\nto userland", fillcolor="#fff0c5"];
     issue468 [label="#468  closed\nImplement symlink() and readlink()\nwith symlink-aware path resolution", fillcolor="#d7eddf"];
     issue469 [label="#469  closed\nKeep open ext2 inodes alive after\nunlink and recover orphaned files", fillcolor="#d7eddf"];
-    issue470 [label="#470  open\nImplement fsync() and propagate\ndelayed filesystem writeback errors", fillcolor="#fff0c5"];
+    issue470 [label="#470  closed\nImplement fsync() and propagate\ndelayed filesystem writeback errors", fillcolor="#d7eddf"];
 
     issue6 -> issue99;
     issue12 -> issue101;

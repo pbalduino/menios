@@ -69,6 +69,8 @@ struct ext4_blockdev_iface {
 	/**@brief   Close device function.
 	 * @param   bdev block device.*/
 	int (*close)(struct ext4_blockdev *bdev);
+	/* Optional backing store durability barrier. */
+	int (*sync)(struct ext4_blockdev *bdev);
 
 	/**@brief   Lock block device. Required in multi partition mode
 	 *          operations. Not mandatory field.

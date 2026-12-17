@@ -37,6 +37,7 @@ typedef struct vfs_fs_driver_t {
   int (*chmod)(void* fs_ctx, const char* path, mode_t mode);
   int (*utimens)(void* fs_ctx, const char* path, const struct timespec times[2]);
   void (*destroy)(void* fs_ctx);
+  int (*unmount)(void* fs_ctx); // On failure the mount stays usable for retry.
   const char* name;
   int (*chown)(void* ctx, const char* path, uid_t uid, gid_t gid);
   int (*link)(void* ctx, const char* old_path, const char* new_path);

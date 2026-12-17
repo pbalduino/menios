@@ -502,7 +502,7 @@ static int ext2_unlinked_fds(void) {
   }
   close(original);
   char data[3];
-  ok = ok && write(duplicate, "c", 1) == 1 && read(independent, data, 3) == 3 &&
+  ok = ok && write(duplicate, "c", 1) == 1 && fsync(duplicate) == 0 && read(independent, data, 3) == 3 &&
        !memcmp(data, "abc", 3) && fstat(independent, &st) == 0 && st.st_nlink == 0 &&
        lseek(replacement, 0, SEEK_SET) == 0 && read(replacement, data, 3) == 3 &&
        !memcmp(data, "new", 3);
@@ -512,6 +512,20 @@ static int ext2_unlinked_fds(void) {
   return unlink(path) == 0 && ok;
 }
 
+static const char* synced_path = "/home/vm-volume/durable";
+
+static int ext2_sync_seed(void) {
+  const char* at = "/home/vm-volume";
+  if(mkdir(at, 0755) || mount("/dev/sata1p2", at, "ext2", 0, NULL)) { return 0; }
+  int fd = open(synced_path, O_CREAT | O_EXCL | O_RDWR, 0640);
+  int directory = open(at, O_RDONLY | O_DIRECTORY);
+  if(fd < 0 || directory < 0 || write(fd, "synced", 6) != 6 ||
+     fsync(fd) || fsync(directory)) { return 0; }
+  puts("STORAGE_SYNC_READY");
+  fflush(stdout);
+  for(;;) { pause(); }
+}
+
 static int ext2_remount(void) {
   const char* at = "/home/vm-volume";
   const char* file = "/home/vm-volume/file";
@@ -519,7 +533,19 @@ static int ext2_remount(void) {
   const char* sym = "/home/vm-volume/sym";
   const char* disk = "/dev/sata1p2";
   if(mkdir(at, 0755) || mount(disk, at, "ext2", 0, NULL)) { return 0; }
-  if(!ext2_unlinked_fds()) { return 0; }
+  int saved = open(synced_path, O_RDONLY);
+  struct stat saved_stat;
+  char bytes[6];
+  if(saved < 0 || fstat(saved, &saved_stat) || saved_stat.st_size != sizeof(bytes) ||
+     read(saved, bytes, sizeof(bytes)) != sizeof(bytes) || memcmp(bytes, "synced", sizeof(bytes)) ||
+     close(saved) || unlink(synced_path)) { return 0; }
+  int pipefd[2];
+  if(fsync(-1) != -1 || errno != EBADF || pipe(pipefd)) { return 0; }
+  int pipe_result = fsync(pipefd[0]);
+  int pipe_error = errno;
+  close(pipefd[0]);
+  close(pipefd[1]);
+  if(pipe_result != -1 || pipe_error != EINVAL || !ext2_unlinked_fds()) { return 0; }
   static char data[4096];
   memset(data, 0x51, sizeof(data));
   int fd = open(file, O_CREAT | O_RDWR, 0600);
@@ -554,6 +580,11 @@ int main(int argc, char** argv) {
     const char* value = getenv("VM_EXEC_TEST");
     return !(strcmp(argv[0], "/bin/vm_check") == 0 && argv[2][0] == '\0' && argv[3] == NULL &&
              value && strcmp(value, "page-end") == 0);
+  }
+  if(argc == 2 && !strcmp(argv[1], "syncseed")) {
+    ext2_sync_seed();
+    puts("STORAGE_CHECK FAIL");
+    return 1;
   }
   if(argc == 2 && !strcmp(argv[1], "storage")) {
     check(ext2_remount(), "ext2-mbr-remount");

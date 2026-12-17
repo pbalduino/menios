@@ -55,6 +55,12 @@ ssize_t write(int fd, const void* buffer, size_t length) {
   return (ssize_t)rc;
 }
 
+int fsync(int fd) {
+  long rc = __menios_syscall1(SYS_FSYNC, (long)fd);
+  if(rc < 0) { errno = (int)-rc; return -1; }
+  return 0;
+}
+
 int close(int fd) {
   long rc = __menios_syscall1(SYS_CLOSE, (long)fd);
 

@@ -37,7 +37,7 @@ void bdirty(buffer_head_t* bh);
 bool bwrite(buffer_head_t* bh);
 void brelse(buffer_head_t* bh);
 void block_cache_invalidate_device(block_device_t* device);
-void block_cache_flush_device(block_device_t* device);
+bool block_cache_flush_device(block_device_t* device);
 
 #ifdef __cplusplus
 }

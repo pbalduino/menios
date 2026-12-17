@@ -65,6 +65,7 @@
 #define ATA_CMD_WRITE_DMA_EXT 0x35u
 
 #define ATA_STATUS_ERR 0x01u
+#define ATA_STATUS_DF  0x20u
 #define ATA_STATUS_DRQ 0x08u
 #define ATA_STATUS_BSY 0x80u
 
@@ -170,6 +171,7 @@ struct ahci_port_t {
   uint64_t                block_count;
   block_device_t          device;
   kmutex_t                lock;
+  uint8_t                 flush_command;
   bool                    registered;
   bool                    dma_configured;
 };
@@ -736,7 +738,7 @@ static bool ahci_port_issue_command(ahci_port_t* port,
   if(ctx->write) {
     header->flags |= AHCI_CMD_FLAG_W;
   }
-  header->prdtl = 1;
+  header->prdtl = ctx->byte_count ? 1 : 0;
   header->prdbc = 0;
   size_t table_offset = sizeof(ahci_command_table_t) * AHCI_CMD_SLOT;
   phys_addr_t table_phys = port->cmd_tables.phys + table_offset;
@@ -746,7 +748,7 @@ static bool ahci_port_issue_command(ahci_port_t* port,
   ahci_prdt_entry_t* prdt = &table->prdt[0];
   prdt->dba = (uint32_t)(ctx->dma_phys & 0xFFFFFFFFull);
   prdt->dbau = (uint32_t)(ctx->dma_phys >> 32);
-  if(ctx->byte_count == 0 || ctx->byte_count > AHCI_PRDT_MAX_BYTES) {
+  if(ctx->byte_count > AHCI_PRDT_MAX_BYTES || (!ctx->byte_count && command != port->flush_command)) {
     serial_printf("ahci: ctrl %02x:%02x.%u port %u invalid transfer length %zu\n",
                   port->controller->bus,
                   port->controller->device,
@@ -755,7 +757,7 @@ static bool ahci_port_issue_command(ahci_port_t* port,
                   ctx->byte_count);
     return false;
   }
-  prdt->dbc = (uint32_t)(ctx->byte_count - 1) | (1u << 31);
+  if(ctx->byte_count) { prdt->dbc = (uint32_t)(ctx->byte_count - 1) | (1u << 31); }
   prdt->reserved = 0;
 
   volatile ahci_hba_port_t* regs = port->regs;
@@ -815,7 +817,7 @@ static bool ahci_port_wait_complete(ahci_port_t* port,
         return false;
       }
 
-      if(regs->tfd & ATA_STATUS_ERR) {
+      if(regs->tfd & (ATA_STATUS_ERR | ATA_STATUS_DF)) {
         return false;
       }
 
@@ -864,6 +866,11 @@ static bool ahci_port_identify(ahci_port_t* port) {
   }
 
   uint16_t* identify = (uint16_t*)port->bounce.virt;
+  // IDENTIFY word 83 advertises FLUSH CACHE EXT (bit 13) and FLUSH CACHE (12).
+  if((identify[83] & 0xc000) == 0x4000) {
+    if(identify[83] & (1u << 13)) { port->flush_command = 0xea; }
+    else if(identify[83] & (1u << 12)) { port->flush_command = 0xe7; }
+  }
   uint64_t sectors_48 = ((uint64_t)identify[103] << 48) |
                         ((uint64_t)identify[102] << 32) |
                         ((uint64_t)identify[101] << 16) |
@@ -1011,8 +1018,13 @@ static bool ahci_port_write(block_device_t* device, uint64_t lba, const void* bu
 }
 
 static bool ahci_port_flush(block_device_t* device) {
-  (void)device;
-  return true;
+  ahci_port_t* port = device ? device->driver_ctx : NULL;
+  if(!port || !port->flush_command) { return false; }
+  ahci_transfer_context_t no_data = {0};
+  kmutex_lock(&port->lock);
+  bool ok = ahci_port_issue_command(port, &no_data, port->flush_command);
+  kmutex_unlock(&port->lock);
+  return ok;
 }
 
 static bool ahci_controller_interrupt(void* ctx) {

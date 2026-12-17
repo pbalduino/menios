@@ -111,6 +111,7 @@ extern "C" {
 #define SYS_READLINK 149
 #define SYS_LINK 150
 #define SYS_CHOWN 151
+#define SYS_FSYNC 152
 
 #ifdef __cplusplus
 }

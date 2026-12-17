@@ -31,6 +31,7 @@ struct block_device_t {
   block_device_t*      next;
   block_device_t*      parent;
   uint64_t             first_sector;
+  uint64_t             writeback_errors;
   unsigned             partition_kind;
   kmutex_t             queue_lock;
   kcondvar_t           queue_cv;
@@ -42,6 +43,17 @@ struct block_device_t {
   uint64_t             readahead_last_lba;
   uint32_t             readahead_last_count;
 };
+
+// Partitions share a cache and durability barrier with their physical device.
+static inline block_device_t* block_device_origin(block_device_t* device) {
+  return device->parent ? device->parent : device;
+}
+static inline uint64_t block_device_error_seq(block_device_t* device) {
+  return __atomic_load_n(&block_device_origin(device)->writeback_errors, __ATOMIC_ACQUIRE);
+}
+static inline void block_device_writeback_failed(block_device_t* device) {
+  __atomic_add_fetch(&block_device_origin(device)->writeback_errors, 1, __ATOMIC_RELEASE);
+}
 
 typedef bool (*block_device_iter_t)(block_device_t* device, void* context);
 

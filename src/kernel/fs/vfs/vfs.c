@@ -84,6 +84,7 @@ static const char* vfs_debug_path(const char* path, char* buffer, size_t buffer_
 
 typedef struct vfs_mount_entry_t {
   unsigned                    refs;
+  bool                        unmounting;
   char                        path[VFS_PATH_MAX];
   size_t                      path_len;
   const vfs_fs_driver_t*      driver;
@@ -381,6 +382,7 @@ int vfs_attach(const char* path, const vfs_fs_driver_t* driver, void* fs_ctx, co
   kmutex_lock(&vfs_lock);
   size_t prefix_len = 0;
   vfs_mount_entry_t* existing = vfs_find_mount_locked(normalized, norm_len, &prefix_len);
+  if(existing && existing->unmounting) { kmutex_unlock(&vfs_lock); return -EBUSY; }
   if(existing && prefix_len == norm_len) {
     kmutex_unlock(&vfs_lock);
     return -EBUSY;
@@ -443,6 +445,23 @@ int vfs_unmount(const char* path) {
     }
     interrupts_restore(irq);
     if(busy) { goto done; }
+    if(entry->driver->unmount) {
+      // Prevent new references or submounts while I/O runs outside the table lock.
+      entry->unmounting = true;
+      __atomic_add_fetch(&entry->refs, 1, __ATOMIC_RELAXED);
+      kmutex_unlock(&vfs_lock);
+      error = entry->driver->unmount(entry->fs_ctx);
+      kmutex_lock(&vfs_lock);
+      entry->unmounting = false;
+      link = &vfs_mounts;
+      while(*link && *link != entry) { link = &(*link)->next; }
+      bool removed = !error && *link == entry;
+      if(removed) { *link = entry->next; }
+      kmutex_unlock(&vfs_lock);
+      if(removed) { vfs_put_mount(entry); }
+      vfs_put_mount(entry);
+      return error;
+    }
     *link = entry->next;
     error = 0;
   }
@@ -510,6 +529,7 @@ static bool vfs_resolve(vfs_mount_entry_t** pin, const char* path,
   kmutex_lock(&vfs_lock);
   size_t prefix_len = 0;
   vfs_mount_entry_t* entry = vfs_find_mount_locked(normalized, norm_len, &prefix_len);
+  if(entry && entry->unmounting) { entry = NULL; }
   if(entry) {
     __atomic_add_fetch(&entry->refs, 1, __ATOMIC_RELAXED);
     *pin = entry;

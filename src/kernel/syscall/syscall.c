@@ -109,6 +109,7 @@ static bool syscall_copy_to_user(void* user_dest, const void* src, size_t size) 
 static uint64_t syscall_stub_unimplemented(syscall_frame_t* frame);
 static uint64_t syscall_read_handler(syscall_frame_t* frame);
 static uint64_t syscall_write_handler(syscall_frame_t* frame);
+static uint64_t syscall_fsync_handler(syscall_frame_t* frame);
 static uint64_t syscall_close_handler(syscall_frame_t* frame);
 static uint64_t syscall_open_handler(syscall_frame_t* frame);
 static uint64_t syscall_stat_handler(syscall_frame_t* frame);
@@ -865,6 +866,7 @@ void syscall_initialize(void) {
   syscall_register(SYS_STAT, syscall_stat_handler);
   syscall_register(SYS_FSTAT, syscall_fstat_handler);
   syscall_register(SYS_LSTAT, syscall_lstat_handler);
+  syscall_register(SYS_FSYNC, syscall_fsync_handler);
   syscall_register(SYS_CLOSE, syscall_close_handler);
   syscall_register(SYS_LSEEK, syscall_lseek_handler);
   syscall_register(SYS_MMAP, syscall_mmap_handler);
@@ -1046,6 +1048,14 @@ static uint64_t syscall_write_handler(syscall_frame_t* frame) {
   file_unref(file);
   frame->rax = (uint64_t)result;
   return frame->rax;
+}
+
+static uint64_t syscall_fsync_handler(syscall_frame_t* frame) {
+  file_t* file = proc_file_get(current, (int)frame->rdi, NULL);
+  if(!file) { return -EBADF; }
+  int rc = file->ops && file->ops->sync ? file->ops->sync(file) : -EINVAL;
+  file_unref(file);
+  return rc;
 }
 
 static uint64_t syscall_close_handler(syscall_frame_t* frame) {

@@ -205,8 +205,28 @@ static void test_unmount_waits_for_files_children_and_active_lookups(void) {
   TEST_ASSERT_EQUAL_INT(-EBUSY, vfs_unmount("/"));
 }
 
+static int unmount_after_retry(void* context) {
+  unsigned* attempts = context;
+  return ++*attempts == 1 ? -EIO : 0;
+}
+
+static void test_unmount_preserves_failed_mount(void) {
+  unsigned attempts = 0;
+  static const vfs_fs_driver_t retryable = {.name="retry", .unmount=unmount_after_retry};
+  TEST_ASSERT_TRUE(vfs_mount("/retry", &retryable, &attempts, false));
+  TEST_ASSERT_EQUAL_INT(-EIO, vfs_unmount("/retry"));
+  char* table;
+  size_t length;
+  TEST_ASSERT_TRUE(vfs_mount_table(&table,&length));
+  TEST_ASSERT_NOT_NULL(strstr(table, "retry /retry retry rw"));
+  kfree(table);
+  TEST_ASSERT_EQUAL_INT(0, vfs_unmount("/retry"));
+  TEST_ASSERT_EQUAL_UINT(2, attempts);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_unmount_preserves_failed_mount);
   RUN_TEST(test_unmount_waits_for_files_children_and_active_lookups);
   RUN_TEST(test_global_root_lists_direct_mounts);
   RUN_TEST(test_tmpfs_root_lists_only_its_files);

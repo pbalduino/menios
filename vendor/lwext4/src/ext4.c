@@ -448,6 +448,27 @@ int ext4_mount(const char *dev_name, const char *mount_point,
 }
 
 
+static int ext4_flush_volume(struct ext4_mountpoint *mp, bool unmount)
+{
+	struct ext4_blockdev *bd = mp->fs.bdev;
+	if (mp->fs.read_only)
+		return EOK;
+	int rc = ext4_block_cache_flush(bd);
+	/* Persist data and metadata before publishing a clean superblock. */
+	if (!rc && unmount && bd->bdif->sync)
+		rc = bd->bdif->sync(bd);
+	if (!rc)
+		rc = unmount ? ext4_fs_fini(&mp->fs) : ext4_sb_write(bd, &mp->fs.sb);
+	if (!rc && bd->bdif->sync)
+		rc = bd->bdif->sync(bd);
+	if (rc && unmount) {
+		/* The caller can retry, or continue writing this mounted volume. */
+		ext4_set16(&mp->fs.sb, state, EXT4_SUPERBLOCK_STATE_ERROR_FS);
+		ext4_sb_write(bd, &mp->fs.sb);
+	}
+	return rc;
+}
+
 int ext4_umount(const char *mount_point)
 {
 	int i;
@@ -464,9 +485,9 @@ int ext4_umount(const char *mount_point)
 	if (!mp)
 		return ENODEV;
 
-	r = ext4_fs_fini(&mp->fs);
+	r = ext4_flush_volume(mp, true);
 	if (r != EOK)
-		goto Finish;
+		return r;
 
 	mp->mounted = 0;
 
@@ -474,7 +495,6 @@ int ext4_umount(const char *mount_point)
 	ext4_bcache_fini_dynamic(mp->fs.bdev->bc);
 
 	r = ext4_block_fini(mp->fs.bdev);
-Finish:
 	mp->fs.bdev->fs = NULL;
 	return r;
 }
@@ -1462,6 +1482,17 @@ int ext4_cache_write_back(const char *path, bool on)
 	ret = ext4_block_cache_write_back(mp->fs.bdev, on);
 	EXT4_MP_UNLOCK(mp);
 	return ret;
+}
+
+int ext4_volume_sync(const char *path)
+{
+	struct ext4_mountpoint *mp = ext4_get_mount(path);
+	if (!mp)
+		return ENOENT;
+	EXT4_MP_LOCK(mp);
+	int rc = ext4_flush_volume(mp, false);
+	EXT4_MP_UNLOCK(mp);
+	return rc;
 }
 
 int ext4_cache_flush(const char *path)

@@ -40,6 +40,8 @@ recoverable dirty copy. A failed read removes its reservation and wakes waiters
 so they can retry. `make test-block-cache` exercises these paths with controlled
 concurrent I/O and injected backend errors.
 
+A partition flush resolves to its physical disk. `block_cache_flush_device` reports whether every dirty buffer was written. After a successful drain, `block_device_flush` requires confirmation from the backend. AHCI selects the FLUSH CACHE command advertised by ATA IDENTIFY and waits for completion under the port lock. A missing flush operation, command error or timeout fails the barrier. A per-disk error counter records failed writeback, including eviction, so an ext2 descriptor can report a failure after the original write returned.
+
 ## Initialization Flow
 
 1. `block_device_system_initialize()` runs early during boot (invoked from `_start`

@@ -92,6 +92,7 @@ bool block_device_register(block_device_t* device) {
   device->queue_down = NULL;
   device->queue_direction_up = true;
   device->queue_busy = false;
+  device->writeback_errors = 0;
   device->queue_last_lba = 0;
   device->readahead_last_lba = UINT64_MAX;
   device->readahead_last_count = 0;
@@ -386,10 +387,12 @@ bool block_device_write(block_device_t* device, uint64_t lba, const void* buffer
 }
 
 bool block_device_flush(block_device_t* device) {
-  if(device == NULL || device->ops == NULL || device->ops->flush == NULL) {
-    return true;
+  if(!device) { return false; }
+  device = block_device_origin(device);
+  if(!block_cache_flush_device(device)) { return false; }
+  if(!device->ops || !device->ops->flush || !device->ops->flush(device)) {
+    block_device_writeback_failed(device);
+    return false;
   }
-  if(device->parent) { return block_device_flush(device->parent); }
-  block_cache_flush_device(device);
-  return device->ops->flush(device);
+  return true;
 }

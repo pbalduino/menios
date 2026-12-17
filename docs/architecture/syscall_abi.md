@@ -83,7 +83,9 @@ promise.  Below is a summary of the calls that ship in meniOS v0.1.0.
   installation; the mode parameter is currently ignored.  Returns a descriptor
   number.
 - **`SYS_CLOSE` (3)** — `int close(int fd);`
-  Closes a descriptor.
+  Releases the descriptor even if it reports a pending storage error.
+- **`SYS_FSYNC` (152)** — `int fsync(int fd)`
+  Synchronizes an open ext2 regular file or directory. The SDK returns zero on success or -1 and sets errno. Invalid descriptors produce `EBADF`, unsupported file types produce `EINVAL`, and a failed device write or flush produces `EIO`.
 - **`SYS_LSEEK` (8)** — `off_t lseek(int fd, int64_t offset, int whence);`
   Adjusts the file position.
 - **`SYS_DUP` (32)** / **`SYS_DUP2` (33)** — `int dup(int oldfd);`,

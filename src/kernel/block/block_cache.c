@@ -104,6 +104,7 @@ static bool bcache_flush_locked(buffer_head_t* bh) {
   }
   block_device_t* dev = bh->device;
   if(dev->ops == NULL || dev->ops->write_blocks == NULL) {
+    block_device_writeback_failed(dev);
     return false;
   }
   // A busy buffer is exclusively held by bread/bget's caller or by eviction.
@@ -117,6 +118,7 @@ static bool bcache_flush_locked(buffer_head_t* bh) {
   kmutex_unlock(&bcache_lock);
   bool ok = dev->ops->write_blocks(dev, lba, local, 1);
   kmutex_lock(&bcache_lock);
+  if(!ok) { block_device_writeback_failed(dev); }
   if(ok && bh->dirty) {
     bh->dirty = false;
     if(bcache_dirty_count > 0) {
@@ -406,10 +408,9 @@ void brelse(buffer_head_t* bh) {
   kmutex_unlock(&bcache_lock);
 }
 
-void block_cache_flush_device(block_device_t* device) {
-  if(device == NULL) {
-    return;
-  }
+bool block_cache_flush_device(block_device_t* device) {
+  if(device == NULL) { return false; }
+  bool ok = true;
   kmutex_lock(&bcache_lock);
   for(size_t i = 0; i < BCACHE_MAX_BUFFERS; i++) {
     buffer_head_t* bh = &bcache_pool[i].head;
@@ -418,6 +419,7 @@ void block_cache_flush_device(block_device_t* device) {
     }
     if(bh->device == device && bh->dirty && bh->valid) {
       if(!bcache_flush_locked(bh)) {
+        ok = false;
         serial_printf("block_cache: flush_device failed (device=%p lba=%llu)\n",
                       device,
                       (unsigned long long)bh->lba);
@@ -425,6 +427,7 @@ void block_cache_flush_device(block_device_t* device) {
     }
   }
   kmutex_unlock(&bcache_lock);
+  return ok;
 }
 
 void block_cache_invalidate_device(block_device_t* device) {

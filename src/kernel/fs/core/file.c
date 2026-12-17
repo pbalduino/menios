@@ -410,23 +410,21 @@ void file_ref(file_t* file) {
   __atomic_add_fetch(&file->refcount, 1, __ATOMIC_SEQ_CST);
 }
 
-static void file_destroy(file_t* file) {
+static int file_destroy(file_t* file) {
+  int rc = 0;
   poll_file_final(file);
   if(file->ops && file->ops->close) {
-    file->ops->close(file);
+    rc = file->ops->close(file);
   }
   if(file->release_mount) { file->release_mount(file->mount); }
   kfree(file);
+  return rc;
 }
 
-void file_unref(file_t* file) {
-  if(file == NULL) {
-    return;
-  }
+int file_unref(file_t* file) {
+  if(!file) { return 0; }
   int64_t refs = __atomic_sub_fetch(&file->refcount, 1, __ATOMIC_SEQ_CST);
-  if(refs == 0) {
-    file_destroy(file);
-  }
+  return refs == 0 ? file_destroy(file) : 0;
 }
 
 static int64_t file_bounded_io(file_t* file, void* buffer, size_t length, bool writing, bool user) {
@@ -794,11 +792,11 @@ int proc_file_close(struct proc_info_t* proc, int fd) {
   proc->files[fd].file = NULL;
   proc->files[fd].flags = 0;
   poll_fd_closed(proc, fd, file);
-  file_unref(file);
-  if(current) {
-    current->err_no = 0;
-  }
-  return 0;
+  int rc = file->ops && file->ops->check_error ? file->ops->check_error(file) : 0;
+  int final_rc = file_unref(file);
+  if(!rc) { rc = final_rc; }
+  if(current) { current->err_no = -rc; }
+  return rc;
 }
 
 int proc_file_dup(struct proc_info_t* proc, int oldfd, int newfd, bool cloexec) {

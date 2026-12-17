@@ -37,6 +37,8 @@ typedef struct file_ops_t {
   int64_t (*read_at)(file_t* file, void* buffer, size_t length, size_t offset);
   int64_t (*write)(file_t* file, const void* buffer, size_t length);
   int (*close)(file_t* file);
+  int (*sync)(file_t* file);
+  int (*check_error)(file_t* file);
   int64_t (*seek)(file_t* file, int64_t offset, int whence);
   int (*ioctl)(file_t* file, unsigned long request, void* argp);
   int (*mmap)(file_t* file,
@@ -75,7 +77,7 @@ void file_system_initialize(void);
 void stdin_release_owner(uint32_t pid);
 file_t* file_create(const file_ops_t* ops, void* private_data, uint32_t mode);
 void file_ref(file_t* file);
-void file_unref(file_t* file);
+int file_unref(file_t* file);
 int64_t file_read(file_t* file, void* buffer, size_t length);
 int64_t file_write(file_t* file, const void* buffer, size_t length);
 // Trusted kernel buffers, including console output during a user syscall.

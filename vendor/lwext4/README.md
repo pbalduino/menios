@@ -4,4 +4,6 @@ This directory contains the filesystem core from [gkostka/lwext4 at b2d8fe0](htt
 
 The kernel Makefile selects the ext2 feature level, uses the meniOS allocator and open flags, and disables journaling, extents and extended attributes. The import omits the extent and extended-attribute implementations, upstream partitioning tools and mkfs. Local changes bound inode copies to the on-disk size, support metadata access by open inode, and return EOF when an open handle’s offset is past the current file size. The meniOS adapter serializes registration, unlink and final close. The `ext4_fremove_held` and `ext4_reap_unlinked` entry points support deferred deletion. A dirty writable mount calls `ext4_recover_unlinked` to reclaim allocated regular inodes marked deleted with zero links and refresh the free-space totals. Failed cleanup keeps the superblock dirty for recovery.
 
+`ext4_volume_sync` drains dirty blocks, writes the mounted superblock and invokes the adapter’s device flush. Failed buffer writes remain queued for retry. Unmount flushes outstanding data before writing the clean marker and retains the mount if either barrier fails.
+
 The meniOS VFS and block-device adapter lives in `src/kernel/fs/ext2/ext2.c`. Image creation uses e2fsprogs on the build host. The upstream LICENSE and per-file license notices accompany the imported sources.

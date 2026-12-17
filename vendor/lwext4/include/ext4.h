@@ -270,6 +270,7 @@ int ext4_cache_write_back(const char *path, bool on);
  *
  * @return  Standard error code. */
 int ext4_cache_flush(const char *path);
+int ext4_volume_sync(const char *path);
 
 /********************************FILE OPERATIONS*****************************/
 
