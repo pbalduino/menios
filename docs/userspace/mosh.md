@@ -163,3 +163,7 @@ python3 scripts/qemu_shell_validation.py --cpus 1
 
 See [shell validation](../shell_validation.md) for the complete procedure and
 interactive job-control checks.
+
+## Symbolic links
+
+Use `ln -s TARGET LINK` to create a link on tmpfs and `readlink LINK` to read the stored target. Relative targets resolve from the directory containing the link. The kernel follows at most 40 links per pathname.

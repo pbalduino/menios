@@ -38,6 +38,8 @@ typedef struct vfs_fs_driver_t {
   int (*utimens)(void* fs_ctx, const char* path, const struct timespec times[2]);
   void (*destroy)(void* fs_ctx);
   const char* name;
+  int (*symlink)(void* ctx, const char* target, const char* path);
+  int (*readlink)(void* ctx, const char* path, char* buf, size_t size);
 } vfs_fs_driver_t;
 
 bool vfs_initialize(void);
@@ -54,6 +56,9 @@ int vfs_read_all_bounded(const char* path, size_t limit, void** out_buffer, size
 int vfs_open(const char* path, int flags, file_t** out_file);
 bool vfs_build_absolute_path(const char* base, const char* path, char* out, size_t out_size);
 bool vfs_path_is_directory(const char* path);
+int vfs_walk_path(const char* base, const char* path, char* out, size_t size, bool follow_final);
+int vfs_symlink(const char* target, const char* path);
+int vfs_readlink(const char* path, char* buf, size_t size);
 bool vfs_path_info(const char* path, fs_path_info_t* out_info);
 int vfs_unlink(const char* path);
 int vfs_rmdir(const char* path);

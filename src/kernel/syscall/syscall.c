@@ -384,7 +384,8 @@ static uint64_t syscall_mount_handler(syscall_frame_t* frame) {
   int rc = copy_user_string(user_target, target, sizeof(target));
   if(rc < 0) { return rc; }
   if(!*target) { return -ENOENT; }
-  if(!vfs_build_absolute_path(proc_group(current)->cwd, target, absolute, sizeof(absolute))) { return -ENAMETOOLONG; }
+  int absolute_rc = vfs_walk_path(proc_group(current)->cwd, target, absolute, sizeof(absolute), true);
+  if(absolute_rc < 0) { return absolute_rc; }
   if(frame->rax == SYS_UMOUNT) { return vfs_unmount(absolute); }
   if((frame->r10 & ~(MS_RDONLY | MS_NOEXEC)) || frame->r8) { return -EINVAL; }
   char type[32], source[VFS_PATH_MAX] = {0};
@@ -399,6 +400,24 @@ static uint64_t syscall_mount_handler(syscall_frame_t* frame) {
   if(!info.is_directory) { return -ENOTDIR; }
   if(!strcmp(type, "tmpfs")) { return tmpfs_mount_at(absolute, frame->r10); }
   return -ENODEV;
+}
+
+static uint64_t syscall_link_handler(syscall_frame_t* frame) {
+  bool creating = frame->rax == SYS_SYMLINK;
+  char path[VFS_PATH_MAX], absolute[VFS_PATH_MAX], target[VFS_PATH_MAX];
+  int rc = copy_user_string((const char*)(creating ? frame->rsi : frame->rdi),path,sizeof(path));
+  if(rc < 0) { return rc; }
+  rc = vfs_walk_path(proc_group(current)->cwd,path,absolute,sizeof(absolute),false);
+  if(rc < 0) { return rc; }
+  if(creating) {
+    rc = copy_user_string((const char*)frame->rdi,target,sizeof(target));
+    return rc < 0 ? rc : vfs_symlink(target,absolute);
+  }
+  if(!frame->rdx) { return -EINVAL; }
+  size_t size = frame->rdx < sizeof(target) ? frame->rdx : sizeof(target);
+  rc = vfs_readlink(absolute,target,size);
+  if(rc > 0 && !syscall_copy_to_user((void*)frame->rsi,target,rc)) { return -EFAULT; }
+  return rc;
 }
 
 static void free_string_vector(char** vector, size_t count) {
@@ -821,6 +840,8 @@ void syscall_initialize(void) {
   for(unsigned i = SYS_THREAD_SETNAME; i <= SYS_THREAD_LOCK_SAMPLES; ++i) {
     syscall_register(i, syscall_thread_debug);
   }
+  syscall_register(SYS_SYMLINK, syscall_link_handler);
+  syscall_register(SYS_READLINK, syscall_link_handler);
   syscall_register(SYS_MOUNT, syscall_mount_handler);
   syscall_register(SYS_UMOUNT, syscall_mount_handler);
   syscall_register(SYS_GETRANDOM, random_syscall);
@@ -1052,10 +1073,8 @@ static uint64_t syscall_open_handler(syscall_frame_t* frame) {
   if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
-    frame->rax = (uint64_t)(-ENAMETOOLONG);
-    return frame->rax;
-  }
+  int absolute_rc = vfs_walk_path(proc_group(current)->cwd, path, absolute, sizeof(absolute), !((flags & O_CREAT) && (flags & O_EXCL)));
+  if(absolute_rc < 0) { return absolute_rc; }
 
   uint32_t install_flags = 0;
   if(flags & O_CLOEXEC) {
@@ -1090,7 +1109,7 @@ static uint64_t syscall_open_handler(syscall_frame_t* frame) {
   return frame->rax;
 }
 
-static int kernel_stat_copy_to_user(const char* user_path, struct stat* user_buf) {
+static int kernel_stat_copy_to_user(const char* user_path, struct stat* user_buf, bool follow) {
   if(user_path == NULL || user_buf == NULL) {
     return -EFAULT;
   }
@@ -1103,9 +1122,8 @@ static int kernel_stat_copy_to_user(const char* user_path, struct stat* user_buf
   if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
-    return -ENAMETOOLONG;
-  }
+  int absolute_rc = vfs_walk_path(proc_group(current)->cwd, path, absolute, sizeof(absolute), follow);
+  if(absolute_rc < 0) { return absolute_rc; }
 
   fs_path_info_t info;
   if(!vfs_path_info(absolute, &info)) {
@@ -1122,13 +1140,13 @@ static int kernel_stat_copy_to_user(const char* user_path, struct stat* user_buf
 }
 
 static uint64_t syscall_stat_handler(syscall_frame_t* frame) {
-  int rc = kernel_stat_copy_to_user((const char*)frame->rdi, (struct stat*)frame->rsi);
+  int rc = kernel_stat_copy_to_user((const char*)frame->rdi, (struct stat*)frame->rsi, true);
   frame->rax = (uint64_t)rc;
   return frame->rax;
 }
 
 static uint64_t syscall_lstat_handler(syscall_frame_t* frame) {
-  int rc = kernel_stat_copy_to_user((const char*)frame->rdi, (struct stat*)frame->rsi);
+  int rc = kernel_stat_copy_to_user((const char*)frame->rdi, (struct stat*)frame->rsi, false);
   frame->rax = (uint64_t)rc;
   return frame->rax;
 }
@@ -1460,13 +1478,8 @@ static uint64_t syscall_execve_handler(syscall_frame_t* frame) {
   }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
-    if(current) {
-      current->err_no = ENAMETOOLONG;
-    }
-    frame->rax = (uint64_t)(-ENAMETOOLONG);
-    return frame->rax;
-  }
+  int absolute_rc = vfs_walk_path(proc_group(current)->cwd, path, absolute, sizeof(absolute), true);
+  if(absolute_rc < 0) { return absolute_rc; }
 
   SYSCALL_TRACE("execve: pid=%u path=%s\n", current ? current->pid : 0, absolute);
   SYSCALL_TRACE("execve: frame->rsi=%p frame->rdx=%p\n", (void*)frame->rsi, (void*)frame->rdx);
@@ -1588,10 +1601,8 @@ static uint64_t syscall_listdir_handler(syscall_frame_t* frame) {
   if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
-    frame->rax = (uint64_t)(-ENAMETOOLONG);
-    return frame->rax;
-  }
+  int absolute_rc = vfs_walk_path(proc_group(current)->cwd, path, absolute, sizeof(absolute), true);
+  if(absolute_rc < 0) { return absolute_rc; }
 
   bool list_only = (user_buffer == NULL || buffer_size == 0);
   listdir_context_t ctx = {
@@ -1640,10 +1651,8 @@ static uint64_t syscall_chdir_handler(syscall_frame_t* frame) {
   if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
-    frame->rax = (uint64_t)(-ENAMETOOLONG);
-    return frame->rax;
-  }
+  int absolute_rc = vfs_walk_path(proc_group(current)->cwd, path, absolute, sizeof(absolute), true);
+  if(absolute_rc < 0) { return absolute_rc; }
 
   if(!vfs_path_is_directory(absolute)) {
     file_t* probe = NULL;
@@ -1720,10 +1729,8 @@ static uint64_t syscall_unlink_handler(syscall_frame_t* frame) {
   if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
-    frame->rax = (uint64_t)(-ENAMETOOLONG);
-    return frame->rax;
-  }
+  int absolute_rc = vfs_walk_path(proc_group(current)->cwd, path, absolute, sizeof(absolute), false);
+  if(absolute_rc < 0) { return absolute_rc; }
 
   int rc = vfs_unlink(absolute);
   frame->rax = (uint64_t)rc;
@@ -1754,10 +1761,8 @@ static uint64_t syscall_mkdir_handler(syscall_frame_t* frame) {
   }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
-    frame->rax = (uint64_t)(-ENAMETOOLONG);
-    return frame->rax;
-  }
+  int absolute_rc = vfs_walk_path(proc_group(current)->cwd, path, absolute, sizeof(absolute), false);
+  if(absolute_rc < 0) { return absolute_rc; }
 
   int rc = vfs_mkdir(absolute);
   frame->rax = (uint64_t)rc;
@@ -1781,10 +1786,8 @@ static uint64_t syscall_rmdir_handler(syscall_frame_t* frame) {
   if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
-    frame->rax = (uint64_t)(-ENAMETOOLONG);
-    return frame->rax;
-  }
+  int absolute_rc = vfs_walk_path(proc_group(current)->cwd, path, absolute, sizeof(absolute), false);
+  if(absolute_rc < 0) { return absolute_rc; }
 
   int rc = vfs_rmdir(absolute);
   frame->rax = (uint64_t)rc;
@@ -1813,16 +1816,12 @@ static uint64_t syscall_rename_handler(syscall_frame_t* frame) {
   if(new_path_length < 0) { return new_path_length; }
 
   char old_absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(proc_group(current)->cwd, old_path, old_absolute, sizeof(old_absolute))) {
-    frame->rax = (uint64_t)(-ENAMETOOLONG);
-    return frame->rax;
-  }
+  int old_absolute_rc = vfs_walk_path(proc_group(current)->cwd, old_path, old_absolute, sizeof(old_absolute), false);
+  if(old_absolute_rc < 0) { return old_absolute_rc; }
 
   char new_absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(proc_group(current)->cwd, new_path, new_absolute, sizeof(new_absolute))) {
-    frame->rax = (uint64_t)(-ENAMETOOLONG);
-    return frame->rax;
-  }
+  int new_absolute_rc = vfs_walk_path(proc_group(current)->cwd, new_path, new_absolute, sizeof(new_absolute), false);
+  if(new_absolute_rc < 0) { return new_absolute_rc; }
 
   int rc = vfs_rename(old_absolute, new_absolute);
   frame->rax = (uint64_t)rc;
@@ -1859,10 +1858,8 @@ static uint64_t syscall_mknod_handler(syscall_frame_t* frame) {
   }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
-    frame->rax = (uint64_t)(-ENAMETOOLONG);
-    return frame->rax;
-  }
+  int absolute_rc = vfs_walk_path(proc_group(current)->cwd, path, absolute, sizeof(absolute), false);
+  if(absolute_rc < 0) { return absolute_rc; }
 
   mode_t final_mode = (mode & 07777) | S_IFCHR;
   int rc = vfs_mknod(absolute, final_mode, dev);
@@ -1888,10 +1885,8 @@ static uint64_t syscall_chmod_handler(syscall_frame_t* frame) {
   if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
-    frame->rax = (uint64_t)(-ENAMETOOLONG);
-    return frame->rax;
-  }
+  int absolute_rc = vfs_walk_path(proc_group(current)->cwd, path, absolute, sizeof(absolute), true);
+  if(absolute_rc < 0) { return absolute_rc; }
 
   int rc = vfs_chmod(absolute, mode);
   frame->rax = (uint64_t)rc;
@@ -1938,10 +1933,8 @@ static uint64_t syscall_utime_handler(syscall_frame_t* frame) {
   if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
-  if(!vfs_build_absolute_path(proc_group(current)->cwd, path, absolute, sizeof(absolute))) {
-    frame->rax = (uint64_t)(-ENAMETOOLONG);
-    return frame->rax;
-  }
+  int absolute_rc = vfs_walk_path(proc_group(current)->cwd, path, absolute, sizeof(absolute), true);
+  if(absolute_rc < 0) { return absolute_rc; }
 
   struct timespec times[2];
   const struct timespec* times_ptr = NULL;
@@ -3311,8 +3304,8 @@ static uint64_t syscall_gettimeofday_handler(syscall_frame_t* frame) {
 static uint64_t syscall_shutdown_handler(syscall_frame_t* frame) {
   (void)frame;
 
-  block_cache_shutdown();
   vfs_shutdown();
+  block_cache_shutdown();
 
   int rc = acpi_shutdown();
   if(rc < 0) {

@@ -291,16 +291,10 @@ bool vfs_path_info(const char* path, fs_path_info_t* out_info) {
     return false;
   }
 
-  if(driver->stat == NULL) {
-    return false;
-  }
-
-  if(!driver->stat(fs_ctx, relative, out_info)) {
-    if(relative[0] == '/' && relative[1] != '\0') {
-      if(!driver->stat(fs_ctx, relative + 1, out_info)) {
-        return false;
-      }
-    } else {
+  if(!driver->stat || !driver->stat(fs_ctx, relative, out_info)) {
+    if(!strcmp(relative, "/")) {
+      *out_info = (fs_path_info_t){.is_directory=true, .block_size=4096};
+    } else if(!driver->stat || relative[0] != '/' || !driver->stat(fs_ctx, relative+1, out_info)) {
       return false;
     }
   }
@@ -392,6 +386,11 @@ int vfs_attach(const char* path, const vfs_fs_driver_t* driver, void* fs_ctx, co
     return -EBUSY;
   }
 
+  if(source && !strncmp(source, "/dev/", 5)) {
+    for(vfs_mount_entry_t* m = vfs_mounts; m; m = m->next) {
+      if(!strcmp(source,m->source)) { kmutex_unlock(&vfs_lock); return -EBUSY; }
+    }
+  }
   vfs_mount_entry_t* entry = kmalloc(sizeof(vfs_mount_entry_t));
   if(entry == NULL) {
     kmutex_unlock(&vfs_lock);
@@ -550,6 +549,87 @@ static bool vfs_resolve(vfs_mount_entry_t** pin, const char* path,
   }
 
   return true;
+}
+
+int vfs_readlink(const char* path, char* buf, size_t size) {
+  vfs_mount_entry_t* pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
+  char relative[VFS_PATH_MAX];
+  if(!vfs_resolve(&pin,path,NULL,NULL,relative,sizeof(relative),NULL)) { return -ENOENT; }
+  if(!pin->driver->readlink) {
+    fs_path_info_t info;
+    return vfs_path_info(path,&info) ? -EINVAL : -ENOENT;
+  }
+  return pin->driver->readlink(pin->fs_ctx,relative,buf,size);
+}
+
+int vfs_symlink(const char* target, const char* path) {
+  vfs_mount_entry_t* pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
+  char relative[VFS_PATH_MAX];
+  if(!target || !*target) { return -ENOENT; }
+  if(!vfs_resolve(&pin,path,NULL,NULL,relative,sizeof(relative),NULL)) { return -ENOENT; }
+  if(pin->read_only) { return -EROFS; }
+  if(!pin->driver->symlink) { return -EOPNOTSUPP; }
+  return pin->driver->symlink(pin->fs_ctx,target,relative);
+}
+
+// Process components in traversal order so ".." applies after link substitution.
+int vfs_walk_path(const char* base, const char* path, char* out, size_t size, bool follow_final) {
+  if(!path || !*path) { return -ENOENT; }
+  char pending[VFS_PATH_MAX], target[VFS_PATH_MAX];
+  if(strlen(path) >= sizeof(pending)) { return -ENAMETOOLONG; }
+  strcpy(pending,path);
+  for(char* p = pending; *p; ++p) { if(*p == '\\') { *p = '/'; } }
+  if(pending[0] == '/' || !base || !*base) { base = "/"; }
+  if(strlen(base) >= size) { return -ENAMETOOLONG; }
+  strcpy(out,base);
+  unsigned links = 0;
+  char* p = pending;
+  while(*p) {
+    while(*p == '/') { ++p; }
+    if(!*p) { break; }
+    char* end = p;
+    while(*end && *end != '/') { ++end; }
+    size_t n = end-p;
+    if(n == 1 && p[0] == '.') { p = end; continue; }
+    if(n == 2 && !memcmp(p,"..",2)) {
+      char* last = strrchr(out,'/');
+      if(last) { last[last == out] = 0; }
+      p = end;
+      continue;
+    }
+    size_t parent = strlen(out), at = parent;
+    if(at > 1) { ++at; }
+    if(at+n >= size) { return -ENAMETOOLONG; }
+    if(at > parent) { out[parent] = '/'; }
+    memcpy(out+at,p,n);
+    out[at+n] = 0;
+    if(!*end && !follow_final) { break; }
+    vfs_mount_entry_t* pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
+    char relative[VFS_PATH_MAX];
+    int len = -EINVAL;
+    if(vfs_resolve(&pin,out,NULL,NULL,relative,sizeof(relative),NULL) && pin->driver->readlink) {
+      len = pin->driver->readlink(pin->fs_ctx,relative,target,sizeof(target));
+    }
+    if(len == -ENOENT || len == -EINVAL) {
+      if(*end) {
+        fs_path_info_t info;
+        if(!vfs_path_info(out,&info)) { return -ENOENT; }
+        if(!info.is_directory) { return -ENOTDIR; }
+      }
+      p = end;
+      continue;
+    }
+    if(len < 0) { return len; }
+    if(++links > 40) { return -ELOOP; }
+    if(!len) { return -ENOENT; }
+    size_t tail = strlen(end);
+    if((size_t)len+tail >= sizeof(pending)) { return -ENAMETOOLONG; }
+    memmove(pending+len,end,tail+1);
+    memcpy(pending,target,len);
+    out[target[0] == '/' ? 1 : parent] = 0;
+    p = pending;
+  }
+  return 0;
 }
 
 typedef struct vfs_list_mount_t {
@@ -1126,19 +1206,12 @@ static int vfs_open_buffered(const vfs_fs_driver_t* driver,
   memset(&path_info, 0, sizeof(path_info));
 
   if(streaming) {
-    if((flags & O_TRUNC) || (flags & O_CREAT)) {
-      file_size = 0;
-      size_known = true;
-      info_valid = true;
-      path_info.is_directory = false;
-      path_info.is_read_only = !writable;
-      path_info.block_size = 512;
-      path_info.size = 0;
-      path_info.inode = 0;
-    } else if(driver->stat && driver->stat(fs_ctx, relative_path, &path_info)) {
+    if(driver->stat && driver->stat(fs_ctx, relative_path, &path_info)) {
       file_size = (size_t)path_info.size;
       size_known = true;
       info_valid = true;
+    } else if(flags & (O_TRUNC | O_EXCL)) {
+      size_known = true;
     } else if(driver->read_all != NULL && !metadata_mutation) {
       void* tmp = NULL;
       size_t tmp_size = 0;

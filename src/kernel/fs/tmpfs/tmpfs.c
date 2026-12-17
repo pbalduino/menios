@@ -929,8 +929,47 @@ static void tmpfs_destroy(void* fs_ctx) {
   kfree(ctx);
 }
 
+static int tmpfs_symlink(void* opaque, const char* target, const char* path) {
+  tmpfs_ctx_t* ctx = opaque;
+  while(*path == '/') { ++path; }
+  if(!*path || strchr(path,'/')) { return -ENOENT; }
+  if(strlen(path) >= sizeof(((tmpfs_node_t*)0)->name)) { return -ENAMETOOLONG; }
+  size_t length = strlen(target);
+  kmutex_lock(&ctx->lock);
+  int rc = -EEXIST;
+  if(!tmpfs_find_node(ctx,path)) {
+    rc = -ENOMEM;
+    char* copy = kmalloc(length+1);
+    if(copy) {
+      tmpfs_node_t* node = tmpfs_create_node(ctx,path,S_IFLNK | 0777);
+      if(node) {
+        memcpy(copy,target,length+1);
+        node->data = (uint8_t*)copy;
+        node->size = length;
+        node->capacity = length+1;
+        rc = 0;
+      } else { kfree(copy); }
+    }
+  }
+  kmutex_unlock(&ctx->lock);
+  return rc;
+}
+static int tmpfs_readlink(void* opaque,const char* path,char* buf,size_t size) {
+  tmpfs_ctx_t* ctx = opaque;
+  while(*path == '/') { ++path; }
+  kmutex_lock(&ctx->lock);
+  tmpfs_node_t* n = tmpfs_find_node(ctx,path);
+  int rc = (!*path || n) ? -EINVAL : -ENOENT;
+  if(n && S_ISLNK(n->mode)) {
+    size_t copy = size < n->size ? size : n->size;
+    memcpy(buf,n->data,copy);
+    rc = (int)copy;
+  }
+  kmutex_unlock(&ctx->lock);
+  return rc;
+}
 static const vfs_fs_driver_t tmpfs_driver = {
-  .name = "tmpfs",
+  .name = "tmpfs", .readlink=tmpfs_readlink, .symlink=tmpfs_symlink,
   .list = tmpfs_list,
   .read = tmpfs_read,
   .read_all = tmpfs_read_all,

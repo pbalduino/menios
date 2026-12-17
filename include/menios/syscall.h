@@ -107,6 +107,8 @@ extern "C" {
 #define SYS_GETRANDOM 145
 #define SYS_MOUNT 146
 #define SYS_UMOUNT 147
+#define SYS_SYMLINK 148
+#define SYS_READLINK 149
 
 #ifdef __cplusplus
 }

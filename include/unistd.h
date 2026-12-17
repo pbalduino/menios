@@ -67,6 +67,8 @@ int brk(void *addr);
 void *sbrk(intptr_t increment);
 
 int open(const char* path, int flags, ...);
+int symlink(const char* target, const char* path);
+ssize_t readlink(const char* path, char* buffer, size_t size);
 int unlink(const char* path);
 int rmdir(const char* path);
 int access(const char* path, int mode);

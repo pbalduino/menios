@@ -444,6 +444,21 @@ static int mount_lifetime(void) {
   return umount(path) == 0 && rmdir(path) == 0 && ok;
 }
 
+static int symbolic_links(const char* dir) {
+  char sym[96], cycle[96], path[96], target[64];
+  snprintf(sym, sizeof(sym), "%s/vm-symbol", dir);
+  snprintf(cycle, sizeof(cycle), "%s/vm-cycle", dir);
+  snprintf(path, sizeof(path), "%s/vm-symbol/../bin/true", dir);
+  struct stat st;
+  int ok = symlink("/bin", sym) == 0 && lstat(sym, &st) == 0 && S_ISLNK(st.st_mode) &&
+           readlink(sym, target, 2) == 2 && !memcmp(target, "/b", 2) &&
+           stat(sym, &st) == 0 && S_ISDIR(st.st_mode) && stat(path, &st) == 0 && S_ISREG(st.st_mode);
+  ok = ok && symlink("vm-cycle", cycle) == 0 && stat(cycle, &st) == -1 && errno == ELOOP;
+  unlink(cycle);
+  unlink(sym);
+  return ok;
+}
+
 int user_random_check(const char* mode);
 
 int main(int argc, char** argv) {
@@ -456,6 +471,7 @@ int main(int argc, char** argv) {
   int online = online_cpu_count();
   printf("VM_CPUS online=%d\n", online);
   check(online > 0, "cpu-activity-snapshot");
+  check(symbolic_links("/tmp"), "tmpfs-symbolic-links");
   check(mount_lifetime(), "mount-lifetime");
   check(tmpfs_gap_check(), "tmpfs-zero-filled-gap");
   check(file_buffer_permissions(), "file-buffer-permissions");
