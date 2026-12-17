@@ -38,7 +38,7 @@
 typedef struct line_state_t line_state_t;
 
 static char** process_envp = NULL;
-static char fallback_path[] = "PATH=/bin";
+static char fallback_path[] = "PATH=/bin:/usr/bin";
 static char fallback_home[] = "HOME=/";
 static char fallback_pwd[]  = "PWD=/";
 static char*  fallback_envp[] = { fallback_path, fallback_home, fallback_pwd, NULL };

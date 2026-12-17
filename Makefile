@@ -64,6 +64,7 @@ CINCLUDE = \
 	-I./include
 
 BUILD_DIR ?= build
+DISK_LAYOUT ?= ext2
 
 OUTPUT_DIR = $(BUILD_DIR)/bin
 KERNEL_DIR = src/kernel
@@ -303,11 +304,11 @@ SDK_OBJ_DIR     = $(SDK_DIR)/obj
 PTHREAD_SOURCES = user/libc/pthread.c user/libc/pthread_keys.c user/libc/pthread_attr.c \
 	user/libc/pthread_syncattr.c user/libc/pthread_sync.c
 
-USERLIBC_SOURCES = user/libc/symlink.c user/libc/mount.c user/libc/getrandom.c \
+USERLIBC_SOURCES = user/libc/symlink.c src/libc/qsort.c user/libc/mount.c user/libc/getrandom.c \
 	user/libc/threads.c \
 	$(PTHREAD_SOURCES) \
 	user/libc/init.c \
-	user/libc/stdlib.c src/libc/qsort.c \
+	user/libc/stdlib.c \
 	user/libc/stdio.c \
 	user/libc/input.c \
 	user/libc/environ.c \
@@ -463,7 +464,7 @@ define assert_tools
 	done
 endef
 
-BUILD_REQUIRED_TOOLS := sgdisk mformat mmd mcopy xorriso
+BUILD_REQUIRED_TOOLS := sgdisk mformat mmd mcopy xorriso $(if $(filter ext2,$(DISK_LAYOUT)),mke2fs debugfs)
 
 
 LIMINE_PATH ?= $(shell command -v limine 2>/dev/null)
@@ -954,74 +955,7 @@ ifeq ($(OS_NAME),linux)
 	done
 
 	@test -r "$(NETWORK_CONFIG)" || { echo "Missing NETWORK_CONFIG: $(NETWORK_CONFIG)"; exit 1; }
-	@echo Building image
-	rm -f $(IMAGE_NAME).hdd
-	dd if=/dev/zero bs=1M count=0 seek=128 of=$(IMAGE_NAME).hdd
-	sgdisk $(IMAGE_NAME).hdd -n 1:2048:4095 -t 1:ef02
-	sgdisk $(IMAGE_NAME).hdd -n 2:4096 -t 2:ef00
-	mformat -F -i $(IMAGE_NAME).hdd@@2M
-	mmd -i $(IMAGE_NAME).hdd@@2M ::/EFI ::/EFI/BOOT ::/limine ::/boot ::/boot/limine > /dev/null 2>&1 || true
-	mmd -i $(IMAGE_NAME).hdd@@2M ::/bin > /dev/null 2>&1 || true
-	mmd -i $(IMAGE_NAME).hdd@@2M ::/doom > /dev/null 2>&1 || true
-	mmd -i $(IMAGE_NAME).hdd@@2M ::/home > /dev/null 2>&1 || true
-	mmd -i $(IMAGE_NAME).hdd@@2M ::/etc
-	mcopy -i $(IMAGE_NAME).hdd@@2M "$(NETWORK_CONFIG)" ::/etc/network.conf
-	mkdir -p $(OUTPUT_DIR)/home
-	printf 'echo Welcome to meniOS 0.1.666\n' > $(OUTPUT_DIR)/home/.moshrc
-	cp samples/hello.s $(OUTPUT_DIR)/home/hello.s
-	cp scripts/shell_validation.mosh $(OUTPUT_DIR)/home/shell_validation.mosh
-	mcopy -i $(IMAGE_NAME).hdd@@2M $(KERNEL) limine.conf $(OUTPUT_DIR)/limine-bios.sys ::/
-	mcopy -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/limine-bios.sys ::/limine/
-	mcopy -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/limine-bios.sys ::/boot/
-	mcopy -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/limine-bios.sys ::/boot/limine/
-	mcopy -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/EFI/BOOT/BOOTX64.EFI ::/EFI/BOOT
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/user_demo ::/bin/user_demo
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/mosh ::/bin/mosh
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/shell_check ::/bin/shell_check
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/netctl ::/bin/netctl
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/net_stack_check ::/bin/net_stack_check
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/net_check ::/bin/net_check
-	mcopy -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/home/shell_validation.mosh ::/home/shell_validation.mosh
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/echo ::/bin/echo
-	for prog in $(FS_UTILS); do mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/$$prog ::/bin/$$prog || exit 1; done
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/cat ::/bin/cat
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/env ::/bin/env
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/true ::/bin/true
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/false ::/bin/false
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/moe ::/bin/moe
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/ls ::/bin/ls
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/kill ::/bin/kill
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/ps ::/bin/ps
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/stat ::/bin/stat
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/realpath ::/bin/realpath
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/malloc_stress ::/bin/malloc_stress
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/mem ::/bin/mem
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/alarm_demo ::/bin/alarm_demo
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/touch ::/bin/touch
-	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/shutdown ::/bin/shutdown
-	for tool in $(BINUTILS_TOOLS); do \
-	if [ -f "$(OUTPUT_DIR)/bin/$$tool" ]; then \
-		mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/$$tool ::/bin/$$tool; \
-	fi; \
-	done
-	mcopy -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/home/.moshrc ::/home/.moshrc
-	mcopy -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/home/hello.s ::/home/hello.s
-	if [ -f "$(OUTPUT_DIR)/bin/doom" ]; then \
-		mcopy -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/doom ::/bin/doom; \
-	else \
-		echo "[DOOM] Skipping doom binary copy (binary not linked)"; \
-	fi
-	if [ -f "$(OUTPUT_DIR)/doom.wad" ]; then \
-		mcopy -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/doom.wad ::/doom/doom.wad; \
-	else \
-		echo "[DOOM] No doom.wad found in $(OUTPUT_DIR) (optional)"; \
-	fi
-	if [ -f "$(OUTPUT_DIR)/doom2.wad" ]; then \
-		mcopy -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/doom2.wad ::/doom/doom2.wad; \
-	else \
-		echo "[DOOM] No doom2.wad found in $(OUTPUT_DIR) (optional)"; \
-	fi
-	$(OUTPUT_DIR)/limine bios-install $(IMAGE_NAME).hdd 1
+	python3 scripts/build_disk.py $(IMAGE_NAME).hdd $(OUTPUT_DIR) "$(NETWORK_CONFIG)" $(DISK_LAYOUT) $(if $(LEGACY_BIN_IMAGE),--from-fat32 "$(LEGACY_BIN_IMAGE)")
 
 	@echo Building ISO
 	cp limine.conf $(OUTPUT_DIR)/limine.conf
@@ -1032,7 +966,7 @@ ifeq ($(OS_NAME),linux)
         $(OUTPUT_DIR) -o $(IMAGE_NAME).iso
 	$(OUTPUT_DIR)/limine bios-install $(IMAGE_NAME).iso
 else
-	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' build"
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make DISK_LAYOUT=$(DISK_LAYOUT) LEGACY_BIN_IMAGE='$(LEGACY_BIN_IMAGE)' EXTRA_CFLAGS='$(EXTRA_CFLAGS)' build"
 endif
 
 .PHONY: run

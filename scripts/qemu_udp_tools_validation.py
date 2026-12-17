@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 from qemu_network_image import network_image
+from qemu_root_image import edit
 
 
 def main():
@@ -49,7 +50,7 @@ def main():
         script_path = out / 'udp-tools.mosh'
         script_path.write_text('\n'.join(script)+'\n')
         for source, target in ((startup, '.moshrc'), (script_path, 'udp-tools.mosh')):
-            subprocess.run(['mcopy', '-o', '-i', f'{image}@@2M', str(source), f'::/home/{target}'], check=True)
+            edit(image, f'/home/{target}', str(source))
         serial = out / 'serial.log'
         stop = threading.Event()
         answered = []

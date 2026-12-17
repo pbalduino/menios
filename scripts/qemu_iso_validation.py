@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 from qemu_network_image import network_image
+from qemu_root_image import edit
 
 
 def main():
@@ -23,7 +24,7 @@ def main():
     subprocess.run(['mdel', '-i', f'{image}@@2M', '::/limine.conf'], check=True)
     startup = out / 'moshrc'
     startup.write_text('/bin/echo ISO_BOOT_OK > /dev/ttyS0\n')
-    subprocess.run(['mcopy', '-o', '-i', f'{image}@@2M', str(startup), '::/home/.moshrc'], check=True)
+    edit(image, '/home/.moshrc', str(startup))
     serial = out / 'serial.log'
     command = ['qemu-system-x86_64', '-M', 'q35,hpet=on', '-m', '2G', '-smp', '2',
                '-vga', 'std', '-display', 'none', '-monitor', 'none', '-no-reboot', '-nic', 'none',

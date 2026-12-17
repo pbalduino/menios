@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 from qemu_network_image import network_image
+from qemu_root_image import edit
 
 STATIC = ('version=1\n[eth0]\nmethod=static\naddress=10.0.2.40\nnetmask=255.255.255.0\n'
           'gateway=10.0.2.2\ndns=1.1.1.1\n')
@@ -141,14 +142,15 @@ def main():
               'disabled': 'version=1\n[eth0]\nmethod=disabled\n', 'static': STATIC}.get(args.mode)
     image = network_image(args.image, out, None if args.keep_config else config)
     if args.mode == 'missing':
-        subprocess.run(['mdel', '-i', f'{image}@@2M', '::/etc/network.conf'], check=True)
+        edit(image, '/etc/network.conf', operation='delete')
     first = out / 'first'
     first.mkdir()
     guest = 'network' if args.mode == 'full' else 'network-none' if args.mode == 'none' else \
             'network-static' if args.mode == 'static' else 'network-idle'
     boot(image, first, args.mode, guest)
     if args.mode == 'full':
-        persisted = subprocess.check_output(['mtype', '-i', f'{image}@@2M', '::/etc/network.conf'], text=True)
+        edit(image, '/etc/network.conf', out/'persisted.conf', 'read')
+        persisted = (out/'persisted.conf').read_text()
         assert 'method=disabled' in persisted and 'address=10.0.3.42' in persisted and 'dns=8.8.4.4' in persisted
         second = out / 'reboot'
         second.mkdir()

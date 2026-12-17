@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <errno.h>
+#include <dirent.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <string.h>
@@ -459,6 +460,27 @@ static int symbolic_links(const char* dir) {
   return ok;
 }
 
+static int installed_programs(void) {
+  DIR* dir = opendir("/bin");
+  if(!dir) { return 0; }
+  struct dirent* entry;
+  int count = 0, ok = 1;
+  while(ok && (entry = readdir(dir))) {
+    if(!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) { continue; }
+    char path[288], magic[4];
+    snprintf(path, sizeof(path), "/bin/%s", entry->d_name);
+    struct stat st;
+    int fd = open(path, O_RDONLY);
+    ok = fd >= 0 && stat(path, &st) == 0 && S_ISREG(st.st_mode) &&
+         (st.st_mode & 0777) == 0755 && !st.st_uid && !st.st_gid &&
+         read(fd, magic, sizeof(magic)) == sizeof(magic) && !memcmp(magic, "\177ELF", 4);
+    if(fd >= 0) { close(fd); }
+    ++count;
+  }
+  closedir(dir);
+  return ok && count > 0;
+}
+
 static int ext2_remount(void) {
   const char* at = "/home/vm-volume";
   const char* file = "/home/vm-volume/file";
@@ -511,6 +533,13 @@ int main(int argc, char** argv) {
   printf("VM_CPUS online=%d\n", online);
   check(online > 0, "cpu-activity-snapshot");
   check(symbolic_links("/tmp"), "tmpfs-symbolic-links");
+  struct stat alias;
+  if(lstat("/bin/sh", &alias) == 0 && S_ISLNK(alias.st_mode)) {
+    check(installed_programs(), "ext2-bin-programs");
+    check(symbolic_links("/home"), "ext2-symbolic-links");
+    check(stat("/boot/kernel.elf", &alias) == 0 && stat("/boot/limine.conf", &alias) == 0,
+          "boot-files-on-esp");
+  }
   check(mount_lifetime(), "mount-lifetime");
   check(tmpfs_gap_check(), "tmpfs-zero-filled-gap");
   check(file_buffer_permissions(), "file-buffer-permissions");

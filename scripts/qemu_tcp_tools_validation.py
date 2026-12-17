@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 from qemu_network_image import network_image
+from qemu_root_image import edit
 
 
 def main():
@@ -48,7 +49,7 @@ def main():
         image = network_image(args.image, out)
         input_file = out / 'input.bin'
         input_file.write_bytes(payload)
-        subprocess.run(['mcopy', '-o', '-i', f'{image}@@2M', str(input_file), '::/home/input.bin'], check=True)
+        edit(image, '/home/input.bin', str(input_file))
         startup = out / 'moshrc'
         startup.write_text(('netctl config 0 10.0.2.15 255.255.255.0\n' if not args.loopback else '') +
                            'netctl tcp server 0.0.0.0 9100 > /dev/ttyS0 2>&1 &\n')
@@ -61,7 +62,7 @@ def main():
         script_path = out / 'tcp-tools.mosh'
         script_path.write_text('\n'.join(script)+'\n')
         for source, target in ((startup, '.moshrc'), (script_path, 'tcp-tools.mosh')):
-            subprocess.run(['mcopy', '-o', '-i', f'{image}@@2M', str(source), f'::/home/{target}'], check=True)
+            edit(image, f'/home/{target}', str(source))
         serial = out / 'serial.log'
         stop = threading.Event()
         answered = []
@@ -219,7 +220,7 @@ def main():
                 task.join(timeout=2)
         for name in (['output.bin', 'pipe.bin'] + ([] if args.loopback else ['host.bin'])):
             destination = out / name
-            subprocess.run(['mcopy', '-o', '-i', f'{image}@@2M', f'::/home/{name}', str(destination)], check=True)
+            edit(image, f'/home/{name}', str(destination), 'read')
             assert destination.read_bytes() == payload, name
         print('PASS transferred file bytes verified from the stopped test disk', flush=True)
 

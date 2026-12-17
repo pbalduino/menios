@@ -324,7 +324,7 @@ void test_default_environment_provides_path(void) {
   mosh_test_set_env(NULL);
   TEST_ASSERT_EQUAL_STRING("/", env_get("PWD"));
   TEST_ASSERT_EQUAL_STRING("/", env_get("HOME"));
-  TEST_ASSERT_EQUAL_STRING("/bin", env_get("PATH"));
+  TEST_ASSERT_EQUAL_STRING("/bin:/usr/bin", env_get("PATH"));
 }
 
 static void test_variable_expansion_long_braced_literal(void) {

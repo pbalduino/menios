@@ -1,0 +1,91 @@
+"""Build the Limine ESP and the system volume without mounting host filesystems."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+def run(*args):
+    subprocess.run(args, check=True)
+
+
+def build(image, out, config, layout, legacy_bin=None):
+    with tempfile.TemporaryDirectory(dir=image.parent) as tmp:
+        work = Path(tmp)
+        disk = work / 'disk'
+        dual = layout == 'ext2'
+        with disk.open('wb') as stream:
+            stream.truncate((256 if dual else 128) << 20)
+        run('sgdisk', '-n', '1:2048:4095', '-t', '1:ef02', '-n',
+            '2:4096:200703' if dual else '2:4096:0', '-t', '2:ef00', disk)
+        esp = f'{disk}@@2M'
+        # -T bounds mformat to partition 2 instead of the rest of the disk.
+        sectors = 196608 if dual else 262144 - 4096 - 33
+        run('mformat', '-F', '-T', str(sectors), '-i', esp)
+        run('mmd', '-i', esp, '::/EFI', '::/EFI/BOOT', '::/limine', '::/boot', '::/boot/limine')
+        run('mcopy', '-i', esp, out/'kernel.elf', 'limine.conf', out/'limine-bios.sys', '::/')
+        for directory in ('limine', 'boot', 'boot/limine'):
+            run('mcopy', '-i', esp, out/'limine-bios.sys', '::/'+directory+'/')
+        run('mcopy', '-i', esp, out/'EFI/BOOT/BOOTX64.EFI', '::/EFI/BOOT/')
+        root = work/'root'
+        root.mkdir()
+        for directory in ('etc', 'home', 'doom'):
+            (root/directory).mkdir()
+        if legacy_bin:
+            if not dual:
+                raise ValueError('--from-fat32 requires the ext2 layout')
+            # Replace the destination only once the new boot disk is complete.
+            run('mcopy', '-s', '-i', f'{legacy_bin}@@2M', '::/bin', root)
+        shutil.copytree(out/'bin', root/'bin', dirs_exist_ok=True)
+        for binary in (root/'bin').iterdir():
+            binary.chmod(0o755)
+        shutil.copyfile(config, root/'etc/network.conf')
+        (root/'home/.moshrc').write_text('echo Welcome to meniOS 0.1.666\n')
+        for src in ('samples/hello.s', 'scripts/shell_validation.mosh'):
+            shutil.copy(src, root/'home')
+        for wad in ('doom.wad', 'doom2.wad'):
+            if (out/wad).exists():
+                shutil.copy(out/wad, root/'doom')
+        if dual:
+            for directory in ('boot', 'dev', 'proc', 'root', 'tmp', 'usr', 'usr/bin', 'var'):
+                (root/directory).mkdir()
+            for alias, target in (('sh', 'mosh'), ('printenv', 'env')):
+                link = root/'bin'/alias
+                link.unlink(missing_ok=True)
+                link.symlink_to(target)
+            (root/'etc/environment').write_text('PATH=/bin:/usr/bin\n')
+            run('sgdisk', '-n', '3:200704:0', '-t', '3:8300', disk)
+            root_blocks = (524288 - 33 - 200704) // 8
+            volume = work/'root.ext2'
+            run('mke2fs', '-q', '-t', 'ext2', '-b', '4096', '-I', '256', '-L', 'menios-root',
+                '-E', 'root_owner=0:0', '-d', root, '-F', volume, str(root_blocks))
+            # mke2fs -d copies the build user's UID/GID on native Linux builds.
+            if os.getuid() or os.getgid():
+                commands = work/'owners'
+                with commands.open('w') as stream:
+                    for entry in sorted(root.rglob('*')):
+                        name = '/' + entry.relative_to(root).as_posix()
+                        for field in ('uid', 'gid'):
+                            stream.write(f'set_inode_field "{name}" {field} 0\n')
+                run('debugfs', '-w', '-f', commands, volume)
+            with disk.open('r+b') as dest, volume.open('rb') as src:
+                dest.seek(200704 * 512)
+                shutil.copyfileobj(src, dest)
+        else:
+            for directory in root.iterdir():
+                run('mcopy', '-s', '-i', esp, directory, '::/')
+        run(out/'limine', 'bios-install', disk, '1')
+        os.replace(disk, image)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('image', type=Path)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('config', type=Path)
+    parser.add_argument('layout', choices=('ext2', 'fat32'))
+    parser.add_argument('--from-fat32', type=Path, help='import /bin from a legacy meniOS FAT-only disk')
+    args = parser.parse_args()
+    build(args.image, args.output, args.config, args.layout, args.from_fat32)

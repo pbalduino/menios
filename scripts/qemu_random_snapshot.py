@@ -9,6 +9,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from qemu_root_image import edit
 
 from qemu_network_image import network_image
 
@@ -88,7 +89,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='mrng-', dir='/tmp') as tmp, ExitStack() as stack:
         root = Path(tmp)
         raw = network_image(args.image, root)
-        subprocess.run(['mcopy', '-o', '-i', f'{raw}@@2M', args.payload, '::/bin/vm_check'], check=True)
+        edit(raw, '/bin/vm_check', args.payload)
         disk = root / 'seeded.qcow2'
         subprocess.run(['qemu-img', 'convert', '-O', 'qcow2', raw, disk], check=True)
         with boot(disk, 'source') as source:

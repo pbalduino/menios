@@ -164,6 +164,8 @@ python3 scripts/qemu_shell_validation.py --cpus 1
 See [shell validation](../shell_validation.md) for the complete procedure and
 interactive job-control checks.
 
-## Symbolic links
+## Mounted filesystems
 
-Use `ln -s TARGET LINK` to create a link on tmpfs and `readlink LINK` to read the stored target. Relative targets resolve from the directory containing the link. The kernel follows at most 40 links per pathname.
+Run `cat /proc/mounts` to see the active volumes and options. The default image stores programs in `/bin` on ext2 and boot files in `/boot` on FAT32. The shell searches `/bin:/usr/bin`. Use `readlink /bin/sh` to see the relative target `mosh`.
+
+`ln -s TARGET LINK` creates a symbolic link on ext2 or tmpfs. `ln TARGET LINK` creates a hard link on the same ext2 volume. A read-only mount rejects either operation.

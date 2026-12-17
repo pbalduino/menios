@@ -37,3 +37,11 @@ errno. See the [userspace pthread guide](../userspace/pthreads.md).
 `make check-vm` exercises it under QEMU. The shared syscall numbers are in
 `include/menios/syscall.h`. The [ABI reference](../architecture/syscall_abi.md)
 describes calling conventions and supported operations.
+
+## System image
+
+`make build` stages the SDK utilities and available native binutils into `/bin` on the ext2 root. The builder sets mode 0755, installs files as root, and creates the relative aliases `/bin/sh -> mosh` and `/bin/printenv -> env`. Init and the shell use `PATH=/bin:/usr/bin`. Limine and the kernel are on the FAT32 ESP mounted at `/boot`.
+
+The builder requires e2fsprogs, GPT fdisk and mtools. Rebuild older development containers to pick up e2fsprogs. Use `make build DISK_LAYOUT=fat32` for the FAT-only image. Both layouts are built in a temporary file before replacing the output. For native QEMU fixture editing, install debugfs or select a Docker image containing e2fsprogs with `MENIOS_FS_TOOLS_IMAGE`.
+
+To carry locally installed binaries forward, build with `LEGACY_BIN_IMAGE=path/to/old.hdd`. The migration reads `/bin` from the legacy meniOS FAT-only layout at offset 2 MiB. The current build supplies updated copies of tools with matching names and installs the shell aliases. Keep the input image at a separate path to retain it after the build.

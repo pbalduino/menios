@@ -13,6 +13,7 @@ import tempfile
 import time
 from qemu_network_image import network_image
 from qemu_stack_validation import checksum
+from qemu_root_image import edit
 
 
 def main():
@@ -45,7 +46,7 @@ def main():
     startup = out / 'moshrc'
     startup.write_text('\n'.join(script) + '\n')
     image = network_image(args.image, out)
-    subprocess.run(['mcopy', '-o', '-i', f'{image}@@2M', str(startup), '::/home/.moshrc'], check=True)
+    edit(image, '/home/.moshrc', str(startup))
     serial = out / 'serial.log'
     with tempfile.TemporaryDirectory(prefix='mpg-', dir='/tmp') as directory:
         peer = None

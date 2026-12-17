@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import time
 from qemu_network_image import network_image
+from qemu_root_image import edit, make_storage_fixture, root_slice, verify_storage_fixture
 
 
 def main():
@@ -28,19 +29,25 @@ def main():
     parser.add_argument('--kernel', type=Path, default=Path('build/bin/kernel.elf'))
     parser.add_argument('--rng', choices=('host', 'absent', 'delayed'),
                         help='run the entropy regression with this host source')
+    parser.add_argument('--storage', action='store_true', help='exercise a second MBR disk and ext2 remounts')
     args = parser.parse_args()
     out = Path(tempfile.mkdtemp(prefix='menios-vm-')).resolve()
     serial = out / 'serial.log'
     print(f'Artifacts: {out}', flush=True)
     with tempfile.TemporaryDirectory(prefix='mvm-', dir='/tmp') as temporary:
         disk = network_image(args.image, temporary)
-        subprocess.run(['mcopy', '-o', '-i', f'{disk}@@2M', str(args.payload), '::/bin/vm_check'], check=True)
+        edit(disk, '/bin/vm_check', str(args.payload))
         qmp_path = Path(temporary) / 'qmp'
         command = ['qemu-system-x86_64', '-smp', str(args.cpus), '-M', 'q35,hpet=off' if args.no_hpet else 'q35,hpet=on', '-m', '2G',
                    '-vga', 'std', '-nic', 'none', '-no-reboot', '-snapshot', '-display', 'none', '-monitor', 'none',
                    '-device', 'ahci,id=ahci', '-device', 'ide-hd,drive=hd0,bus=ahci.0',
                    '-drive', f'file={disk},format=raw,if=none,id=hd0', '-serial', f'file:{serial}',
                    '-qmp', f'unix:{qmp_path},server=on,wait=off', '-rtc', 'base=utc,clock=host']
+        if args.storage:
+            command.remove('-snapshot')
+            scratch = make_storage_fixture(Path(temporary))
+            command.extend(['-drive', f'file={scratch},format=raw,if=none,id=scratch',
+                            '-device', 'ide-hd,drive=scratch,bus=ahci.1'])
         if args.cpu_protection:
             smep = args.cpu_protection in ('smep', 'both')
             smap = args.cpu_protection in ('smap', 'both')
@@ -164,11 +171,19 @@ def main():
                             raise RuntimeError(f'GDB startup failed; see {out / "gdb.log"}')
                         time.sleep(.1)
                 keys = {'/': 'slash', '_': 'shift-minus', ' ': 'spc', '>': 'shift-dot'}
-                payload_args = ' ' + args.rng if args.rng else ''
+                payload_args = ' storage' if args.storage else (' ' + args.rng if args.rng else '')
                 for char in f'/bin/vm_check{payload_args} > /dev/ttyS0\n':
                     key = 'ret' if char == '\n' else keys.get(char, 'shift-' + char.lower() if char.isupper() else char)
                     qmp('human-monitor-command', {'command-line': 'sendkey ' + key + ' 40'})
                     time.sleep(.09)
+                if args.storage:
+                    if 'STORAGE_CHECK PASS' not in wait_for(r'STORAGE_CHECK (PASS|FAIL)'):
+                        raise AssertionError(serial.read_text(errors='replace')[-2000:])
+                    qmp('quit')
+                    process.wait(timeout=10)
+                    verify_storage_fixture(scratch)
+                    print('PASS ext2 on secondary MBR disk, including offline e2fsck')
+                    return
                 if args.rng:
                     if feed is not None:
                         if 'RNG_WAITING' not in wait_for(r'RNG_WAITING|RNG_CHECK FAIL'):
@@ -195,7 +210,7 @@ def main():
                 if any(result != 'PASS' for result, _ in cases) or 'VM_CHECK PASS failures=0' not in text:
                     raise AssertionError('VM regression failed; inspect serial.log')
                 names = [name for _, name in cases]
-                for required in ('process-memory-40-mib', 'signal-handler-mask', 'sigsuspend-handler-mask', 'signal-red-zone', 'exec-user-page-boundaries', 'framebuffer-mode-queries', 'tty-window-size', 'tmpfs-zero-filled-gap', 'framebuffer-map-lifetime', 'file-buffer-permissions', 'user-cpu-migration', 'user-shared-remap', 'futex-cancel-fork-unmap', 'extended-clocks', 'pthread-debug-profile', 'pthread-sync-phases', 'pthread-sync-condition', 'pthread-robust-shared',
+                for required in (('ext2-symbolic-links', 'boot-files-on-esp', 'ext2-bin-programs') if root_slice(disk) else ()) + ('mount-lifetime', 'tmpfs-symbolic-links', 'process-memory-40-mib', 'signal-handler-mask', 'sigsuspend-handler-mask', 'signal-red-zone', 'exec-user-page-boundaries', 'framebuffer-mode-queries', 'tty-window-size', 'tmpfs-zero-filled-gap', 'framebuffer-map-lifetime', 'file-buffer-permissions', 'user-cpu-migration', 'user-shared-remap', 'futex-cancel-fork-unmap', 'extended-clocks', 'pthread-debug-profile', 'pthread-sync-phases', 'pthread-sync-condition', 'pthread-robust-shared',
                                  'canonical-image-and-stack', 'image-guard-sigsegv', 'elf-rodata-write-sigsegv',
                                  'init-reaps-orphans', 'futex-wait-requeue', 'libc-threads', 'pthread-lifecycle', 'stack-overflow-sigsegv', 'kernel-text-isolated', 'rapid-heap-growth-and-exit'):
                     if required not in names:

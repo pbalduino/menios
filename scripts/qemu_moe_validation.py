@@ -9,6 +9,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from qemu_root_image import edit
 
 
 def boot(image, out, phase):
@@ -192,11 +193,11 @@ def main():
     shutil.copyfile(args.image, image)
     viewport = out / "viewport"
     viewport.write_text("\n".join(f"line{i:02d}-" + "x" * 220 for i in range(70)))
-    subprocess.run(["mcopy", "-o", "-i", str(image) + "@@2M", str(viewport), "::/home/viewport"], check=True)
+    edit(image, "/home/viewport", str(viewport))
     boot(image, out, "edit")
-    subprocess.run(["mcopy", "-o", "-i", str(image) + "@@2M", "::/home/moetest", str(out / "saved")], check=True)
+    edit(image, "/home/moetest", str(out / "saved"), 'read')
     assert (out / "saved").read_bytes() == b"alpha\nbeta"
-    subprocess.run(["mcopy", "-o", "-i", str(image) + "@@2M", "::/home/viewport", str(out / "viewport-saved")], check=True)
+    edit(image, "/home/viewport", str(out / "viewport-saved"), 'read')
     assert (out / "viewport-saved").read_bytes() == viewport.read_bytes()
     boot(image, out, "reboot")
     print("PASS moe keys, scrolling, save, discard, shell return and reboot persistence", flush=True)
