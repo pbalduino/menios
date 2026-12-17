@@ -138,8 +138,14 @@ def main():
                         line(f"/bin/echo {end} > /dev/ttyS0")
                         text = wait_for(lambda t: f"\n{end}\n" in t[start:], label + " end")
                         block = text[start:].split(f"\n{begin}\n", 1)[1].split(f"\n{end}\n", 1)[0]
-                        return re.findall(r"(?m)^([A-Za-z0-9_.-]+/?)$", block)
+                        return re.findall(r"(?m)^([A-Za-z0-9_./-]+)$", block)
 
+                    if listing("/home/hello.s", "absolute-file") != ["/home/hello.s"]:
+                        raise AssertionError("ls failed to print an absolute file operand")
+                    line("cd /home")
+                    if listing("hello.s", "relative-file") != ["hello.s"]:
+                        raise AssertionError("ls failed to print a relative file operand")
+                    line("cd /")
                     root = listing("/", "root")
                     for name in ("tmp/", "dev/", "proc/"):
                         if root.count(name) != 1:
@@ -150,7 +156,7 @@ def main():
                     if listing("/tmp/", "tmp") != ["listing-fixture"]:
                         raise AssertionError("tmpfs listing contains unrelated entries")
                     proc = listing("/proc", "proc")
-                    if set(proc) != {"meminfo", "heapinfo", "heap_profile", "devices", "netdev"}:
+                    if set(proc) != {"meminfo", "heapinfo", "heap_profile", "devices", "netdev", "cpus", "mounts"}:
                         raise AssertionError(f"Unexpected procfs entries: {proc}")
                     dev = listing("/dev", "dev")
                     if not {"zero", "null", "tty0", "eth0"}.issubset(dev) or {"tmp/", "dev/", "proc/"}.intersection(dev):
