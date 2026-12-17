@@ -160,6 +160,12 @@ Despite these gaps, the kernel can now load configuration files directly from
 its install media—an essential milestone on the road to user-space loaders and a
 shell.
 
-## Read-only ext2 volumes
+## ext2
 
-The kernel adapter in `src/kernel/fs/ext2/ext2.c` reads ext2 directories, inodes and regular files through partition block devices. The vendored lwext4 core uses the ext2 feature set. A read-only mount issues zero writes to the underlying partition. `make test-ext2` checks this on a real ext2 image and verifies that every tracked allocation has been released after each of 16 mount/read/unmount cycles.
+`src/kernel/fs/ext2/ext2.c` adapts the kernel block API to the vendored lwext4 core, built with its ext2 feature set. The adapter serializes library calls because the library shares a mount registry across volumes. Disk access goes through the partition and its parent cache. The library validates the superblock and block-group geometry, manages allocation bitmaps, and follows direct and indirect block pointers.
+
+Regular files support reads, writes, truncation and zero-filled gaps. The driver persists directory entries, symbolic and hard links, mode, owner, group and timestamps. `stat` reports the target inode and `lstat` reports the final link. The pathname walker resolves relative targets against the containing directory and returns `ELOOP` after 40 links. FAT32 continues to use synthetic ownership. Process credentials and multiuser permission enforcement are separate roadmap items.
+
+The ext2 build disables journaling, extents and extended attributes. Journaled volumes are rejected during probing. Keep ext2 backups and use host e2fsprogs for offline checks following an unclean shutdown. Writable VFS streams currently retain a pathname. Applications that need to continue writing through a descriptor after its last name is removed require inode-backed open handles.
+
+Run `make test-ext2` to exercise 16 read-only mount cycles and check that every kernel allocation and mount slot is released.

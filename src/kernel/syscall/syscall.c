@@ -9,6 +9,7 @@
 #include <kernel/file.h>
 #include <kernel/fs/tmpfs/tmpfs.h>
 #include <sys/mount.h>
+#include <kernel/fs/ext2.h>
 #include <kernel/block_cache.h>
 #include <kernel/heap.h>
 #include <kernel/kernel.h>
@@ -399,7 +400,12 @@ static uint64_t syscall_mount_handler(syscall_frame_t* frame) {
   if(!vfs_path_info(absolute, &info)) { return -ENOENT; }
   if(!info.is_directory) { return -ENOTDIR; }
   if(!strcmp(type, "tmpfs")) { return tmpfs_mount_at(absolute, frame->r10); }
-  return -ENODEV;
+  if(strcmp(type,"ext2") && strcmp(type,"fat32")) { return -ENODEV; }
+  if(strncmp(source,"/dev/",5)) { return -ENODEV; }
+  block_device_t* disk = block_device_lookup(source+5);
+  if(!disk || !disk->parent) { return -ENODEV; }
+  return !strcmp(type,"ext2") ? ext2_mount_at(disk,absolute,frame->r10) :
+                                vfs_mount_fat32_slice(disk,absolute,frame->r10);
 }
 
 static uint64_t syscall_link_handler(syscall_frame_t* frame) {
@@ -917,6 +923,8 @@ void syscall_initialize(void) {
   syscall_register(SYS_UNLINK, syscall_unlink_handler);
   syscall_register(SYS_MKDIR, syscall_mkdir_handler);
   syscall_register(SYS_RMDIR, syscall_rmdir_handler);
+  syscall_register(SYS_LINK, syscall_rename_handler);
+  syscall_register(SYS_CHOWN, syscall_chmod_handler);
   syscall_register(SYS_RENAME, syscall_rename_handler);
   syscall_register(SYS_MKNOD, syscall_mknod_handler);
   syscall_register(SYS_CHMOD, syscall_chmod_handler);
@@ -1061,7 +1069,6 @@ static uint64_t syscall_open_handler(syscall_frame_t* frame) {
 
   const char* user_path = (const char*)frame->rdi;
   int flags = (int)frame->rsi;
-  (void)frame->rdx; // mode currently unused
 
   if(user_path == NULL) {
     frame->rax = (uint64_t)(-EFAULT);
@@ -1082,7 +1089,7 @@ static uint64_t syscall_open_handler(syscall_frame_t* frame) {
   }
 
   file_t* file = NULL;
-  int rc = vfs_open(absolute, flags, &file);
+  int rc = vfs_open_mode(absolute, flags, frame->rdx, &file);
   if(rc < 0) {
     SYSCALL_TRACE("syscall_open: pid=%u path=%s flags=0x%x rc=%d\n",
                   current->pid,
@@ -1744,7 +1751,6 @@ static uint64_t syscall_mkdir_handler(syscall_frame_t* frame) {
   }
 
   const char* user_path = (const char*)frame->rdi;
-  (void)frame->rsi; // mode currently unused
 
   if(user_path == NULL) {
     frame->rax = (uint64_t)(-EFAULT);
@@ -1764,7 +1770,7 @@ static uint64_t syscall_mkdir_handler(syscall_frame_t* frame) {
   int absolute_rc = vfs_walk_path(proc_group(current)->cwd, path, absolute, sizeof(absolute), false);
   if(absolute_rc < 0) { return absolute_rc; }
 
-  int rc = vfs_mkdir(absolute);
+  int rc = vfs_mkdir_mode(absolute, frame->rsi);
   frame->rax = (uint64_t)rc;
   return frame->rax;
 }
@@ -1823,7 +1829,7 @@ static uint64_t syscall_rename_handler(syscall_frame_t* frame) {
   int new_absolute_rc = vfs_walk_path(proc_group(current)->cwd, new_path, new_absolute, sizeof(new_absolute), false);
   if(new_absolute_rc < 0) { return new_absolute_rc; }
 
-  int rc = vfs_rename(old_absolute, new_absolute);
+  int rc = frame->rax == SYS_LINK ? vfs_link(old_absolute, new_absolute) : vfs_rename(old_absolute, new_absolute);
   frame->rax = (uint64_t)rc;
   return frame->rax;
 }
@@ -1888,7 +1894,7 @@ static uint64_t syscall_chmod_handler(syscall_frame_t* frame) {
   int absolute_rc = vfs_walk_path(proc_group(current)->cwd, path, absolute, sizeof(absolute), true);
   if(absolute_rc < 0) { return absolute_rc; }
 
-  int rc = vfs_chmod(absolute, mode);
+  int rc = frame->rax == SYS_CHOWN ? vfs_chown(absolute,frame->rsi,frame->rdx) : vfs_chmod(absolute, mode);
   frame->rax = (uint64_t)rc;
   return frame->rax;
 }

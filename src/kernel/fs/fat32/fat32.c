@@ -359,7 +359,8 @@ static bool fat32_mount_from_partition(block_device_t* device,
     return false;
   }
 
-  if(partition->first_lba == 0 || partition->last_lba <= partition->first_lba) {
+  if((!partition->first_lba && !device->parent) || partition->last_lba >= device->block_count ||
+     partition->last_lba <= partition->first_lba) {
     return false;
   }
 
@@ -2907,7 +2908,8 @@ int fat32_rmdir_adapter(void* fs_ctx, const char* path) {
   return rc;
 }
 
-int fat32_mkdir_adapter(void* fs_ctx, const char* path, bool exclusive) {
+int fat32_mkdir_adapter(void* fs_ctx, const char* path, bool exclusive, mode_t mode) {
+  (void)mode;
   if(fs_ctx == NULL || path == NULL) {
     return -EINVAL;
   }
@@ -3019,6 +3021,16 @@ bool fs_mount_fat32_partition(block_device_t* device,
 
   *out_mount = mount;
   return true;
+}
+
+bool fs_mount_fat32_slice(block_device_t* device, fs_mount_t** out) {
+  if(!device || !device->parent || !device->block_count || device->block_size < 512) { return false; }
+  gpt_entry_t span = {.last_lba = device->block_count-1};
+  uint8_t* sector = kmalloc(device->block_size);
+  if(!sector) { return false; }
+  bool ok = fat32_mount_from_partition(device, &span, sector, out);
+  kfree(sector);
+  return ok;
 }
 
 bool fs_mount_fat32_first(block_device_t* device, fs_mount_t** out_mount) {

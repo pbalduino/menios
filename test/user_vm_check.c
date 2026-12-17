@@ -459,6 +459,40 @@ static int symbolic_links(const char* dir) {
   return ok;
 }
 
+static int ext2_remount(void) {
+  const char* at = "/home/vm-volume";
+  const char* file = "/home/vm-volume/file";
+  const char* other = "/home/vm-volume/other";
+  const char* sym = "/home/vm-volume/sym";
+  const char* disk = "/dev/sata1p2";
+  if(mkdir(at, 0755) || mount(disk, at, "ext2", 0, NULL)) { return 0; }
+  static char data[4096];
+  memset(data, 0x51, sizeof(data));
+  int fd = open(file, O_CREAT | O_RDWR, 0600);
+  int ok = fd >= 0;
+  for(unsigned i = 0; i < 270 && ok; ++i) {
+    data[0] = (char)i;
+    ok = write(fd, data, sizeof(data)) == sizeof(data);
+  }
+  if(fd >= 0) { close(fd); }
+  ok = ok && link(file, other) == 0 && chmod(other, 0640) == 0 && chown(file, 23, 47) == 0 &&
+       symlink("other", sym) == 0 && unlink(file) == 0;
+  if(umount(at)) { return 0; }
+  for(int cycle = 0; cycle < 3; ++cycle) {
+    if(mount(disk, at, "ext2", MS_RDONLY, NULL)) { return 0; }
+    struct stat st;
+    ok = ok && stat(sym, &st) == 0 && st.st_uid == 23 && st.st_gid == 47 &&
+         st.st_nlink == 1 && (st.st_mode & 0777) == 0640 && st.st_size == 270 * sizeof(data);
+    fd = open(sym, O_RDONLY);
+    ok = ok && fd >= 0 && lseek(fd, 269 * sizeof(data), SEEK_SET) == 269 * sizeof(data) &&
+         read(fd, data, sizeof(data)) == sizeof(data) && data[0] == (char)269 && data[4095] == 0x51;
+    if(fd >= 0) { close(fd); }
+    ok = ok && unlink(sym) == -1 && errno == EROFS;
+    if(umount(at)) { return 0; }
+  }
+  return rmdir(at) == 0 && ok;
+}
+
 int user_random_check(const char* mode);
 
 int main(int argc, char** argv) {
@@ -466,6 +500,11 @@ int main(int argc, char** argv) {
     const char* value = getenv("VM_EXEC_TEST");
     return !(strcmp(argv[0], "/bin/vm_check") == 0 && argv[2][0] == '\0' && argv[3] == NULL &&
              value && strcmp(value, "page-end") == 0);
+  }
+  if(argc == 2 && !strcmp(argv[1], "storage")) {
+    check(ext2_remount(), "ext2-mbr-remount");
+    printf("STORAGE_CHECK %s\n", failures ? "FAIL" : "PASS");
+    return !!failures;
   }
   if(argc == 2) { return user_random_check(argv[1]); }
   int online = online_cpu_count();

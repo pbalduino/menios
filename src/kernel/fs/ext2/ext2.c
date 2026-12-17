@@ -97,6 +97,118 @@ static bool read_all(void* ctx,const char* path,void** buf,size_t* size) {
   *buf = data;
   return true;
 }
+static int update_times(const char* path, bool created) {
+  uint32_t now = unix_time_us() / 1000000ull;
+  int rc = ext4_mtime_set(path, now);
+  if(!rc) { rc = ext4_ctime_set(path, now); }
+  if(!rc && created) { rc = ext4_atime_set(path, now); }
+  return rc;
+}
+static bool write_bytes(void* ctx,const char* path,size_t off,const void* buf,size_t n,size_t* written) {
+  struct volume* v = ctx;
+  LOCK_LIBRARY();
+  char name[EXT_PATH]; full_path(v,path,name);
+  ext4_file f;
+  if(ext4_fopen(&f,name,"r+")) { return false; }
+  int rc = 0;
+  // lwext4 cannot seek past EOF. Extend with initialized bytes before writing.
+  static const uint8_t zero[4096];
+  f.fpos = f.fsize;
+  while(!rc && f.fpos < off) {
+    size_t gap = off - f.fpos, done = 0;
+    rc = ext4_fwrite(&f,zero,gap < sizeof(zero) ? gap : sizeof(zero),&done);
+    if(!done) { rc = EIO; }
+  }
+  if(!rc) { f.fpos = off; rc = ext4_fwrite(&f,buf,n,written); }
+  ext4_fclose(&f);
+  return !rc && !update_times(name, false);
+}
+static bool create(void* ctx,const char* path,bool exclusive,mode_t mode) {
+  struct volume* v = ctx;
+  LOCK_LIBRARY();
+  char name[EXT_PATH]; full_path(v,path,name);
+  ext4_file f;
+  int status = ext4_inode_exist(name,EXT4_DE_UNKNOWN);
+  if(status == 0) { return !exclusive && !ext4_inode_exist(name,EXT4_DE_REG_FILE); }
+  if(status != ENOENT || ext4_fopen2(&f,name,O_WRONLY|O_CREAT)) { return false; }
+  int rc = ext4_fclose(&f);
+  if(!rc) { rc = ext4_mode_set(name,mode); }
+  if(!rc) { rc = update_times(name,true); }
+  if(rc) { ext4_fremove(name); }
+  return !rc;
+}
+static bool truncate_file(void* ctx,const char* path) {
+  struct volume* v = ctx;
+  LOCK_LIBRARY();
+  char name[EXT_PATH]; full_path(v,path,name);
+  ext4_file f;
+  return !ext4_fopen2(&f,name,O_WRONLY|O_TRUNC) && !ext4_fclose(&f);
+}
+static int make_dir(void* ctx,const char* path,bool exclusive,mode_t mode) {
+  (void)exclusive;
+  struct volume* v = ctx; LOCK_LIBRARY();
+  char name[EXT_PATH]; full_path(v,path,name);
+  int rc = ext4_dir_mk(name);
+  if(rc) { return -rc; }
+  rc = ext4_mode_set(name, mode);
+  if(!rc) { rc = update_times(name,true); }
+  if(rc) { ext4_dir_rm(name); }
+  return -rc;
+}
+static int remove_dir(void* ctx,const char* path) {
+  struct volume* v = ctx; LOCK_LIBRARY();
+  char name[EXT_PATH]; full_path(v,path,name);
+  ext4_dir dir;
+  int rc = ext4_dir_open(&dir,name);
+  if(rc) { return -rc; }
+  const ext4_direntry* e;
+  while((e = ext4_dir_entry_next(&dir))) {
+    if((e->name_length == 1 && e->name[0] == '.') ||
+       (e->name_length == 2 && !memcmp(e->name,"..",2))) { continue; }
+    rc = ENOTEMPTY;
+    break;
+  }
+  ext4_dir_close(&dir);
+  return rc ? -rc : -ext4_dir_rm(name);
+}
+static int remove_file(void* ctx,const char* path) {
+  struct volume* v = ctx; LOCK_LIBRARY();
+  char name[EXT_PATH]; full_path(v,path,name);
+  return -ext4_fremove(name);
+}
+static int rename_file(void* ctx,const char* old,const char* new_path) {
+  struct volume* v = ctx; LOCK_LIBRARY();
+  char a[EXT_PATH], b[EXT_PATH]; full_path(v,old,a); full_path(v,new_path,b);
+  return -ext4_frename(a,b);
+}
+static int hard_link(void* ctx, const char* old, const char* path) {
+  struct volume* v = ctx; LOCK_LIBRARY();
+  char source[EXT_PATH], destination[EXT_PATH];
+  full_path(v, old, source);
+  full_path(v, path, destination);
+  return -ext4_flink(source, destination);
+}
+static int change_owner(void* ctx, const char* path, uid_t uid, gid_t gid) {
+  struct volume* v = ctx; LOCK_LIBRARY();
+  char name[EXT_PATH];
+  full_path(v, path, name);
+  uint32_t old_uid, old_gid;
+  int rc = ext4_owner_get(name, &old_uid, &old_gid);
+  if(rc) { return -rc; }
+  return -ext4_owner_set(name, uid == (uid_t)-1 ? old_uid : uid, gid == (gid_t)-1 ? old_gid : gid);
+}
+static int change_mode(void* ctx,const char* path,mode_t mode) {
+  struct volume* v = ctx; LOCK_LIBRARY();
+  char name[EXT_PATH]; full_path(v,path,name);
+  return -ext4_mode_set(name,mode);
+}
+static int change_times(void* ctx,const char* path,const struct timespec times[2]) {
+  struct volume* v = ctx; LOCK_LIBRARY();
+  char name[EXT_PATH]; full_path(v,path,name);
+  uint32_t now = unix_time_us() / 1000000ull;
+  int rc = ext4_atime_set(name,times ? times[0].tv_sec : now);
+  return rc ? -rc : -ext4_mtime_set(name,times ? times[1].tv_sec : now);
+}
 static void destroy_locked(void* ctx) {
   struct volume* v = ctx;
   ext4_umount(v->prefix);
@@ -108,11 +220,31 @@ static void destroy(void* ctx) {
   LOCK_LIBRARY();
   destroy_locked(ctx);
 }
+static int make_link(void* ctx,const char* target,const char* path) {
+  struct volume* v = ctx; LOCK_LIBRARY();
+  char name[EXT_PATH]; full_path(v,path,name);
+  struct ext4_inode inode;
+  if(!ext4_raw_inode_fill(name,NULL,&inode)) { return -EEXIST; }
+  return -ext4_fsymlink(target,name);
+}
+static int read_link(void* ctx,const char* path,char* buf,size_t size) {
+  struct volume* v = ctx; LOCK_LIBRARY();
+  char name[EXT_PATH]; full_path(v,path,name);
+  struct ext4_inode inode;
+  int rc = ext4_raw_inode_fill(name,NULL,&inode);
+  if(rc) { return -rc; }
+  if(!S_ISLNK(inode.mode)) { return -EINVAL; }
+  size_t copied = 0;
+  rc = ext4_readlink(name,buf,size,&copied);
+  return rc ? -rc : (int)copied;
+}
 static const vfs_fs_driver_t driver = {
-  .name="ext2", .list=list, .stat=stat_path, .read=read_bytes, .read_all=read_all, .destroy=destroy,
+  .name="ext2", .symlink=make_link, .readlink=read_link, .list=list, .stat=stat_path, .read=read_bytes, .read_all=read_all,
+  .write=write_bytes, .create_file=create, .truncate_file=truncate_file, .mkdir=make_dir,
+  .rmdir=remove_dir, .unlink=remove_file, .rename=rename_file, .chmod=change_mode,
+  .link=hard_link, .chown=change_owner, .utimens=change_times, .destroy=destroy,
 };
 int ext2_mount_at(block_device_t* d,const char* path,unsigned long flags) {
-  if(!(flags & MS_RDONLY)) { return -EROFS; }
   if(!d || !d->parent || d->block_size < 512 || d->block_size > 4096 ||
      (d->block_size & (d->block_size-1)) || d->block_count > UINT64_MAX/d->block_size) { return -ENODEV; }
   struct volume* v = kcalloc(1,sizeof(*v));

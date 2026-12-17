@@ -10,7 +10,8 @@
 #endif
 
 __attribute__((weak))
-int fat32_mkdir_adapter(void* fs_ctx, const char* path, bool exclusive) {
+int fat32_mkdir_adapter(void* fs_ctx, const char* path, bool exclusive, mode_t mode) {
+  (void)mode;
   (void)fs_ctx;
   (void)path;
   (void)exclusive;

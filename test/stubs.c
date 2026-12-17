@@ -945,3 +945,11 @@ struct smp_cpu* smp_cpu_at(size_t index) {
   static struct smp_cpu bsp = {.state = CPU_ONLINE};
   return index == 0 ? &bsp : NULL;
 }
+
+__attribute__((weak)) block_device_t* block_device_lookup(const char* name) { (void)name; return NULL; }
+__attribute__((weak)) int ext2_mount_at(block_device_t* d, const char* path, unsigned long flags) {
+  (void)d; (void)path; (void)flags; return -ENODEV;
+}
+__attribute__((weak)) bool fs_mount_fat32_slice(block_device_t* d, fs_mount_t** out) {
+  (void)d; (void)out; return false;
+}

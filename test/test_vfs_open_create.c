@@ -169,7 +169,8 @@ static bool fake_stat(void* ctx, const char* path, fs_path_info_t* out_info) {
   return true;
 }
 
-static bool fake_create_file(void* ctx, const char* path, bool exclusive) {
+static bool fake_create_file(void* ctx, const char* path, bool exclusive, mode_t mode) {
+  (void)mode;
   (void)ctx;
   fake_file_t* entry = find_entry(path);
   if(entry == NULL) {

@@ -20,7 +20,7 @@
 
 extern int fat32_open_adapter(void* fs_ctx, const char* path, int flags, file_t** out_file);
 extern int fat32_unlink_adapter(void* fs_ctx, const char* path);
-extern int fat32_mkdir_adapter(void* fs_ctx, const char* path, bool exclusive);
+extern int fat32_mkdir_adapter(void* fs_ctx, const char* path, bool exclusive, mode_t mode);
 extern int fat32_rmdir_adapter(void* fs_ctx, const char* path);
 extern int fat32_rename_adapter(void* fs_ctx, const char* old_path, const char* new_path);
 extern int fat32_chmod_impl(void* fs_ctx, const char* path, mode_t mode);
@@ -613,8 +613,11 @@ int vfs_walk_path(const char* base, const char* path, char* out, size_t size, bo
     if(len == -ENOENT || len == -EINVAL) {
       if(*end) {
         fs_path_info_t info;
-        if(!vfs_path_info(out,&info)) { return -ENOENT; }
-        if(!info.is_directory) { return -ENOTDIR; }
+        if(vfs_path_info(out,&info)) {
+          if(!info.is_directory) { return -ENOTDIR; }
+        } else if(!vfs_path_is_directory(out)) {
+          return -ENOENT;
+        }
       }
       p = end;
       continue;
@@ -1144,7 +1147,7 @@ static const file_ops_t vfs_file_ops = {
 static int vfs_open_buffered(const vfs_fs_driver_t* driver,
                              void* fs_ctx,
                              const char* relative_path,
-                             int flags,
+                             int flags, mode_t create_mode,
                              bool read_only,
                              file_t** out_file) {
   bool writable = false;
@@ -1181,7 +1184,7 @@ static int vfs_open_buffered(const vfs_fs_driver_t* driver,
       return -ENOSYS;
     }
     bool exclusive = (flags & O_EXCL) != 0;
-    if(!driver->create_file(fs_ctx, relative_path, exclusive)) {
+    if(!driver->create_file(fs_ctx, relative_path, exclusive, create_mode)) {
       serial_printf("vfs_open: create failed path=%s flags=0x%x\n", relative_path, flags);
       return exclusive ? -EEXIST : -EIO;
     }
@@ -1346,6 +1349,10 @@ static int vfs_open_buffered(const vfs_fs_driver_t* driver,
 }
 
 int vfs_open(const char* path, int flags, file_t** out_file) {
+  return vfs_open_mode(path, flags, 0666, out_file);
+}
+
+int vfs_open_mode(const char* path, int flags, mode_t mode, file_t** out_file) {
   if(path == NULL || out_file == NULL) {
     return -EINVAL;
   }
@@ -1391,7 +1398,7 @@ int vfs_open(const char* path, int flags, file_t** out_file) {
     return -ENOSYS;
   }
 
-  int buffered = vfs_open_buffered(driver, fs_ctx, relative, flags, read_only, out_file);
+  int buffered = vfs_open_buffered(driver, fs_ctx, relative, flags, mode, read_only, out_file);
   if(buffered < 0) {
     serial_printf("vfs_open: buffered failed path=%s relative=%s flags=0x%x rc=%d read_only=%s\n",
                   path,
@@ -1493,6 +1500,10 @@ int vfs_mknod(const char* path, mode_t mode, dev_t dev) {
 }
 
 int vfs_mkdir(const char* path) {
+  return vfs_mkdir_mode(path, 0777);
+}
+
+int vfs_mkdir_mode(const char* path, mode_t mode) {
   if(path == NULL) {
     return -EINVAL;
   }
@@ -1532,15 +1543,15 @@ int vfs_mkdir(const char* path) {
     file_unref(existing);
   }
 
-  return driver->mkdir(fs_ctx, relative, true);
+  return driver->mkdir(fs_ctx, relative, true, mode);
 }
 
-int vfs_rename(const char* old_path, const char* new_path) {
+static int vfs_link_or_rename(const char* old_path, const char* new_path, bool hard_link) {
   if(old_path == NULL || new_path == NULL) {
     return -EINVAL;
   }
 
-  if(strcmp(old_path, new_path) == 0) {
+  if(!hard_link && strcmp(old_path, new_path) == 0) {
     return 0;
   }
 
@@ -1572,11 +1583,30 @@ int vfs_rename(const char* old_path, const char* new_path) {
     return -EROFS;
   }
 
+  if(hard_link) {
+    return old_driver->link ? old_driver->link(old_ctx, old_relative, new_relative) : -EOPNOTSUPP;
+  }
   if(old_driver->rename == NULL) {
     return -ENOSYS;
   }
 
   return old_driver->rename(old_ctx, old_relative, new_relative);
+}
+
+int vfs_rename(const char* old_path, const char* new_path) {
+  return vfs_link_or_rename(old_path, new_path, false);
+}
+
+int vfs_link(const char* old_path, const char* new_path) {
+  return vfs_link_or_rename(old_path, new_path, true);
+}
+
+int vfs_chown(const char* path, uid_t uid, gid_t gid) {
+  vfs_mount_entry_t* pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
+  char relative[VFS_PATH_MAX];
+  if(!vfs_resolve(&pin,path,NULL,NULL,relative,sizeof(relative),NULL)) { return -ENOENT; }
+  if(pin->read_only) { return -EROFS; }
+  return pin->driver->chown ? pin->driver->chown(pin->fs_ctx,relative,uid,gid) : -EOPNOTSUPP;
 }
 
 int vfs_chmod(const char* path, mode_t mode) {
@@ -1728,7 +1758,8 @@ static bool fat32_stat_adapter(void* fs_ctx, const char* path, fs_path_info_t* o
   return false;
 }
 
-static bool fat32_create_file_adapter(void* fs_ctx, const char* path, bool exclusive) {
+static bool fat32_create_file_adapter(void* fs_ctx, const char* path, bool exclusive, mode_t mode) {
+  (void)mode;
   const fs_mount_t* mount = (const fs_mount_t*)fs_ctx;
   if(mount == NULL) {
     return false;
@@ -1826,4 +1857,15 @@ bool vfs_mount_fat32_root(block_device_t* device) {
 
   mounted = true;
   return true;
+}
+
+int vfs_mount_fat32_slice(block_device_t* device, const char* target, unsigned long flags) {
+  fs_mount_t* mount;
+  if(!fs_mount_fat32_slice(device,&mount)) { return -ENODEV; }
+  char source[40];
+  strcpy(source,"/dev/");
+  strcat(source,device->name);
+  int rc = vfs_attach(target,&fat32_driver,mount,source,flags);
+  if(rc) { fs_unmount(mount); }
+  return rc;
 }

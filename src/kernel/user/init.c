@@ -3,6 +3,8 @@
 #include <string.h>
 
 #include <kernel/block_device.h>
+#include <kernel/partition.h>
+#include <kernel/fs/ext2.h>
 #include <kernel/console.h>
 #include <kernel/heap.h>
 #include <kernel/proc.h>
@@ -13,27 +15,26 @@ extern const uint8_t init_elf_start[];
 extern const uint8_t init_elf_end[];
 
 static block_device_t* init_find_root_device(void) {
-  block_device_t* device = block_device_first();
-  while(device != NULL) {
-    if(device->block_size != 0 && strncmp(device->name, "sata", 4) == 0) {
-      return device;
+  block_device_t* boot = NULL;
+  for(block_device_t* disk = block_device_first(); disk; disk = block_device_next(disk)) {
+    if(disk->parent || strncmp(disk->name, "sata", 4)) { continue; }
+    if(!partition_scan(disk)) {
+      serial_printf("init: no valid partition table on %s\n", disk->name);
+      continue;
     }
-    device = block_device_next(device);
+    if(!boot || !strcmp(disk->name, "sata0")) { boot = disk; }
   }
-  return NULL;
+  return boot;
 }
 
 static void init_mount_root(void) {
   block_device_t* device = init_find_root_device();
-  if(device == NULL) {
-    serial_printf("init: no SATA device available for root mount\n");
+  if(!device) {
+    serial_printf("init: no partitioned SATA disk available\n");
     return;
   }
-
-  if(vfs_mount_fat32_root(device)) {
-    serial_printf("init: mounted FAT32 root on '%s'\n", device->name);
-  } else {
-    serial_printf("init: failed to mount FAT32 root on '%s'\n", device->name);
+  if(!vfs_mount_fat32_root(device)) {
+    serial_printf("init: no FAT32 root on %s\n", device->name);
   }
 }
 

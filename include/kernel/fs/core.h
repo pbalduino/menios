@@ -120,6 +120,7 @@ static inline void fs_path_info_to_stat(const fs_path_info_t* info, struct stat*
   }
 }
 
+bool fs_mount_fat32_slice(block_device_t* device, fs_mount_t** out);
 bool fs_mount_fat32_first(block_device_t* device, fs_mount_t** out_mount);
 bool fs_mount_fat32_partition(block_device_t* device, uint32_t partition_index, fs_mount_t** out_mount);
 void fs_unmount(fs_mount_t* mount);

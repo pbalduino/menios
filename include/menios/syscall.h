@@ -109,6 +109,8 @@ extern "C" {
 #define SYS_UMOUNT 147
 #define SYS_SYMLINK 148
 #define SYS_READLINK 149
+#define SYS_LINK 150
+#define SYS_CHOWN 151
 
 #ifdef __cplusplus
 }
