@@ -1385,8 +1385,12 @@ ifeq ($(OS_NAME),linux)
 	mkdir -p $(BUILD_DIR)/tests
 	cc -std=c11 -Ivendor/tinycrypt/include test/hmac_drbg_check.c $(TINYCRYPT_SOURCES) -o $(BUILD_DIR)/tests/hmac_drbg
 	$(BUILD_DIR)/tests/hmac_drbg
+	cc -std=gnu11 -pthread -c test/host_sync.c -o $(BUILD_DIR)/tests/random_host_sync.o
+	cc -std=gnu11 -DMENIOS_HOST_TEST -DMENIOS_NO_DEBUG -Iinclude -ffunction-sections -fdata-sections \
+		-c src/kernel/fs/core/file.c -o $(BUILD_DIR)/tests/random_file.o
 	cc -std=gnu11 -DMENIOS_KERNEL -DMENIOS_HOST_TEST -Iinclude -Ivendor/tinycrypt/include \
-		-ffunction-sections -fdata-sections test/random_kernel_check.c src/kernel/fs/core/poll.c \
+		-ffunction-sections -fdata-sections test/random_kernel_check.c test/random_alloc_check.c src/kernel/fs/core/poll.c \
+		$(BUILD_DIR)/tests/random_file.o $(BUILD_DIR)/tests/random_host_sync.o -pthread \
 		$(TINYCRYPT_SOURCES) -Wl,--gc-sections -o $(BUILD_DIR)/tests/random_kernel
 	$(BUILD_DIR)/tests/random_kernel
 else

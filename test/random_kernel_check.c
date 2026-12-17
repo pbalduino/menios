@@ -1,6 +1,7 @@
 // Exercise kernel readiness and the real poll waiter with controlled scheduling.
 #include "../src/kernel/fs/core/random.c"
 #include "../src/kernel/drivers/random/virtio_rng.c"
+#include "host_sync.h"
 #include <kernel/kernel.h>
 #include <kernel/tsc.h>
 #include <stdio.h>
@@ -12,13 +13,14 @@ static proc_info_t process;
 proc_info_p current = &process;
 static uint8_t second_seed[RANDOM_SEED_BYTES];
 static unsigned wakes;
+static bool interrupt_next_wait, signal_pending;
 void disable_interrupts(void) {}
 void enable_interrupts(void) {}
 uint64_t interrupts_save_disable(void) { return 0; }
 void interrupts_restore(uint64_t flags) { (void)flags; }
 void proc_request_yield(void) {}
 void proc_mark_ready(proc_info_p p) { p->state = PROC_STATE_READY; }
-bool proc_signal_has_unblocked(proc_info_p p) { (void)p; return false; }
+bool proc_signal_has_unblocked(proc_info_p p) { (void)p; return signal_pending; }
 static useconds_t now;
 useconds_t ns_from_boot(void) { return now; }
 int workqueue_submit(workqueue_class_t cls, workqueue_handler_t task, void* ctx) {
@@ -27,7 +29,13 @@ int workqueue_submit(workqueue_class_t cls, workqueue_handler_t task, void* ctx)
   return 0;
 }
 void poll_test_cycle(void) {
-  CHECK(current->state == PROC_STATE_WAITING && ready_event.subscriptions && wakes++ == 0);
+  CHECK(current->state == PROC_STATE_WAITING && ready_event.subscriptions);
+  if(interrupt_next_wait) {
+    interrupt_next_wait = false;
+    signal_pending = true;
+    return;
+  }
+  CHECK(wakes++ == 0);
   CHECK(random_seed(second_seed, random_generation()));
 }
 
@@ -90,6 +98,77 @@ static void check_partial_seed(uint64_t* guid, file_t* file) {
   check_bytes(output, "02c0623f099d1f4c28eb3152c366a8a439edf7184e985f674ab8e1cba8a98012");
 }
 
+// Release two readers and a reseeder together. Their outputs, including the
+// next read after all three finish, must agree with one serial execution.
+struct reader {
+  file_t* file;
+  uint8_t output[32];
+};
+static void* gate_mutex;
+static void* gate_cond;
+static unsigned arrivals;
+
+static void start_together(void) {
+  host_lock(gate_mutex);
+  ++arrivals;
+  host_broadcast(gate_cond);
+  while(arrivals < 3) { host_wait(gate_cond, gate_mutex); }
+  host_unlock(gate_mutex);
+}
+
+static void* read_once(void* arg) {
+  struct reader* r = arg;
+  start_together();
+  CHECK(random_read(r->file, r->output, sizeof(r->output)) == sizeof(r->output));
+  return NULL;
+}
+
+static bool matches_serial(struct tc_hmac_prng_struct state, const struct reader readers[2],
+                           const uint8_t* reseed, unsigned position, const uint8_t next[32]) {
+  uint8_t expected[3][32];
+  for(unsigned i = 0; i < 3; ++i) {
+    if(i == position) {
+      CHECK(tc_hmac_prng_reseed(&state, reseed, RANDOM_SEED_BYTES, NULL, 0) == TC_CRYPTO_SUCCESS);
+    }
+    CHECK(tc_hmac_prng_generate(expected[i], sizeof(expected[i]), &state) == TC_CRYPTO_SUCCESS);
+  }
+  for(unsigned first = 0; first < 2; ++first) {
+    if(!memcmp(expected[0], readers[first].output, 32) &&
+       !memcmp(expected[1], readers[1-first].output, 32) && !memcmp(expected[2], next, 32)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static void check_concurrent_reseed(file_t* file) {
+  gate_mutex = host_mutex_create();
+  gate_cond = host_cond_create();
+  for(unsigned round = 0; round < 32; ++round) {
+    struct tc_hmac_prng_struct initial = generator;
+    uint8_t reseed[RANDOM_SEED_BYTES], next[32];
+    memset(reseed, round, sizeof(reseed));
+    struct reader readers[2] = {{.file=file}, {.file=file}};
+    arrivals = 0;
+    void* a = host_start(read_once, &readers[0]);
+    void* b = host_start(read_once, &readers[1]);
+    uint64_t epoch = random_generation();
+    start_together();
+    CHECK(random_seed(reseed, epoch));
+    host_join(a);
+    host_join(b);
+    CHECK(random_read(file, next, sizeof(next)) == sizeof(next));
+    CHECK(matches_serial(initial, readers, reseed, 0, next) ||
+          matches_serial(initial, readers, reseed, 1, next) ||
+          matches_serial(initial, readers, reseed, 2, next));
+  }
+  host_cond_destroy(gate_cond);
+  host_mutex_destroy(gate_mutex);
+}
+
+void check_random_allocations(void);
+void check_interrupted_random_allocation(void);
+
 int main(void) {
   uint8_t first_seed[RANDOM_SEED_BYTES], output[32];
   uint64_t guid[2] = {1, 2};
@@ -121,8 +200,16 @@ int main(void) {
     check_bytes(output, after_reseed[run]);
   }
   check_partial_seed(guid, &file);
+  check_concurrent_reseed(&file);
+  check_random_allocations();
+  CHECK(!open_files && !ready_event.subscriptions);
+  ++guid[0];
+  interrupt_next_wait = true;
+  check_interrupted_random_allocation();
+  CHECK(signal_pending && !interrupt_next_wait && !ready_event.subscriptions);
+  signal_pending = false;
   random_bind_generation(NULL);
   CHECK(!random_seed(first_seed, random_generation()) && !random_poll(&file));
-  puts("PASS kernel reseed vectors, exhaustion wakeup and stale DMA discard");
+  puts("PASS kernel reseed vectors, concurrent reads and reseed, allocation cleanup, exhaustion wakeup and stale DMA discard");
   return 0;
 }

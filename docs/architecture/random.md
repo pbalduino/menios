@@ -72,7 +72,15 @@ Device readiness is available through `poll`, `select` and `epoll`.
 `make test-random` checks the HMAC_DRBG implementation against a published
 known-answer vector. Host tests exercise the kernel's final permitted read,
 waiter wakeup, two independent reseed vectors, periodic driver delivery and
-a generation change midway through a DMA buffer.
+a generation change midway through a DMA buffer. In each of 32 rounds, two
+host threads read while a third reseeds. The two outputs and a subsequent read
+must match one of the six possible serial orders.
+
+The allocation tests inject failures at the device handle, file object and
+user-read buffer. They exercise both devices and the descriptor-free syscall,
+check `ENOMEM`, retry, close the files and count live allocations. A separate
+blocking call interrupted before seeding must release its buffer and remove
+its poll subscription.
 
 `make check-random` boots guests with immediate, absent and delayed entropy.
 It also restores one seeded disk and RAM snapshot into two guests with distinct
