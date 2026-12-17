@@ -509,7 +509,7 @@ void compositor_render(struct compositor *comp) {
 - ⏳ Socket API (#341 - future)
 
 ### External Libraries to Port
-1. **Pixman** (0.42.x)
+1. **Pixman** (0.46.4, released 2025-07-20)
    - ~50,000 lines of C
    - SIMD optimizations (SSE2, SSSE3, AVX2)
    - No external dependencies
