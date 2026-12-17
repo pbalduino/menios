@@ -36,6 +36,9 @@ typedef struct fs_path_info_t {
   uint32_t block_size;
   uint64_t inode;
   uint64_t size;
+  uid_t    uid;
+  gid_t    gid;
+  nlink_t  nlink;
   bool     has_mode;
   mode_t   mode;
   bool     has_rdev;
@@ -74,7 +77,7 @@ static inline void fs_path_info_to_stat(const fs_path_info_t* info, struct stat*
     }
     out_stat->st_mode = mode | perms;
   }
-  out_stat->st_nlink = 1;
+  out_stat->st_nlink = info->nlink ? info->nlink : 1;
   out_stat->st_size = (off_t)info->size;
   out_stat->st_blksize = (blksize_t)(info->block_size ? info->block_size : 512);
   if(out_stat->st_blksize == 0) {
@@ -88,8 +91,8 @@ static inline void fs_path_info_to_stat(const fs_path_info_t* info, struct stat*
   } else {
     out_stat->st_rdev = 0;
   }
-  out_stat->st_uid = 0;
-  out_stat->st_gid = 0;
+  out_stat->st_uid = info->uid;
+  out_stat->st_gid = info->gid;
   if(info->has_times) {
     out_stat->st_atime = (time_t)info->atime.tv_sec;
     out_stat->st_mtime = (time_t)info->mtime.tv_sec;

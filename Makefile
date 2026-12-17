@@ -80,7 +80,15 @@ LWIP_INCLUDES = -Ilib/lwip/src/include -Isrc/kernel/net/lwip
 
 TINYCRYPT_SOURCES := $(wildcard vendor/tinycrypt/source/*.c)
 
-KERNEL_SRC = $(TINYCRYPT_SOURCES) src/kernel/fs/core/random.c src/kernel/drivers/random/virtio_rng.c $(LWIP_SOURCES) \
+EXT2_SOURCES := $(wildcard vendor/lwext4/src/*.c)
+EXT2_FLAGS = -Ivendor/lwext4/include \
+    -DCONFIG_HAVE_OWN_OFLAGS=0 -DCONFIG_USE_DEFAULT_CFG=1 -DCONFIG_EXT_FEATURE_SET_LVL=2 -DCONFIG_JOURNALING_ENABLE=0 \
+    -DCONFIG_XATTR_ENABLE=0 -DCONFIG_EXTENTS_ENABLE=0 -DCONFIG_DEBUG_PRINTF=0 -DCONFIG_DEBUG_ASSERT=0 \
+    -DCONFIG_USE_USER_MALLOC=1 -Dext4_user_malloc=kmalloc -Dext4_user_calloc=kcalloc \
+    -Dext4_user_realloc=krealloc -Dext4_user_free=kfree -include kernel/heap.h
+$(EXT2_SOURCES:.c=.o) src/kernel/fs/ext2/ext2.o: override CFLAGS += $(EXT2_FLAGS)
+
+KERNEL_SRC = src/libc/qsort.c src/kernel/fs/ext2/ext2.c $(EXT2_SOURCES) $(TINYCRYPT_SOURCES) src/kernel/fs/core/random.c src/kernel/drivers/random/virtio_rng.c $(LWIP_SOURCES) \
 	src/kernel/fs/core/poll.c \
 	src/kernel/fs/core/epoll.c \
 	src/kernel/acpi/acpi.c \
@@ -299,7 +307,7 @@ USERLIBC_SOURCES = user/libc/mount.c user/libc/getrandom.c \
 	user/libc/threads.c \
 	$(PTHREAD_SOURCES) \
 	user/libc/init.c \
-	user/libc/stdlib.c \
+	user/libc/stdlib.c src/libc/qsort.c \
 	user/libc/stdio.c \
 	user/libc/input.c \
 	user/libc/environ.c \
@@ -1042,7 +1050,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-random test-vm-region test-ahci-dma test-scheduler test-percpu test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl
+	$(MAKE) test-ext2 test-random test-vm-region test-ahci-dma test-scheduler test-percpu test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -1644,6 +1652,21 @@ ifeq ($(OS_NAME),linux)
 	$(BUILD_DIR)/test/test_exception_log
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-exception-log"
+endif
+
+.PHONY: test-ext2
+test-ext2:
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test/ext2-root
+	printf ext2test > $(BUILD_DIR)/test/ext2-root/sample
+	truncate -s 4M $(BUILD_DIR)/test/ext2-ro.img
+	mke2fs -q -F -t ext2 -b 1024 -I 128 -d $(BUILD_DIR)/test/ext2-root $(BUILD_DIR)/test/ext2-ro.img
+	gcc -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		$(EXT2_FLAGS) test/test_ext2_volume.c src/kernel/fs/ext2/ext2.c $(EXT2_SOURCES) test/unity.c \
+		-o $(BUILD_DIR)/test/test_ext2_volume
+	$(BUILD_DIR)/test/test_ext2_volume $(BUILD_DIR)/test/ext2-ro.img
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-ext2"
 endif
 
 .PHONY: test-block-cache
