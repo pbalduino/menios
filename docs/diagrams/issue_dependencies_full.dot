@@ -136,7 +136,7 @@ digraph Issues {
     issue138 [label="#138  closed\nImplement /dev/console and\nterminal device interfaces", fillcolor="#d7eddf"];
     issue139 [label="#139  open\nImplement a kernel CSPRNG with\ngetrandom() and random devices", fillcolor="#fff0c5"];
     issue140 [label="#140  closed\nImplement /dev/kbd0 and /dev/fb0\nhardware device interfaces", fillcolor="#d7eddf"];
-    issue141 [label="#141  open\nImplement /dev/sda and block\ndevice interfaces for storage", fillcolor="#fff0c5"];
+    issue141 [label="#141  open\nExpose SATA disks and partitions\nas block devices in devfs", fillcolor="#fff0c5"];
     issue142 [label="#142  open\nImplement /dev/ttyS0 serial device\ninterface", fillcolor="#fff0c5"];
     issue143 [label="#143  open\nImplement PS/2 mouse driver and\ninput support", fillcolor="#fff0c5"];
     issue144 [label="#144  open\nImplement USB mouse support\nthrough HID class driver", fillcolor="#fff0c5"];
