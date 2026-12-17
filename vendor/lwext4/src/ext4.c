@@ -49,6 +49,7 @@
 #include <ext4_inode.h>
 #include <ext4_super.h>
 #include <ext4_block_group.h>
+#include <ext4_bitmap.h>
 #include <ext4_dir_idx.h>
 #include <ext4_xattr.h>
 #include <ext4_journal.h>
@@ -1477,7 +1478,7 @@ int ext4_cache_flush(const char *path)
 	return ret;
 }
 
-int ext4_fremove(const char *path)
+int ext4_fremove_held(const char *path, uint32_t held_inode)
 {
 	ext4_file f;
 	uint32_t parent_inode;
@@ -1485,7 +1486,7 @@ int ext4_fremove(const char *path)
 	uint32_t name_off;
 	bool is_goal;
 	int r;
-	int len;
+	int len, child_rc, parent_rc;
 	struct ext4_inode_ref child;
 	struct ext4_inode_ref parent;
 	struct ext4_mountpoint *mp = ext4_get_mount(path);
@@ -1534,8 +1535,8 @@ int ext4_fremove(const char *path)
 		return EISDIR;
 	}
 
-	/*Link count will be zero, the inode should be freed. */
-	if (ext4_inode_get_links_cnt(child.inode) == 1) {
+	/* Truncate the last link immediately only when no description holds it. */
+	if (child.index != held_inode && ext4_inode_get_links_cnt(child.inode) == 1) {
 		ext4_block_cache_write_back(mp->fs.bdev, 1);
 		r = ext4_trunc_inode(mp, child.index, 0);
 		ext4_block_cache_write_back(mp->fs.bdev, 0);
@@ -1558,26 +1559,120 @@ int ext4_fremove(const char *path)
 	if (r != EOK)
 		goto Finish;
 
-	/*Link count is zero, the inode should be freed. */
+	/* Mark an unlinked inode before either immediate or deferred reclamation. */
 	if (!ext4_inode_get_links_cnt(child.inode)) {
 		ext4_inode_set_del_time(child.inode, -1L);
 
-		r = ext4_fs_free_inode(&child);
+		child.dirty = true;
+		if (child.index != held_inode)
+			r = ext4_fs_free_inode(&child);
 		if (r != EOK)
 			goto Finish;
 	}
 
 Finish:
-	ext4_fs_put_inode_ref(&child);
-	ext4_fs_put_inode_ref(&parent);
+	child_rc = ext4_fs_put_inode_ref(&child);
+	parent_rc = ext4_fs_put_inode_ref(&parent);
+	if (!r)
+		r = child_rc ? child_rc : parent_rc;
 
-	if (r != EOK)
+	if (r != EOK) {
+		if (child_rc || parent_rc)
+			mp->fs.needs_check = true;
 		ext4_trans_abort(mp);
-	else
+	} else
 		ext4_trans_stop(mp);
 
 	EXT4_MP_UNLOCK(mp);
 	return r;
+}
+
+int ext4_fremove(const char *path)
+{
+	return ext4_fremove_held(path, 0);
+}
+
+/* A held, removed regular file retains its allocation bitmap bit, zero links,
+ * and the same deletion-time marker used by fremove. No directory alias is
+ * created. Only the final open description or mount-time recovery may reap it. */
+int ext4_reap_unlinked(ext4_file *file)
+{
+	struct ext4_fs *fs = &file->mp->fs;
+	if (fs->read_only)
+		return EROFS;
+	struct ext4_inode_ref ref;
+	int rc = ext4_fs_get_inode_ref(fs, file->inode, &ref);
+	if (rc) {
+		fs->needs_check = true;
+		return rc;
+	}
+	if (!ext4_inode_get_links_cnt(ref.inode) &&
+	    ext4_inode_get_del_time(ref.inode) == UINT32_MAX &&
+	    ext4_inode_is_type(&fs->sb, ref.inode, EXT4_INODE_MODE_FILE)) {
+		rc = ext4_trunc_inode(file->mp, file->inode, 0);
+		if (!rc)
+			rc = ext4_fs_free_inode(&ref);
+	}
+	int put = ext4_fs_put_inode_ref(&ref);
+	if (rc || put)
+		fs->needs_check = true;
+	return rc ? rc : put;
+}
+
+int ext4_recover_unlinked(const char *mount_point)
+{
+	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
+	if (!mp || mp->fs.read_only)
+		return mp ? EROFS : ENOENT;
+	struct ext4_fs *fs = &mp->fs;
+	struct ext4_sblock *sb = &fs->sb;
+	const uint32_t total = ext4_get32(sb, inodes_count);
+	const uint32_t per_group = ext4_get32(sb, inodes_per_group);
+	const uint32_t first = ext4_get32(sb, first_inode);
+	int rc = EOK;
+	for (uint64_t base = 0; base < total && !rc; base += per_group) {
+		struct ext4_block_group_ref group;
+		rc = ext4_fs_get_block_group_ref(fs, base / per_group, &group);
+		if (rc)
+			break;
+		struct ext4_block bitmap;
+		ext4_fsblk_t addr = ext4_bg_get_inode_bitmap(group.block_group, sb);
+		rc = ext4_trans_block_get(fs->bdev, &bitmap, addr);
+		int put = ext4_fs_put_block_group_ref(&group);
+		if (rc)
+			break;
+		rc = put;
+		for (uint32_t bit = 0; !rc && bit < per_group && base + bit < total; ++bit) {
+			uint32_t ino = base + bit + 1;
+			if (ino < first || ino < 11 || !ext4_bmap_is_bit_set(bitmap.data, bit))
+				continue;
+			ext4_file f = {.mp = mp, .inode = ino};
+			rc = ext4_reap_unlinked(&f);
+		}
+		put = ext4_block_set(fs->bdev, &bitmap);
+		if (!rc)
+			rc = put;
+	}
+	/* The superblock free-space totals are normally written at unmount.
+	 * Rebuild them after reaping; data blocks can belong to other groups. */
+	uint64_t blocks = 0, inodes = 0;
+	for (uint32_t i = 0; !rc && i < ext4_block_group_cnt(sb); ++i) {
+		struct ext4_block_group_ref group;
+		rc = ext4_fs_get_block_group_ref(fs, i, &group);
+		if (rc)
+			break;
+		blocks += ext4_bg_get_free_blocks_count(group.block_group, sb);
+		inodes += ext4_bg_get_free_inodes_count(group.block_group, sb);
+		rc = ext4_fs_put_block_group_ref(&group);
+	}
+	if (!rc) {
+		ext4_sb_set_free_blocks_cnt(sb, blocks);
+		ext4_set32(sb, free_inodes_count, (uint32_t)inodes);
+		rc = ext4_sb_write(fs->bdev, sb);
+	}
+	if (rc)
+		fs->needs_check = true;
+	return rc;
 }
 
 int ext4_fopen(ext4_file *file, const char *path, const char *flags)
@@ -1743,6 +1838,12 @@ int ext4_fread(ext4_file *file, void *buf, size_t size, size_t *rcnt)
 
 	/*Sync file size*/
 	file->fsize = ext4_inode_get_size(sb, ref.inode);
+
+	if (file->fpos >= file->fsize) {
+		r = ext4_fs_put_inode_ref(&ref);
+		EXT4_MP_UNLOCK(file->mp);
+		return r;
+	}
 
 	block_size = ext4_sb_get_block_size(sb);
 	size = ((uint64_t)size > (file->fsize - file->fpos))
@@ -2164,12 +2265,25 @@ static int ext4_trans_put_inode_ref(struct ext4_mountpoint *mp,
 }
 
 
+static int ext4_finode_get_locked(ext4_file *file, struct ext4_inode *inode)
+{
+	struct ext4_mountpoint *mp = file->mp;
+	struct ext4_inode_ref ref;
+	int rc = ext4_fs_get_inode_ref(&mp->fs, file->inode, &ref);
+	if (!rc) {
+		size_t bytes = ext4_get16(&mp->fs.sb, inode_size);
+		memset(inode, 0, sizeof(*inode));
+		memcpy(inode, ref.inode, bytes < sizeof(*inode) ? bytes : sizeof(*inode));
+		rc = ext4_fs_put_inode_ref(&ref);
+	}
+	return rc;
+}
+
 int ext4_raw_inode_fill(const char *path, uint32_t *ret_ino,
 			struct ext4_inode *inode)
 {
 	int r;
 	ext4_file f;
-	struct ext4_inode_ref inode_ref;
 	struct ext4_mountpoint *mp = ext4_get_mount(path);
 
 	if (!mp)
@@ -2183,23 +2297,45 @@ int ext4_raw_inode_fill(const char *path, uint32_t *ret_ino,
 		return r;
 	}
 
-	/*Load parent*/
-	r = ext4_fs_get_inode_ref(&mp->fs, f.inode, &inode_ref);
-	if (r != EOK) {
-		EXT4_MP_UNLOCK(mp);
-		return r;
-	}
-
 	if (ret_ino)
 		*ret_ino = f.inode;
-
-	size_t inode_size = ext4_get16(&mp->fs.sb, inode_size);
-	memset(inode, 0, sizeof(*inode));
-	memcpy(inode, inode_ref.inode, inode_size < sizeof(*inode) ? inode_size : sizeof(*inode));
-	ext4_fs_put_inode_ref(&inode_ref);
+	r = ext4_finode_get_locked(&f, inode);
 	EXT4_MP_UNLOCK(mp);
-
 	return r;
+}
+
+int ext4_finode_get(ext4_file *file, struct ext4_inode *inode)
+{
+	EXT4_MP_LOCK(file->mp);
+	int rc = ext4_finode_get_locked(file, inode);
+	EXT4_MP_UNLOCK(file->mp);
+	return rc;
+}
+
+int ext4_finode_set(ext4_file *file, const uint32_t *mode,
+		    const uint32_t *atime, const uint32_t *mtime, uint32_t ctime)
+{
+	struct ext4_mountpoint *mp = file->mp;
+	if (mp->fs.read_only)
+		return EROFS;
+	struct ext4_inode_ref ref;
+	EXT4_MP_LOCK(mp);
+	int rc = ext4_fs_get_inode_ref(&mp->fs, file->inode, &ref);
+	if (!rc) {
+		if (mode) {
+			uint32_t old = ext4_inode_get_mode(&mp->fs.sb, ref.inode);
+			ext4_inode_set_mode(&mp->fs.sb, ref.inode, (old & ~07777u) | (*mode & 07777u));
+		}
+		if (atime)
+			ext4_inode_set_access_time(ref.inode, *atime);
+		if (mtime)
+			ext4_inode_set_modif_time(ref.inode, *mtime);
+		ext4_inode_set_change_inode_time(ref.inode, ctime);
+		ref.dirty = true;
+		rc = ext4_fs_put_inode_ref(&ref);
+	}
+	EXT4_MP_UNLOCK(mp);
+	return rc;
 }
 
 int ext4_inode_exist(const char *path, int type)

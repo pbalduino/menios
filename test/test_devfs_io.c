@@ -15,7 +15,7 @@ static proc_info_t proc;
 static cpu_state_t cpu;
 static unsigned root_opens;
 
-static int root_open(void* context, const char* path, int flags, file_t** out_file) {
+static int root_open(void* context, const char* path, int flags, mode_t create_mode, file_t** out_file) {
   (void)context;
   (void)path;
   (void)flags;

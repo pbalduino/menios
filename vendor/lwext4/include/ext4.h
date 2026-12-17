@@ -280,6 +280,16 @@ int ext4_cache_flush(const char *path);
  * @return  Standard error code (EISDIR if @p path is a directory). */
 int ext4_fremove(const char *path);
 
+/* meniOS open-inode operations. The caller serializes the open-description
+ * registry with unlink and final close. Recovery runs before publishing a
+ * writable mount, when no open descriptions exist. */
+int ext4_fremove_held(const char *path, uint32_t held_inode);
+int ext4_reap_unlinked(ext4_file *file);
+int ext4_recover_unlinked(const char *mount_point);
+int ext4_finode_get(ext4_file *file, struct ext4_inode *inode);
+int ext4_finode_set(ext4_file *file, const uint32_t *mode,
+                    const uint32_t *atime, const uint32_t *mtime, uint32_t ctime);
+
 /**@brief   Create a hardlink for a file.
  *
  * @param   path Path to file.

@@ -717,7 +717,7 @@ bool __attribute__((weak)) fs_file_write_all(const fs_mount_t* mount,
   return false;
 }
 
-int __attribute__((weak)) fat32_open_adapter(void* fs_ctx, const char* path, int flags, file_t** out_file) {
+int __attribute__((weak)) fat32_open_adapter(void* fs_ctx, const char* path, int flags, mode_t create_mode, file_t** out_file) {
   (void)fs_ctx;
   (void)path;
   (void)flags;

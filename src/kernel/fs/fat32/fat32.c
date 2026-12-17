@@ -3808,7 +3808,7 @@ static const file_ops_t fat32_stream_file_ops = {
   .utimens = fat32_stream_utimens,
 };
 
-int fat32_open_adapter(void* fs_ctx, const char* path, int flags, file_t** out_file) {
+int fat32_open_adapter(void* fs_ctx, const char* path, int flags, mode_t create_mode, file_t** out_file) {
   if(out_file == NULL) {
     return -EINVAL;
   }

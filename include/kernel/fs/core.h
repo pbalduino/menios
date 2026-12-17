@@ -38,6 +38,7 @@ typedef struct fs_path_info_t {
   uint64_t size;
   uid_t    uid;
   gid_t    gid;
+  bool     has_nlink;
   nlink_t  nlink;
   bool     has_mode;
   mode_t   mode;
@@ -77,7 +78,7 @@ static inline void fs_path_info_to_stat(const fs_path_info_t* info, struct stat*
     }
     out_stat->st_mode = mode | perms;
   }
-  out_stat->st_nlink = info->nlink ? info->nlink : 1;
+  out_stat->st_nlink = info->has_nlink ? info->nlink : 1;
   out_stat->st_size = (off_t)info->size;
   out_stat->st_blksize = (blksize_t)(info->block_size ? info->block_size : 512);
   if(out_stat->st_blksize == 0) {

@@ -445,6 +445,8 @@ digraph Issues {
     issue466 [label="#466  open\nPort SQLite to meniOS userland", fillcolor="#fff0c5"];
     issue467 [label="#467  open\nAdd tar and gzip archive support\nto userland", fillcolor="#fff0c5"];
     issue468 [label="#468  closed\nImplement symlink() and readlink()\nwith symlink-aware path resolution", fillcolor="#d7eddf"];
+    issue469 [label="#469  closed\nKeep open ext2 inodes alive after\nunlink and recover orphaned files", fillcolor="#d7eddf"];
+    issue470 [label="#470  open\nImplement fsync() and propagate\ndelayed filesystem writeback errors", fillcolor="#fff0c5"];
 
     issue6 -> issue99;
     issue12 -> issue101;
@@ -727,6 +729,7 @@ digraph Issues {
     issue227 -> issue228;
     issue227 -> issue229;
     issue227 -> issue468 [label="ext2 persistence"];
+    issue227 -> issue469;
     issue228 -> issue229;
     issue230 -> issue228;
     issue231 -> issue228;
@@ -954,4 +957,5 @@ digraph Issues {
     issue466 -> issue260;
     issue467 -> issue299;
     issue468 -> issue229;
+    issue470 -> issue466 [label="durable writes"];
 }

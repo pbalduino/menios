@@ -404,7 +404,7 @@ void test_fat32_fchmod_updates_read_only(void) {
   };
 
   file_t* file = NULL;
-  int rc = fat32_open_adapter(&mount, "/LongFileName123.txt", O_RDONLY, &file);
+  int rc = fat32_open_adapter(&mount, "/LongFileName123.txt", O_RDONLY, 0, &file);
   TEST_ASSERT_EQUAL_INT(0, rc);
   TEST_ASSERT_NOT_NULL(file);
 
@@ -439,7 +439,7 @@ void test_fat32_futimens_updates_timestamps(void) {
   };
 
   file_t* file = NULL;
-  int rc = fat32_open_adapter(&mount, "/LongFileName123.txt", O_RDONLY, &file);
+  int rc = fat32_open_adapter(&mount, "/LongFileName123.txt", O_RDONLY, 0, &file);
   TEST_ASSERT_EQUAL_INT(0, rc);
   TEST_ASSERT_NOT_NULL(file);
 

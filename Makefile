@@ -1597,11 +1597,20 @@ ifeq ($(OS_NAME),linux)
 	@mkdir -p $(BUILD_DIR)/test/ext2-root
 	printf ext2test > $(BUILD_DIR)/test/ext2-root/sample
 	truncate -s 4M $(BUILD_DIR)/test/ext2-ro.img
-	mke2fs -q -F -t ext2 -b 1024 -I 128 -d $(BUILD_DIR)/test/ext2-root $(BUILD_DIR)/test/ext2-ro.img
+	mke2fs -q -F -t ext2 -b 1024 -g 1024 -I 128 -d $(BUILD_DIR)/test/ext2-root $(BUILD_DIR)/test/ext2-ro.img
 	gcc -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
 		$(EXT2_FLAGS) test/test_ext2_volume.c src/kernel/fs/ext2/ext2.c $(EXT2_SOURCES) test/unity.c \
 		-o $(BUILD_DIR)/test/test_ext2_volume
 	$(BUILD_DIR)/test/test_ext2_volume $(BUILD_DIR)/test/ext2-ro.img
+	cp $(BUILD_DIR)/test/ext2-ro.img $(BUILD_DIR)/test/ext2-crash.img
+	$(BUILD_DIR)/test/test_ext2_volume $(BUILD_DIR)/test/ext2-crash.img crash
+	$(BUILD_DIR)/test/test_ext2_volume $(BUILD_DIR)/test/ext2-crash.img recover
+	e2fsck -fn $(BUILD_DIR)/test/ext2-crash.img
+	@for field in 'Free blocks' 'Free inodes'; do \
+		before=$$(dumpe2fs -h $(BUILD_DIR)/test/ext2-ro.img 2>/dev/null | grep "^$$field:"); \
+		after=$$(dumpe2fs -h $(BUILD_DIR)/test/ext2-crash.img 2>/dev/null | grep "^$$field:"); \
+		test -n "$$before" && test "$$before" = "$$after" || exit 1; \
+	done
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-ext2"
 endif

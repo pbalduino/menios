@@ -77,7 +77,7 @@ static bool stub_read_all(void* ctx, const char* path, void** out_buffer, size_t
   return false;
 }
 
-static int stub_open(void* ctx, const char* path, int flags, file_t** out_file) {
+static int stub_open(void* ctx, const char* path, int flags, mode_t create_mode, file_t** out_file) {
   (void)ctx;
   (void)flags;
   (void)out_file;

@@ -280,7 +280,7 @@ static bool devfs_lookup_device(const char* path, char_device_t** out_device) {
   return true;
 }
 
-static int devfs_open(void* fs_ctx, const char* path, int flags, file_t** out_file) {
+static int devfs_open(void* fs_ctx, const char* path, int flags, mode_t create_mode, file_t** out_file) {
   (void)fs_ctx;
   if(path == NULL || out_file == NULL) {
     return -EINVAL;

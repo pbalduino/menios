@@ -19,6 +19,7 @@ struct volume {
   struct ext4_blockdev_iface io;
   block_device_t* disk;
   char prefix[40];
+  struct open_file* open_files;
 };
 // lwext4 resolves every path through a shared mountpoint array.
 static kmutex_t library_lock;
@@ -38,6 +39,14 @@ static void full_path(struct volume* v, const char* relative, char out[EXT_PATH]
   strcpy(out,v->prefix);
   strcat(out,relative + (*relative == '/'));
 }
+static void inode_info(struct volume* v, uint32_t number, struct ext4_inode* inode, fs_path_info_t* info) {
+  *info = (fs_path_info_t){.has_mode=true, .mode=inode->mode, .inode=number,
+    .uid=ext4_inode_get_uid(inode), .gid=ext4_inode_get_gid(inode),
+    .has_nlink=true, .nlink=ext4_inode_get_links_cnt(inode), .is_directory=S_ISDIR(inode->mode), .block_size=v->bd.lg_bsize,
+    .size=inode->size_lo, .has_times=true, .atime={inode->access_time,0},
+    .mtime={inode->modification_time,0}, .ctime={inode->change_inode_time,0}};
+  if(S_ISREG(inode->mode)) { info->size |= (uint64_t)inode->size_hi << 32; }
+}
 static bool stat_path(void* ctx, const char* path, fs_path_info_t* info) {
   struct volume* v = ctx;
   LOCK_LIBRARY();
@@ -46,12 +55,7 @@ static bool stat_path(void* ctx, const char* path, fs_path_info_t* info) {
   struct ext4_inode inode;
   uint32_t number;
   if(ext4_raw_inode_fill(name,&number,&inode)) { return false; }
-  *info = (fs_path_info_t){.has_mode=true, .mode=inode.mode, .inode=number,
-    .uid=ext4_inode_get_uid(&inode), .gid=ext4_inode_get_gid(&inode),
-    .nlink=ext4_inode_get_links_cnt(&inode), .is_directory=S_ISDIR(inode.mode), .block_size=v->bd.lg_bsize,
-    .size=inode.size_lo, .has_times=true, .atime={inode.access_time,0},
-    .mtime={inode.modification_time,0}, .ctime={inode.change_inode_time,0}};
-  if(S_ISREG(inode.mode)) { info->size |= (uint64_t)inode.size_hi << 32; }
+  inode_info(v, number, &inode, info);
   return true;
 }
 static bool list(void* ctx, const char* path, vfs_dir_iter_t iter, void* arg) {
@@ -104,46 +108,181 @@ static int update_times(const char* path, bool created) {
   if(!rc && created) { rc = ext4_atime_set(path, now); }
   return rc;
 }
-static bool write_bytes(void* ctx,const char* path,size_t off,const void* buf,size_t n,size_t* written) {
-  struct volume* v = ctx;
-  LOCK_LIBRARY();
-  char name[EXT_PATH]; full_path(v,path,name);
-  ext4_file f;
-  if(ext4_fopen(&f,name,"r+")) { return false; }
-  int rc = 0;
-  // lwext4 cannot seek past EOF. Extend with initialized bytes before writing.
-  static const uint8_t zero[4096];
-  f.fpos = f.fsize;
-  while(!rc && f.fpos < off) {
-    size_t gap = off - f.fpos, done = 0;
-    rc = ext4_fwrite(&f,zero,gap < sizeof(zero) ? gap : sizeof(zero),&done);
-    if(!done) { rc = EIO; }
+struct open_file {
+  ext4_file handle;
+  struct volume* volume;
+  struct open_file* next;
+  bool unlinked;
+};
+
+static struct open_file* find_open(struct volume* volume, uint32_t inode) {
+  for(struct open_file* f = volume->open_files; f; f = f->next) {
+    if(f->handle.inode == inode) { return f; }
   }
-  if(!rc) { f.fpos = off; rc = ext4_fwrite(&f,buf,n,written); }
-  ext4_fclose(&f);
-  return !rc && !update_times(name, false);
+  return NULL;
 }
-static bool create(void* ctx,const char* path,bool exclusive,mode_t mode) {
+
+static int handle_info(struct open_file* f, fs_path_info_t* info) {
+  struct ext4_inode inode;
+  int rc = ext4_finode_get(&f->handle, &inode);
+  if(!rc) { inode_info(f->volume, f->handle.inode, &inode, info); }
+  return -rc;
+}
+
+static int64_t read_at_locked(ext4_file* handle, void* data, size_t length) {
+  size_t done = 0;
+  int rc = ext4_fread(handle, data, length, &done);
+  return rc && !done ? -(int64_t)rc : (int64_t)done;
+}
+
+static int64_t handle_read(file_t* file, void* data, size_t length) {
+  struct open_file* f = file->private_data;
+  LOCK_LIBRARY();
+  return read_at_locked(&f->handle, data, length);
+}
+
+static int64_t handle_read_at(file_t* file, void* data, size_t length, size_t offset) {
+  struct open_file* f = file->private_data;
+  LOCK_LIBRARY();
+  ext4_file view = f->handle;
+  view.fpos = offset;
+  return read_at_locked(&view, data, length);
+}
+
+static int64_t handle_write(file_t* file, const void* data, size_t length) {
+  if(!length) { return 0; }
+  struct open_file* f = file->private_data;
+  LOCK_LIBRARY();
+  fs_path_info_t info;
+  int rc = handle_info(f, &info);
+  if(rc) { return rc; }
+  ext4_file view = f->handle;
+  uint64_t offset = (view.flags & O_APPEND) ? info.size : view.fpos;
+  if(offset > INT64_MAX || length > INT64_MAX-offset) { return -EFBIG; }
+
+  // lwext4 appends at EOF. Initialize a gap before placing user data beyond it.
+  static const uint8_t zeros[4096];
+  view.fpos = info.size;
+  while(view.fpos < offset) {
+    uint64_t gap = offset - view.fpos;
+    size_t done = 0;
+    rc = ext4_fwrite(&view, zeros, gap < sizeof(zeros) ? gap : sizeof(zeros), &done);
+    if(rc || !done) { return rc ? -rc : -EIO; }
+  }
+  view.fpos = offset;
+  size_t done = 0;
+  rc = ext4_fwrite(&view, data, length, &done);
+  if(done) {
+    f->handle.fpos = view.fpos;
+    uint32_t now = unix_time_us() / 1000000ull;
+    int meta = ext4_finode_set(&view, NULL, NULL, &now, now);
+    if(meta) { return -meta; }
+  }
+  return done ? (int64_t)done : -(int64_t)rc;
+}
+
+static int64_t handle_seek(file_t* file, int64_t delta, int whence) {
+  struct open_file* f = file->private_data;
+  LOCK_LIBRARY();
+  int64_t base = 0;
+  if(whence == SEEK_END) {
+    fs_path_info_t info;
+    int rc = handle_info(f, &info);
+    if(rc) { return rc; }
+    if(info.size > INT64_MAX) { return -EOVERFLOW; }
+    base = (int64_t)info.size;
+  } else if(whence == SEEK_CUR) {
+    base = (int64_t)f->handle.fpos;
+  } else if(whence != SEEK_SET) { return -EINVAL; }
+  int64_t result;
+  if(__builtin_add_overflow(base, delta, &result)) { return -EOVERFLOW; }
+  if(result < 0) { return -EINVAL; }
+  f->handle.fpos = result;
+  return result;
+}
+
+static int handle_stat(file_t* file, struct stat* result) {
+  LOCK_LIBRARY();
+  fs_path_info_t info;
+  int rc = handle_info(file->private_data, &info);
+  if(!rc) { fs_path_info_to_stat(&info, result); }
+  return rc;
+}
+
+static int handle_chmod(file_t* file, mode_t mode) {
+  struct open_file* f = file->private_data;
+  LOCK_LIBRARY();
+  uint32_t bits = mode;
+  return -ext4_finode_set(&f->handle, &bits, NULL, NULL, unix_time_us() / 1000000ull);
+}
+
+static int handle_utimens(file_t* file, const struct timespec times[2]) {
+  struct open_file* f = file->private_data;
+  LOCK_LIBRARY();
+  uint32_t now = unix_time_us() / 1000000ull;
+  uint32_t atime = times ? times[0].tv_sec : now;
+  uint32_t mtime = times ? times[1].tv_sec : now;
+  return -ext4_finode_set(&f->handle, NULL, &atime, &mtime, now);
+}
+
+static int handle_close(file_t* file) {
+  struct open_file* f = file->private_data;
+  if(!f) { return 0; }
+  LOCK_LIBRARY();
+  struct open_file** entry = &f->volume->open_files;
+  while(*entry != f) { entry = &(*entry)->next; }
+  *entry = f->next;
+  int rc = 0;
+  if(f->unlinked && !find_open(f->volume, f->handle.inode)) { rc = ext4_reap_unlinked(&f->handle); }
+  ext4_fclose(&f->handle);
+  kfree(f);
+  return -rc;
+}
+
+static const file_ops_t regular_ops = {
+  .read = handle_read, .read_at = handle_read_at, .write = handle_write,
+  .seek = handle_seek, .stat = handle_stat, .chmod = handle_chmod,
+  .utimens = handle_utimens, .close = handle_close,
+};
+
+static int open_regular(void* ctx, const char* path, int flags, mode_t mode, file_t** out) {
   struct volume* v = ctx;
   LOCK_LIBRARY();
-  char name[EXT_PATH]; full_path(v,path,name);
-  ext4_file f;
-  int status = ext4_inode_exist(name,EXT4_DE_UNKNOWN);
-  if(status == 0) { return !exclusive && !ext4_inode_exist(name,EXT4_DE_REG_FILE); }
-  if(status != ENOENT || ext4_fopen2(&f,name,O_WRONLY|O_CREAT)) { return false; }
-  int rc = ext4_fclose(&f);
-  if(!rc) { rc = ext4_mode_set(name,mode); }
-  if(!rc) { rc = update_times(name,true); }
-  if(rc) { ext4_fremove(name); }
-  return !rc;
+  char name[EXT_PATH];
+  full_path(v, path, name);
+  struct ext4_inode inode;
+  int status = ext4_raw_inode_fill(name, NULL, &inode);
+  if(status && (status != ENOENT || !(flags & O_CREAT))) { return -status; }
+  if(!status && (flags & O_CREAT) && (flags & O_EXCL)) { return -EEXIST; }
+  if(!status && S_ISDIR(inode.mode)) { return -EISDIR; }
+  if(flags & O_DIRECTORY) { return -ENOTDIR; }
+  if(!status && !S_ISREG(inode.mode)) { return -EINVAL; }
+  int access = flags & O_ACCMODE;
+  if(access == O_ACCMODE || ((flags & O_EXCL) && !(flags & O_CREAT))) { return -EINVAL; }
+  struct open_file* f = kcalloc(1, sizeof(*f));
+  if(!f) { return -ENOMEM; }
+  uint32_t rights = access == O_RDONLY ? FILE_MODE_READ : FILE_MODE_WRITE;
+  if(access == O_RDWR) { rights |= FILE_MODE_READ; }
+  file_t* file = file_create(&regular_ops, NULL, rights);
+  if(!file) { kfree(f); return -ENOMEM; }
+  int rc = ext4_fopen2(&f->handle, name, flags);
+  if(!rc && status == ENOENT) {
+    uint32_t now = unix_time_us() / 1000000ull, bits = mode;
+    rc = ext4_finode_set(&f->handle, &bits, &now, &now, now);
+    if(rc) {
+      ext4_fclose(&f->handle);
+      ext4_fremove(name);
+    }
+  }
+  if(rc) { kfree(f); file_unref(file); return -rc; }
+  file->private_data = f;
+  f->volume = v;
+  f->next = v->open_files;
+  v->open_files = f;
+  *out = file;
+  return 0;
 }
-static bool truncate_file(void* ctx,const char* path) {
-  struct volume* v = ctx;
-  LOCK_LIBRARY();
-  char name[EXT_PATH]; full_path(v,path,name);
-  ext4_file f;
-  return !ext4_fopen2(&f,name,O_WRONLY|O_TRUNC) && !ext4_fclose(&f);
-}
+
 static int make_dir(void* ctx,const char* path,bool exclusive,mode_t mode) {
   (void)exclusive;
   struct volume* v = ctx; LOCK_LIBRARY();
@@ -174,7 +313,18 @@ static int remove_dir(void* ctx,const char* path) {
 static int remove_file(void* ctx,const char* path) {
   struct volume* v = ctx; LOCK_LIBRARY();
   char name[EXT_PATH]; full_path(v,path,name);
-  return -ext4_fremove(name);
+  uint32_t ino;
+  struct ext4_inode inode;
+  int rc = ext4_raw_inode_fill(name, &ino, &inode);
+  if(rc) { return -rc; }
+  bool defer = inode.links_count == 1 && find_open(v, ino);
+  rc = ext4_fremove_held(name, defer ? ino : 0);
+  if(defer) {
+    for(struct open_file* f = v->open_files; f; f = f->next) {
+      if(f->handle.inode == ino) { f->unlinked = true; }
+    }
+  }
+  return -rc;
 }
 static int rename_file(void* ctx,const char* old,const char* new_path) {
   struct volume* v = ctx; LOCK_LIBRARY();
@@ -240,7 +390,7 @@ static int read_link(void* ctx,const char* path,char* buf,size_t size) {
 }
 static const vfs_fs_driver_t driver = {
   .name="ext2", .symlink=make_link, .readlink=read_link, .list=list, .stat=stat_path, .read=read_bytes, .read_all=read_all,
-  .write=write_bytes, .create_file=create, .truncate_file=truncate_file, .mkdir=make_dir,
+  .open=open_regular, .mkdir=make_dir,
   .rmdir=remove_dir, .unlink=remove_file, .rename=rename_file, .chmod=change_mode,
   .link=hard_link, .chown=change_owner, .utimens=change_times, .destroy=destroy,
 };
@@ -256,9 +406,11 @@ int ext2_mount_at(block_device_t* d,const char* path,unsigned long flags) {
   // Probe before mounting. lwext4 can otherwise accept a journaled volume or
   // silently downgrade a requested writable mount to read-only.
   uint8_t* sector = v->io.ph_bbuf;
+  bool recover = false;
   int probe = -EIO;
   if(block_device_read(d, 1024 / d->block_size, sector, 1)) {
     const struct ext4_sblock* sb = (const void*)(sector + 1024 % d->block_size);
+    recover = !(flags & MS_RDONLY) && sb->state != EXT4_SUPERBLOCK_STATE_VALID_FS;
     probe = 0;
     if(sb->magic != EXT4_SUPERBLOCK_MAGIC || (sb->features_compatible & EXT4_FCOM_HAS_JOURNAL)) {
       probe = -ENODEV;
@@ -277,7 +429,8 @@ int ext2_mount_at(block_device_t* d,const char* path,unsigned long flags) {
     rc = ext4_mount(d->name,v->prefix,!!(flags & MS_RDONLY));
     if(!rc) {
       char source[40]; vprintk(source,"/dev/%s",d->name);
-      int result = vfs_attach(path,&driver,v,source,flags);
+      int result = recover ? -ext4_recover_unlinked(v->prefix) : 0;
+      if(!result) { result = vfs_attach(path,&driver,v,source,flags); }
       if(result) { destroy_locked(v); }
       return result;
     }

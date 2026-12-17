@@ -16,7 +16,11 @@ The VFS selects the longest matching mount path at a component boundary. Lookups
 
 Regular files support reads, writes, truncation and zero-filled gaps. The driver persists directory entries, symbolic and hard links, mode, owner, group and timestamps. `stat` reports the target inode and `lstat` reports the final link. The pathname walker resolves relative targets against the containing directory and returns `ELOOP` after 40 links. FAT32 continues to use synthetic ownership. Process credentials and multiuser permission enforcement are separate roadmap items.
 
-The ext2 build disables journaling, extents and extended attributes. Journaled volumes are rejected during probing. Keep ext2 backups and use host e2fsprogs for offline checks following an unclean shutdown. Writable VFS streams currently retain a pathname. Applications that need to continue writing through a descriptor after its last name is removed require inode-backed open handles.
+An open ext2 regular file holds a mount reference and an inode number. Each independent open has its own offset. Descriptors shared by `dup` or `fork` share the same offset. Reads, writes, positional reads and descriptor metadata operations use that inode throughout the file description’s lifetime. Removing the final name sets the link count to zero. Existing descriptions still access the data, and creating a new file at that name allocates a separate inode. The last description’s close callback releases the unlinked inode and its blocks.
+
+The ext2 build disables journaling, extents and extended attributes. Journaled volumes are rejected during probing. A writable mount after an unclean shutdown scans the allocated inode bitmap for regular files with zero links and the driver’s deletion-time marker. It reclaims these files and rebuilds the superblock free-space totals from the block-group descriptors. Read-only mounts perform no recovery writes. This scan adds work to unclean writable mounts in proportion to the volume’s inode count. Use host e2fsprogs for broader consistency checks, especially when power fails during a metadata update.
+
+Userspace durability across the VFS, filesystem cache and block device is tracked in [#470](https://github.com/pbalduino/menios/issues/470). This includes `fsync(fd)` and reporting delayed writeback errors to the process.
 
 ## FAT32 driver
 
@@ -116,6 +120,6 @@ the VFS, invoke the appropriate driver callbacks, convert results to
 ## Regression checks
 
 - `make test-block-cache` exercises partition-table validation and bounded I/O.
-- `make test-ext2` mounts and reads an e2fsprogs volume 16 times. Each unmount must release every tracked allocation, and the read-only mount must issue zero device writes.
+- `make test-ext2` mounts and reads an e2fsprogs volume 16 times. Each unmount must release every tracked allocation, and the read-only mount must issue zero device writes. Writable tests cover independent opens, name reuse, offsets, descriptor metadata and final reclamation. A separate host process exits with two unlinked files open. The next writable mount must preserve a replacement file, recover the original free block and inode counts, and pass offline `e2fsck -fn`.
 - `python3 scripts/qemu_vm_validation.py` checks VFS mounts and tmpfs links. On the ext2 image it also checks boot files, symbolic links and the installed executables.
-- `python3 scripts/qemu_vm_validation.py --storage` attaches a second disk with an MBR and a 1 KiB-block ext2 filesystem. It exercises double-indirect I/O, links, metadata and three read-only remounts, then runs offline `e2fsck -fn` on the guest-written partition.
+- `python3 scripts/qemu_vm_validation.py --storage` attaches a second disk with an MBR and a 1 KiB-block ext2 filesystem. It exercises unlinked descriptors across `dup` and `fork`, name reuse, double-indirect I/O, links, metadata and three read-only remounts, then runs offline `e2fsck -fn` on the guest-written partition.

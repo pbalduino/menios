@@ -481,6 +481,37 @@ static int installed_programs(void) {
   return ok && count > 0;
 }
 
+static int ext2_unlinked_fds(void) {
+  const char* path = "/home/vm-volume/unlinked";
+  int original = open(path, O_CREAT | O_EXCL | O_RDWR, 0600);
+  if(original < 0) { return 0; }
+  int independent = open(path, O_RDONLY);
+  int duplicate = dup(original);
+  struct stat before, st;
+  int ok = independent >= 0 && duplicate >= 0 && fstat(original, &before) == 0 &&
+           write(original, "a", 1) == 1 && unlink(path) == 0 &&
+           stat(path, &st) == -1 && errno == ENOENT &&
+           fstat(original, &st) == 0 && st.st_nlink == 0;
+  int replacement = open(path, O_CREAT | O_EXCL | O_RDWR, 0600);
+  ok = ok && replacement >= 0 && write(replacement, "new", 3) == 3 &&
+       fstat(replacement, &st) == 0 && st.st_ino != before.st_ino;
+  if(ok) {
+    pid_t child = fork();
+    if(child == 0) { _exit(write(duplicate, "b", 1) == 1 ? 0 : 1); }
+    ok = wait_code(child, 0) && lseek(original, 0, SEEK_CUR) == 2;
+  }
+  close(original);
+  char data[3];
+  ok = ok && write(duplicate, "c", 1) == 1 && read(independent, data, 3) == 3 &&
+       !memcmp(data, "abc", 3) && fstat(independent, &st) == 0 && st.st_nlink == 0 &&
+       lseek(replacement, 0, SEEK_SET) == 0 && read(replacement, data, 3) == 3 &&
+       !memcmp(data, "new", 3);
+  if(independent >= 0) { close(independent); }
+  if(duplicate >= 0) { close(duplicate); }
+  if(replacement >= 0) { close(replacement); }
+  return unlink(path) == 0 && ok;
+}
+
 static int ext2_remount(void) {
   const char* at = "/home/vm-volume";
   const char* file = "/home/vm-volume/file";
@@ -488,6 +519,7 @@ static int ext2_remount(void) {
   const char* sym = "/home/vm-volume/sym";
   const char* disk = "/dev/sata1p2";
   if(mkdir(at, 0755) || mount(disk, at, "ext2", 0, NULL)) { return 0; }
+  if(!ext2_unlinked_fds()) { return 0; }
   static char data[4096];
   memset(data, 0x51, sizeof(data));
   int fd = open(file, O_CREAT | O_RDWR, 0600);

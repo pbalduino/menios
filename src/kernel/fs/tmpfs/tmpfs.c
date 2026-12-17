@@ -759,7 +759,7 @@ static int tmpfs_mknod(void* fs_ctx, const char* path, mode_t mode, dev_t dev) {
   return 0;
 }
 
-static int tmpfs_open(void* fs_ctx, const char* path, int flags, file_t** out_file) {
+static int tmpfs_open(void* fs_ctx, const char* path, int flags, mode_t create_mode, file_t** out_file) {
   tmpfs_ctx_t* ctx = (tmpfs_ctx_t*)fs_ctx;
   if(path == NULL || out_file == NULL) {
     return -EINVAL;

@@ -28,7 +28,7 @@ typedef struct vfs_fs_driver_t {
   bool (*create_file)(void* fs_ctx, const char* path, bool exclusive, mode_t mode);
   bool (*truncate_file)(void* fs_ctx, const char* path);
   bool (*stat)(void* fs_ctx, const char* path, fs_path_info_t* out_info);
-  int (*open)(void* fs_ctx, const char* path, int flags, file_t** out_file);
+  int (*open)(void* fs_ctx, const char* path, int flags, mode_t create_mode, file_t** out_file);
   int (*unlink)(void* fs_ctx, const char* path);
   int (*mkdir)(void* fs_ctx, const char* path, bool exclusive, mode_t mode);
   int (*rmdir)(void* fs_ctx, const char* path);

@@ -18,7 +18,7 @@
 #include <kernel/mutex.h>
 #include <kernel/serial.h>
 
-extern int fat32_open_adapter(void* fs_ctx, const char* path, int flags, file_t** out_file);
+extern int fat32_open_adapter(void* fs_ctx, const char* path, int flags, mode_t create_mode, file_t** out_file);
 extern int fat32_unlink_adapter(void* fs_ctx, const char* path);
 extern int fat32_mkdir_adapter(void* fs_ctx, const char* path, bool exclusive, mode_t mode);
 extern int fat32_rmdir_adapter(void* fs_ctx, const char* path);
@@ -1374,7 +1374,7 @@ int vfs_open_mode(const char* path, int flags, mode_t mode, file_t** out_file) {
   if(read_only && (flags & (O_ACCMODE | O_TRUNC | O_CREAT)) &&
      (!driver->name || strcmp(driver->name, "devfs"))) { return -EROFS; }
   if(driver->open) {
-    int rc = driver->open(fs_ctx, relative, flags, out_file);
+    int rc = driver->open(fs_ctx, relative, flags, mode, out_file);
     if(rc != -ENOSYS) {
       if(rc < 0) {
         serial_printf("vfs_open: driver open failed path=%s relative=%s flags=0x%x rc=%d read_only=%s\n",

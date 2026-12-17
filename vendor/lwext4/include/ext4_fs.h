@@ -55,6 +55,7 @@ extern "C" {
 
 struct ext4_fs {
 	bool read_only;
+	bool needs_check; /* Preserve dirty state after a failed inode cleanup. */
 
 	struct ext4_blockdev *bdev;
 	struct ext4_sblock sb;

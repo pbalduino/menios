@@ -265,7 +265,7 @@ static const file_ops_t procfs_file_ops = {
   .utimens = NULL,
 };
 
-static int procfs_open(void* fs_ctx, const char* path, int flags, file_t** out_file) {
+static int procfs_open(void* fs_ctx, const char* path, int flags, mode_t create_mode, file_t** out_file) {
   (void)fs_ctx;
   if(out_file == NULL) {
     return -EINVAL;
