@@ -1,5 +1,5 @@
 digraph Issues {
-    graph [label="Project issue map | 2026-12-16", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
+    graph [label="Project issue map | 2026-12-17", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
     node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, color="#475569"];
     edge [color="#475569", arrowsize=0.65];
     graph [layout=sfdp, overlap=prism, pack=true, sep="+12", K=2, start=42];
@@ -149,7 +149,7 @@ digraph Issues {
     issue151 [label="#151  closed\nImplement tmpfs/ramfs in-memory\nfilesystem for /tmp", fillcolor="#d7eddf"];
     issue152 [label="#152  closed\nImplement devfs device filesystem\nfor /dev hierarchy", fillcolor="#d7eddf"];
     issue153 [label="#153  closed\nImplement procfs process\ninformation filesystem for /proc", fillcolor="#d7eddf"];
-    issue154 [label="#154  open\nImplement ext2 filesystem support\n(read-only initially)", fillcolor="#fff0c5"];
+    issue154 [label="#154  closed\nImplement ext2 filesystem support\n(read-only initially)", fillcolor="#d7eddf"];
     issue155 [label="#155  closed\nAdd scripting support to mosh\nshell (if/while/for/functions)", fillcolor="#d7eddf"];
     issue156 [label="#156  closed\nAdd command history to mosh shell\n(up/down arrows)", fillcolor="#d7eddf"];
     issue157 [label="#157  closed\nAdd tab completion to mosh shell", fillcolor="#d7eddf"];
@@ -222,11 +222,11 @@ digraph Issues {
     issue224 [label="#224  closed\nImplement unset built-in command\nfor mosh shell", fillcolor="#d7eddf"];
     issue225 [label="#225  open\nImplement cron job scheduling\nsystem", fillcolor="#fff0c5"];
     issue226 [label="#226  closed\nImplement RTC and time management\nsyscalls", fillcolor="#d7eddf"];
-    issue227 [label="#227  open\nImplement ext2 filesystem support", fillcolor="#fff0c5"];
-    issue228 [label="#228  open\nMount FAT32 boot drive as /boot\nand ext2 as root /", fillcolor="#fff0c5"];
-    issue229 [label="#229  open\nMigrate /bin utilities from FAT32\nto ext2 partition", fillcolor="#fff0c5"];
-    issue230 [label="#230  open\nImplement GPT and MBR partition\ntable parsing", fillcolor="#fff0c5"];
-    issue231 [label="#231  open\nImplement mount and umount\nsyscalls", fillcolor="#fff0c5"];
+    issue227 [label="#227  closed\nImplement ext2 filesystem support", fillcolor="#d7eddf"];
+    issue228 [label="#228  closed\nMount FAT32 boot drive as /boot\nand ext2 as root /", fillcolor="#d7eddf"];
+    issue229 [label="#229  closed\nMigrate /bin utilities from FAT32\nto ext2 partition", fillcolor="#d7eddf"];
+    issue230 [label="#230  closed\nImplement GPT and MBR partition\ntable parsing", fillcolor="#d7eddf"];
+    issue231 [label="#231  closed\nImplement mount and umount\nsyscalls", fillcolor="#d7eddf"];
     issue232 [label="#232  closed\nImplement chmod and chown syscalls\nfor file permissions", fillcolor="#d7eddf"];
     issue233 [label="#233  closed\nbug:\ntest_while_loops_until_counter_limit\ncauses infinite loop", fillcolor="#d7eddf"];
     issue234 [label="#234  open\nPort grep utility to meniOS", fillcolor="#fff0c5"];
@@ -399,7 +399,7 @@ digraph Issues {
     issue417 [label="#417  closed\nBug: ls /tmp shows mount points\n(/dev, /proc, /tmp) instead of its\ncontents", fillcolor="#d7eddf"];
     issue418 [label="#418  closed\nImplement MSR-backed LAPIC\noperations for x2APIC systems", fillcolor="#d7eddf"];
     issue420 [label="#420  closed\nImplement partition table parsing\n(GPT and MBR)", fillcolor="#d7eddf"];
-    issue421 [label="#421  open\nImplement VFS mount point support", fillcolor="#fff0c5"];
+    issue421 [label="#421  closed\nImplement VFS mount point support", fillcolor="#d7eddf"];
     issue423 [label="#423  closed\nImplement brk/sbrk compatibility\nshim over mmap", fillcolor="#d7eddf"];
     issue425 [label="#425  closed\nBug: ready queue updates are not\natomic", fillcolor="#d7eddf"];
     issue426 [label="#426  closed\nBug: process PID table is not\npopulated", fillcolor="#d7eddf"];
@@ -444,7 +444,7 @@ digraph Issues {
     issue465 [label="#465  closed\nSecurity audit: ring-0 escalation\nvia sigreturn, kernel R/W via\nread/write, framebuffer frames\nfreed to PMM", fillcolor="#d7eddf"];
     issue466 [label="#466  open\nPort SQLite to meniOS userland", fillcolor="#fff0c5"];
     issue467 [label="#467  open\nAdd tar and gzip archive support\nto userland", fillcolor="#fff0c5"];
-    issue468 [label="#468  open\nImplement symlink() and readlink()\nwith symlink-aware path resolution", fillcolor="#fff0c5"];
+    issue468 [label="#468  closed\nImplement symlink() and readlink()\nwith symlink-aware path resolution", fillcolor="#d7eddf"];
 
     issue6 -> issue99;
     issue12 -> issue101;

@@ -166,6 +166,8 @@ interactive job-control checks.
 
 ## Mounted filesystems
 
-Run `cat /proc/mounts` to see the active volumes and options. The default image stores programs in `/bin` on ext2 and boot files in `/boot` on FAT32. The shell searches `/bin:/usr/bin`. Use `readlink /bin/sh` to see the relative target `mosh`.
+Run `mount` or `cat /proc/mounts` to see the active volumes and options. The default image stores programs in `/bin` on ext2 and boot files in `/boot` on FAT32. The shell searches `/bin:/usr/bin`. Use `readlink /bin/sh` to see the relative target `mosh`.
 
 `ln -s TARGET LINK` creates a symbolic link on ext2 or tmpfs. `ln TARGET LINK` creates a hard link on the same ext2 volume. A read-only mount rejects either operation.
+
+To mount a spare ext2 volume read-only at an existing directory, run `mount -r -t ext2 /dev/sata1p2 /mnt`. Use `umount /mnt` after closing files and leaving the directory.
