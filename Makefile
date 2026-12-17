@@ -359,8 +359,8 @@ ifeq ($(OS_NAME),linux)
 USERLAND_DEPS := sdk doom $(USER_ELF) $(USER_PROGRAM_ELFS)
 BUILD_DEPS := userland $(OBJS)
 else
-USERLAND_DEPS :=
-BUILD_DEPS :=
+USERLAND_DEPS := docker
+BUILD_DEPS := docker
 endif
 
 -include $(OBJS:.o=.d)
@@ -504,11 +504,14 @@ docker:
 ifeq ($(OS_NAME),linux)
 	@echo Skipping Docker
 else
-ifeq ($(shell docker images $(DOCKER_IMAGE) -q), )
-	$(DOCKER) build --platform linux/amd64 -t $(DOCKER_IMAGE) .
-else
-	@echo "The Docker image for meniOS already exists"
-endif
+	@if $(DOCKER) image inspect "$(DOCKER_IMAGE)" >/dev/null 2>&1 && \
+	    $(DOCKER) run --rm --platform linux/amd64 "$(DOCKER_IMAGE)" sh -ec \
+	      'for tool in mke2fs debugfs e2fsck dumpe2fs; do command -v "$$tool" >/dev/null || exit 1; done'; then \
+		echo "Using $(DOCKER_IMAGE) with e2fsprogs"; \
+	else \
+		echo "Building $(DOCKER_IMAGE) with the required filesystem tools"; \
+		$(DOCKER) build --platform linux/amd64 -t "$(DOCKER_IMAGE)" .; \
+	fi
 endif
 
 .PHONY: console
@@ -1592,7 +1595,7 @@ else
 endif
 
 .PHONY: test-ext2
-test-ext2:
+test-ext2: docker
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(BUILD_DIR)/test/ext2-root
 	printf ext2test > $(BUILD_DIR)/test/ext2-root/sample

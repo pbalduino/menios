@@ -1,0 +1,9 @@
+build/
+*.hdd
+*.iso
+**/*.o
+**/*.d
+**/*.gcda
+**/*.gcno
+*.log
+com1.log*
