@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import time
 from qemu_network_image import network_image
-from qemu_root_image import edit
+from qemu_root_image import edit, root_slice
 
 
 def main():
@@ -43,7 +43,8 @@ def main():
                 if re.search(r'User page fault|Page fault caught|General protection|panic|System halted', text, re.I):
                     raise AssertionError('Guest exception; see serial.log')
                 if re.search(r'^ISO_BOOT_OK$', text, re.M):
-                    assert 'init: mounted FAT32 root' in text
+                    root_type = 'ext2' if root_slice(image) else 'FAT32'
+                    assert f'init: mounted {root_type} root' in text
                     assert '[mosh] main entry' in text
                     print('PASS ISO configuration/kernel, AHCI root mount, Mosh and external command', flush=True)
                     return

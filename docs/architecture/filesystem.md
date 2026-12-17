@@ -53,7 +53,7 @@ userspace programs to query file properties via the POSIX stat() family.
 - `fs_path_info_to_stat()` — helper to convert `fs_path_info` to POSIX
   `struct stat` format for userspace consumption.
 
-**VFS Integration** (`include/kernel/vfs.h:21`, `src/kernel/fs/vfs.c:203`):
+**VFS Integration** (`include/kernel/fs/vfs/vfs.h`, `src/kernel/fs/vfs/vfs.c`):
 - `vfs_path_info()` — query function to retrieve metadata for a given path.
   Resolves the path through the VFS namespace and delegates to the appropriate
   filesystem driver.
@@ -62,12 +62,10 @@ userspace programs to query file properties via the POSIX stat() family.
 - Metadata caching — when opening files, the VFS caches `fs_path_info` data for
   efficient repeated queries via `fstat()` without re-parsing directory entries.
 
-**Syscall Interface** (`include/menios/syscall.h:40`,
-`src/kernel/syscall/syscall.c:933`):
-- `SYS_STAT` (89) — retrieve metadata by path, following symbolic links
-- `SYS_LSTAT` (90) — retrieve metadata by path, without following symlinks
-  (currently identical to `SYS_STAT` since symlinks are not yet implemented)
-- `SYS_FSTAT` (91) — retrieve metadata for an open file descriptor
+**Syscall Interface** (`include/menios/syscall.h`, `src/kernel/syscall/syscall.c`):
+- `SYS_STAT` (99) — retrieve metadata by path, following symbolic links
+- `SYS_LSTAT` (101) — retrieve metadata for the final directory entry, including a symbolic link
+- `SYS_FSTAT` (100) — retrieve metadata for an open file descriptor
 
 All three syscalls validate inputs, resolve paths or file descriptors through
 the VFS, invoke the appropriate driver callbacks, convert results to

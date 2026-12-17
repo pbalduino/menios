@@ -505,8 +505,7 @@ ifeq ($(OS_NAME),linux)
 	@echo Skipping Docker
 else
 ifeq ($(shell docker images $(DOCKER_IMAGE) -q), )
-	docker rmi -f $(DOCKER_IMAGE) && \
-	docker build --platform linux/amd64 -t $(DOCKER_IMAGE) .
+	$(DOCKER) build --platform linux/amd64 -t $(DOCKER_IMAGE) .
 else
 	@echo "The Docker image for meniOS already exists"
 endif
