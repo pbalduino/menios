@@ -134,7 +134,17 @@ def main():
                         begin, end = f"listing-{label}-begin", f"listing-{label}-end"
                         line(f"/bin/echo {begin} > /dev/ttyS0")
                         wait_for(lambda t: f"\n{begin}\n" in t[start:], label + " begin")
-                        line(f"ls {path} > /dev/ttyS0")
+                        command = f"ls {path} > /dev/ttyS0"
+                        line(command)
+                        # The keyboard debug stream shares ttyS0 with ls. Wait for the
+                        # next prompt before injecting another command into its output.
+                        marker = "[mosh] segment raw=" + command + "\n"
+                        def finished(text):
+                            _, seen, after = text[start:].partition(marker)
+                            return seen and re.search(r"mosh:[^>\n]*>", after)
+                        completed = wait_for(finished, label + " ls completion")
+                        if "exited with code" in completed[start:].partition(marker)[2]:
+                            raise AssertionError(f"{command} failed")
                         line(f"/bin/echo {end} > /dev/ttyS0")
                         text = wait_for(lambda t: f"\n{end}\n" in t[start:], label + " end")
                         block = text[start:].split(f"\n{begin}\n", 1)[1].split(f"\n{end}\n", 1)[0]
