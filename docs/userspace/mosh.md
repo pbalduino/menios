@@ -94,7 +94,7 @@ Redirection and pipelines are not implemented for parent-shell built-ins
 such as `cd` or `pwd`. `echo` falls back to the external utility when it sees
 redirection or a pipe; `/bin/echo` selects that utility explicitly.
 
-Files under `/home` on the persistent FAT32 disk survive reboot of that disk.
+Files under `/home` on the default ext2 root survive reboot of that disk.
 `/tmp` is volatile, and `make build` creates a fresh disk image.
 
 ## Background and stopped jobs

@@ -57,7 +57,7 @@ Services needed for any compiler to function properly.
 | Thread-safe libc | #110-111 | ⛳ TODO | For multithreaded compilation |
 | Fast Syscalls | #221 | ✅ DONE | syscall/sysret with proper 64-bit return values (#274 fixed) |
 
-> **Update (v0.1.x)**: FAT32 now supports overwriting and creating short-name files (used for `/bin` updates). Long filenames, directory creation, and more advanced cluster management remain on the backlog (#189).
+> The original toolchain milestones below used FAT32. Current builds install native tools into `/bin` on the case-sensitive ext2 root. [Image layout](../architecture/filesystem.md)
 
 **Timeline Estimate:** 3-4 months
 

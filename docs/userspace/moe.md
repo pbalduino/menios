@@ -50,12 +50,13 @@ verification or rename leaves the unsaved buffer available. If replacement
 fails after a verified backup was made, use the reported backup to recover
 the original. A clean save clears `*`; a failed save never does.
 
-FAT32 rename is **not crash-atomic** and meniOS has no `fsync` API. The backup
-reduces the risk of losing the previous contents but does not guarantee
-recovery after power loss, media failure or an interrupted metadata update.
-This is a single-user editor, not a concurrent-edit locking protocol.
+On ext2, renaming the temporary file over the destination replaces the name
+atomically for running processes. moe closes and rereads the temporary file,
+but its save path does not call `fsync()` on the file or parent directory.
+A verified save can therefore still be lost on sudden power failure. The
+verified backup is available for recovery. [Ext2 persistence guarantees](../architecture/filesystem.md#explicit-persistence)
 
-Saved files on the persistent FAT32 disk survive reboot of **that same disk**.
+The default image stores `/home` and `/etc` on the same persistent ext2 disk.
 `/tmp` is volatile. `make build` generates a fresh disk image; rebuilding is
 not a persistence test and replaces its files with build-time defaults.
 

@@ -39,7 +39,7 @@ stopped state with ps, renewed reads after bg, SIGINT exit and shell recovery.
 `--listings-only` checks directory contents, mount-point isolation, default
 name sorting and `ls -U` enumeration order; see
 [VFS directory listings](architecture/vfs_directory_listing.md).
-`--powerdown-only` runs the network/procfs and FAT32 smoke checks, injects an
+`--powerdown-only` runs the network/procfs and root-filesystem smoke checks, injects an
 ACPI power-button event through QMP, and requires one deferred shutdown callback
 and a successful QEMU exit. It exercises SCI-to-worker handoff without running
 the shell script or interactive job-control suite:
@@ -149,7 +149,7 @@ the standalone scanf tests also passed. Focused targets passed for the scheduler
 (24 tests, including the subsequently added real cache/OOM case), block cache
 (11), workqueue (6), and exception output (1).
 
-The default image passed 34 native VM checks and the interactive shell checks,
+The FAT32-root image used in that run passed 34 native VM checks and the interactive shell checks,
 including FAT32 write/read with e1000 present, completion/history and job-control
 recovery. A separate `--powerdown-only` run handled the SCI event through the
 worker and powered off without a fault. The Arch-native GCC 16.2.1 image also

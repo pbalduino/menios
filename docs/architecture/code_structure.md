@@ -33,7 +33,7 @@ All kernel code lives under `src/kernel/` and is split by responsibility:
 | `drivers/` | Hardware drivers grouped by bus/type (`audio/`, `block/`, `bus/`, `input/`, …) |
 | `console/` | Console front-ends (`console.c`, ANSI parser, serial backend) |
 | `framebuffer/` | Linear framebuffer console implementation and font tables |
-| `fs/` | Filesystem layer (`core/` helpers, `devfs/`, `fat32/`, `procfs/`, `tmpfs/`, `vfs/`) |
+| `fs/` | Filesystem layer (`core/` helpers, `devfs/`, `ext2/`, `fat32/`, `procfs/`, `tmpfs/`, `vfs/`) |
 | `hw/` | Generic hardware inventory helpers |
 | `input/` | Higher-level input processing (keyboard event queue, etc.) |
 | `ipc/` | Shared-memory manager and related primitives |

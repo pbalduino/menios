@@ -2,7 +2,7 @@
 
 The default disk boots from a FAT32 EFI System Partition and runs userspace from an ext2 root. On the standard QEMU disk, the kernel mounts `/dev/sata0p3` at `/` and `/dev/sata0p2` at `/boot`. Partition 1 is reserved for BIOS boot. A FAT-only build mounts the ESP at `/`. The kernel, Limine files and EFI loader stay on the ESP in both layouts.
 
-[Disk and mount diagram](../diagrams/storage_layout.png)
+Build the default layout with `make build`. Use `make build DISK_LAYOUT=fat32` for the legacy single-filesystem layout. Booting the ISO still needs the HDD for userspace. In Mosh, `cat /proc/mounts` shows which root init selected. [Default disk and mount diagram](../diagrams/storage_layout.png)
 
 ## Boot and mount lifetime
 
@@ -25,6 +25,18 @@ The driver persists directory entries, symbolic and hard links, mode, owner, gro
 An open ext2 regular file holds a mount reference and an inode number. Each independent open has its own offset. Descriptors shared by `dup` or `fork` share the same offset. Reads, writes, positional reads and descriptor metadata operations use that inode throughout the file description’s lifetime. Removing the final name sets the link count to zero. Existing descriptions still access the data, and creating a new file at that name allocates a separate inode. The last description’s close callback releases the unlinked inode and its blocks.
 
 The ext2 build disables journaling, extents and extended attributes. Journaled volumes are rejected during probing. A writable mount after an unclean shutdown scans the allocated inode bitmap for regular files with zero links and the driver’s deletion-time marker. It reclaims these files and rebuilds the superblock free-space totals from the block-group descriptors. Read-only mounts perform no recovery writes. This scan adds work to unclean writable mounts in proportion to the volume’s inode count. Use host e2fsprogs for broader consistency checks, especially when power fails during a metadata update.
+
+### Support status and remaining validation
+
+The read/write driver and its use as the default root are delivered. The default GPT image uses 4 KiB filesystem blocks and 256-byte inodes. The host and secondary-disk tests use 1 KiB blocks and 128-byte inodes. The host sparse-file test reaches triple-indirect addressing just beyond 1 GiB on a small image. [Driver milestone #227](https://github.com/pbalduino/menios/issues/227)
+
+To qualify the driver for a broader set of ext2 disks, the remaining work is:
+
+- **Format compatibility.** Exercise 2 KiB blocks and additional inode-size combinations. Test read-only and read/write mount outcomes for supported feature combinations, unknown incompatible flags and journaled volumes. Verify guest-written images with host e2fsprogs.
+- **Scale and performance.** Reproduce the original targets for files around 4 GB and directories with 100,000 entries. Compare sequential reads with FAT32 and record cached lookup and block allocation latency. The original targets were under 1 ms per cached lookup and under 100 µs per allocation. The guest `ls` has a 4 KiB listing buffer, so use the directory API for the scale test. [Original targets](https://github.com/pbalduino/menios/issues/227) · [Filesystem tooling and benchmarks #66](https://github.com/pbalduino/menios/issues/66)
+- **Physical storage.** When a supported AHCI machine is available, repeat the file-and-directory `fsync`, reboot and offline consistency checks on a disposable disk. QEMU and host fault injection cover completed virtual-device writes. [Hardware validation roadmap](../road/road_to_real_hardware.md)
+
+Image creation, inspection and general offline repair currently use e2fsprogs on the host. The guest can mount and unmount volumes. Its VFS has no `statvfs` interface for reporting free blocks and inodes to applications. Persistent device-node creation on ext2, extended attributes and ACLs would extend the current feature set. Ext2 already stores UID, GID and mode bits. Enforcing access by process credentials belongs to the multiuser milestone. [Multiuser roadmap](../road/road_to_multiuser.md)
 
 ### Explicit persistence
 
@@ -75,8 +87,7 @@ userspace programs to query file properties via the POSIX stat() family.
   filesystem driver.
 - `.stat` callback in `file_ops` — allows individual drivers to report metadata
   for open file descriptors. The VFS invokes this during `fstat()` syscalls.
-- Metadata caching — when opening files, the VFS caches `fs_path_info` data for
-  efficient repeated queries via `fstat()` without re-parsing directory entries.
+- An ext2 descriptor queries its held inode, so `fstat()` observes link-count and size changes made through other descriptors.
 
 **Syscall Interface** (`include/menios/syscall.h`, `src/kernel/syscall/syscall.c`):
 - `SYS_STAT` (99) — retrieve metadata by path, following symbolic links
@@ -100,6 +111,8 @@ the VFS, invoke the appropriate driver callbacks, convert results to
 
 ### Driver Support
 
+**ext2** reads mode, ownership, link count, timestamps, logical size and allocated sectors from the inode for both path and descriptor queries.
+
 **FAT32** (`src/kernel/fs/fat32/fat32.c`):
 - Implements `.stat` callback (`fat32_stream_stat()`).
 - Populates `fs_path_info` with cluster-derived metadata including timestamps,
@@ -119,8 +132,7 @@ the VFS, invoke the appropriate driver callbacks, convert results to
 
 ### Use Cases Enabled
 
-- **ls command** — Can display file sizes, permissions, and timestamps (once
-  full metadata is implemented).
+- **ls and stat** — `ls` uses the file type to distinguish a file operand from a directory listing. `stat` prints detailed metadata.
 - **Build tools** — `make` and other build systems can use modification times
   for incremental builds.
 - **File tests** — Shell scripts can use `test -f`, `test -d`, etc. to check

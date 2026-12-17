@@ -108,7 +108,7 @@ We can mount and read from disk images today; write support is still limited.
 - **Impact**: Cuts down repeated DMA traffic and improves read latency.
 
 #### **Filesystem Library** (Issue #64) ✅ **COMPLETE (read-only)**
-- ✅ **Status**: FAT32 support handles GPT discovery, directory walks, and file reads.
+- ✅ **Status**: The block layer discovers GPT partitions. The initial Doom image used FAT32. The default image now reads WADs from `/doom` on ext2.
 - **Impact**: Kernel can traverse `/` and load assets from the disk image.
 
 #### **VFS Layer** (Issue #65) ✅ **COMPLETE**
@@ -117,7 +117,7 @@ We can mount and read from disk images today; write support is still limited.
 
 #### **File I/O Syscalls** (Issue #60) ✅ **COMPLETE (read-focused)**
 - ✅ **Status**: `open`/`read`/`write`/`lseek`/`close` are wired through the VFS and descriptor tables.
-- **Limitation**: FS writes remain largely TODO (FAT32 is currently read-only - see #189).
+- The subsequent #189 milestone added FAT32 writes. The current default root supports ext2 reads and writes.
 - **Impact**: Doom-sized assets can now be loaded from disk.
 
 #### **Filesystem Write Support** (Issue #189) ✅ **COMPLETE**

@@ -139,7 +139,7 @@ with guard space included in allocation searches. Freed reservations can be
 reused. Invalid sizes, overflow, unaligned offsets/hints, unsupported flags, and
 requests overlapping a reservation or guard are rejected.
 
-Regular files support `MAP_PRIVATE` on FAT32 and tmpfs through positional reads.
+Regular files support `MAP_PRIVATE` on ext2, FAT32 and tmpfs through positional reads.
 The mapping is a snapshot: later file changes are not reflected, and private
 writes never modify the file. The final partial page is zero-filled. Whole pages
 beyond EOF and empty-file mappings are rejected. Shared writable regular-file
@@ -169,7 +169,7 @@ make check-vm
 
 The script installs the payload into a disposable image and checks real page
 faults, fork isolation, syscall buffers, guards, NX, readonly/PROT_NONE mappings,
-and private file snapshots on tmpfs and FAT32. It also checks stack overflow and
+and private file snapshots on tmpfs and the HDD root (ext2 by default). It also checks stack overflow and
 a supervisor-only kernel text mapping. To repeat on an existing image with one
 configured CPU, run `python3 scripts/qemu_vm_validation.py --cpus 1`.
 

@@ -2,11 +2,13 @@
 
 ## Current State
 
-VFS supports streaming driver hooks as well as a buffered compatibility path.
-Writable opens and metadata mutations require the driver's `write` hook and
-select streaming mode. Read-only opens can still use `read_all` when provided;
-drivers without it use their streaming `read` hook. Buffered dirty handles use
-`write_all` at close. Streaming I/O does not wait until close to call the driver.
+The ext2 driver opens regular files by inode. Its file operations perform
+positional I/O, sparse writes and truncation. An explicit `fsync` drains the
+filesystem cache and the parent disk cache and waits for the device flush.
+The VFS also has streaming and whole-file buffered adapters for other drivers.
+Writable opens through these adapters require the driver’s `write` hook.
+Read-only opens use `read_all` when available and fall back to streaming
+`read`. Buffered dirty handles use `write_all` at close.
 
 FAT32 implements offset-based reads and writes, and its sector access uses
 `bread()`, `bget()` and owner-held `bwrite()`. The cache is part of the filesystem
@@ -55,11 +57,11 @@ not asynchronous I/O or a separate prefetch thread.
 
 The `.stat` callback in `file_ops` supports descriptor metadata. VFS also exposes
 `vfs_path_info()` for path queries and caches `fs_path_info` on open handles.
-FAT32 and pseudo-filesystems provide their respective metadata; see
+Ext2 queries the open inode. FAT32 and pseudo-filesystems provide their own metadata; see
 [filesystem architecture](filesystem.md).
 
 The `.read_at` callback performs positional reads without advancing the open
-file's offset. FAT32 and tmpfs use this path for private file-mapping snapshots,
+file's offset. Ext2, FAT32 and tmpfs use this path for private file-mapping snapshots,
 which are populated before mmap returns. Page faults do not perform VFS reads;
 see [per-process VM](per_process_vm.md).
 
@@ -74,8 +76,8 @@ see [per-process VM](per_process_vm.md).
   `make check-vm` exercises the same zero-fill rule through guest file descriptors.
 - `make test` includes FAT32, VFS partial-read, seek, append/truncate and metadata
   regressions alongside these focused targets.
-- `python3 scripts/qemu_shell_validation.py --interactive-only` checks FAT32
-  write/read with the network device present, plus shell/job-control behavior.
+- `python3 scripts/qemu_shell_validation.py --interactive-only` checks `/home`
+  write/read on the selected root with the network device present, plus shell/job-control behavior.
 
 The native runner uses a snapshot and does not verify persistence across boots
 or recovery from power loss. Host tests inject backend errors; they do not

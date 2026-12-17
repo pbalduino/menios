@@ -8,7 +8,8 @@
 
 - Limine-based boot, SMP-ready kernel, and uACPI hardware discovery.
 - Preemptive scheduler with fork/exec/wait, signals, shared memory, and fast syscalls.
-- Virtual file system with FAT32 read/write, block cache, and `/dev` nodes (`null`, `zero`, `tty0`, `fb0`).
+- Writable ext2 root (`/`) for programs, configuration and home directories. The FAT32 EFI System Partition is mounted at `/boot`. [Disk layout and filesystem support](docs/architecture/filesystem.md)
+- Block cache and device nodes under `/dev`, including `null`, `zero`, `tty0` and `fb0`.
 - Mosh interactive shell (history, completion, job control), moe text editor, and core `/bin` utilities.
 - e1000 networking with IPv4/ARP/ICMP, UDP/TCP sockets, DHCP, DNS and persistent boot configuration.
 - doomgeneric port bundled as a userland game target.
@@ -27,13 +28,13 @@
 
 | Platform | Requirements |
 |----------|--------------|
-| Linux x86-64 | GCC, GNU Make/binutils, Git, NASM, `sgdisk`, mtools, `xorriso`, and the Limine binary release prepared below; QEMU for running the image |
+| Linux x86-64 | GCC, GNU Make/binutils, Git, NASM, `sgdisk`, mtools, e2fsprogs, Python 3, `xorriso`, and the Limine binary release prepared below; QEMU for running the image |
 | macOS | Docker, Make, Git and `qemu-system-x86_64`; the Docker build installs NASM, disk-image tools and Limine |
 
 The native kernel build uses `/usr/bin/gcc`, `/usr/bin/ld` and `/usr/bin/nasm`
 by default (`GCC_DIR` can override this directory). Userland prefers an
 `x86_64-elf` cross-compiler when available and otherwise uses host GCC.
-All target C sources explicitly use GNU C11. Python 3 is needed for the native
+All target C sources explicitly use GNU C11. Python 3 builds the disk image and runs the
 QEMU validation scripts; `cppcheck` is optional for `make check`.
 
 #### Arch Linux
@@ -41,12 +42,12 @@ QEMU validation scripts; `cppcheck` is optional for `make check`.
 Install the build and run dependencies:
 
 ```sh
-sudo pacman -Syu --needed base-devel git nasm gptfdisk mtools libisoburn qemu-system-x86 qemu-ui-gtk python
+sudo pacman -Syu --needed base-devel git nasm gptfdisk mtools e2fsprogs libisoburn qemu-system-x86 qemu-ui-gtk python
 ```
 
 `base-devel` supplies GCC, Make and GNU binutils. The image tools are supplied by
 [`gptfdisk`](https://archlinux.org/packages/extra/x86_64/gptfdisk/files/)
-(`sgdisk`), `mtools` (`mformat`, `mmd`, `mcopy`) and
+(`sgdisk`), `mtools` (`mformat`, `mmd`, `mcopy`), `e2fsprogs` (`mke2fs`, `debugfs`) and
 [`libisoburn`](https://archlinux.org/packages/extra/x86_64/libisoburn/files/)
 (`xorriso`). `qemu-ui-gtk` supplies a graphical display backend for `make run`.
 Then prepare Limine as described below.
@@ -55,10 +56,11 @@ Then prepare Limine as described below.
 
 ```sh
 sudo apt-get update
-sudo apt-get install build-essential binutils git nasm gdisk mtools xorriso qemu-system-x86 qemu-system-gui python3
+sudo apt-get install build-essential binutils git nasm gdisk mtools e2fsprogs xorriso qemu-system-x86 qemu-system-gui python3
 ```
 
 The package containing `sgdisk` is named `gdisk` on these distributions.
+The ext2 image builder uses `mke2fs` and `debugfs` from `e2fsprogs`.
 Then prepare Limine as described below.
 
 #### Limine for native Linux builds
@@ -109,6 +111,10 @@ make check       # run cppcheck against kernel sources
 preserve files created inside a previous guest disk. The optional `make binutils`
 target builds guest development tools; it is not a prerequisite for booting.
 
+Inside Mosh, run `cat /proc/mounts`. On the default QEMU disk, `/dev/sata0p3`
+is ext2 at `/`, and `/dev/sata0p2` is FAT32 at `/boot`. To build the legacy
+layout with a FAT32 root, use `make build DISK_LAYOUT=fat32`.
+
 To point userland at a custom toolchain:
 
 ```bash
@@ -138,8 +144,8 @@ To boot the generated ISO, append these options to that command:
 ```
 
 Keep the HDD attached: the ISO supplies the bootloader and kernel, while init
-mounts the FAT32 HDD for `/bin`, `/home` and `/etc`. The ISO is not a standalone
-live filesystem. Use HDD and ISO images from the same build.
+mounts the ext2 partition on the default HDD for `/bin`, `/home` and `/etc`.
+Use HDD and ISO images from the same build.
 
 A bare `menios.iso` argument is interpreted as a hard disk, not a CD-ROM.
 `-drive` requires `file=PATH` and comma-separated options; `-drive menios.hdd`
@@ -199,10 +205,10 @@ All binutils tools fully operational on meniOS!
 
 ```bash
 # In meniOS shell (/bin/mosh)
-cd /HOME
+cd /home
 
 # Assemble, link, and inspect a binary
-as --64 -o hello.o HELLO.S
+as --64 -o hello.o hello.s
 ld -o hello hello.o
 objdump -d hello
 nm hello
@@ -218,15 +224,12 @@ readelf -h hello
 strings hello
 ```
 
-The complete binutils 2.45 suite is fully operational on meniOS with native metadata support on tmpfs and FAT32. Core tools, including `ar` and `ranlib`, now preserve permissions when working in `/tmp` or FAT-based paths; read-only pseudo filesystems (`/dev`, `/proc`) continue to refuse metadata changes by design.
+The example uses the case-sensitive ext2 root. It stores Unix ownership,
+permissions and timestamps in each inode. Under `/tmp`, the same metadata
+lives in memory. FAT32 maps its read-only attribute to write permissions.
 
-**Implementation Details:**
-- Native syscalls: `chmod`/`fchmod`/`utime` implemented across tmpfs and FAT32 (pseudo-fs remain read-only and ignore metadata changes)
-- FAT32 stat metadata now surfaces DOS attributes and timestamp fields (archived/hidden/system flags preserved)
-- Host harness: Forwards metadata operations to host OS for cross-platform testing
-- Printf formatting: Dynamic field width support (`*`) enables proper table display in `size`
-
-**Verification:** Complete native validation sweep performed on 2025-10-29 confirmed all 11 tools working correctly.
+The native binutils validation on 2025-10-29 covered the then-current FAT32
+and tmpfs paths. The filesystem regression suite covers the current ext2 root.
 
 See [issue #191 (CLOSED)](https://github.com/pbalduino/menios/issues/191) for the complete binutils integration documentation.
 
@@ -281,6 +284,7 @@ tracks the remaining work. Physical hardware has not yet been validated.
 - `make test-scheduler test-block-cache test-workqueue test-exception-log` — focused wakeup, concurrent cache, IRQ submission and diagnostic regressions.
 - `make build vm-check-payload` followed by `python3 scripts/qemu_vm_validation.py` — lazy memory, guards, permissions and fault diagnostics on a disposable disk copy.
 - `python3 scripts/qemu_shell_validation.py --powerdown-only` — disk/network smoke checks followed by a real ACPI power-button interrupt and deferred shutdown; see [shell validation](docs/shell_validation.md).
+- `make test-ext2` — check rename, sparse files, truncation, full volumes and offline recovery on disposable images. After `make build vm-check-payload`, run `python3 scripts/qemu_vm_validation.py --storage` to check persistence across two QEMU boots.
 - `make test-ls test-moe` — focused directory-ordering and editor tests.
 - `make test-net test-socket test-tcp test-dns` — protocol, socket, DHCP/policy and resolver regressions.
 - `python3 scripts/qemu_moe_validation.py` — real keyboard/editor workflow and same-disk reboot persistence on a disposable copy.

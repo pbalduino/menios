@@ -4,8 +4,8 @@ digraph storage {
   edge [fontname="Helvetica", color="#516878", fontsize=10];
   disk [label="Default QEMU disk\nsata0 · GPT"];
   bios [label="p1 · BIOS boot\nLimine BIOS stage"];
-  esp [label="p2 · FAT32 ESP\nEFI loader, Limine, kernel"];
-  root [label="p3 · ext2\n/bin, /etc, /home, /usr"];
+  esp [label="/dev/sata0p2 · FAT32 ESP\nEFI loader, Limine, kernel"];
+  root [label="/dev/sata0p3 · ext2 (menios-root)\n/bin, /etc, /home, /usr"];
   bootpath [label="/boot", fillcolor="#d7eddf"];
   rootpath [label="/", fillcolor="#d7eddf"];
   virtual [label="devfs at /dev\nprocfs at /proc\ntmpfs at /tmp", fillcolor="#d7eddf"];

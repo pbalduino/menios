@@ -41,9 +41,9 @@ build flags, record limits, and the distinction from top/htop process statistics
   in-place and moving reallocations, and `malloc_stress --profile`.
 - VFS tests read `/proc/heapinfo` and `/proc/heap_profile` and verify diagnostics
   and allocation-origin records in their generated output.
-- Default and profiling-enabled images build in Docker. QEMU mounts the FAT32
-  root and reaches the first context switch for both, matching the earlier smoke
-  tests. Shell entry was not confirmed in that allocator validation run.
+- In this allocator run, both the default and profiling-enabled images built in
+  Docker. QEMU mounted the then-current FAT32 root and reached the first
+  context switch for both images. Shell entry was not confirmed in that allocator validation run.
 - Subsequent issue #428 validation reached an interactive shell with the default
   image in four QEMU boots (two each with one/two configured CPUs), including
   repeated commands and a pipeline. The profiling-enabled image was not rerun

@@ -324,7 +324,7 @@ negative control withholds replies and must produce an RX timeout. Separate
 boots verify absent and unsupported NICs still reach the shell. Every VM uses
 a disposable disk snapshot; logs and the exact QEMU command are saved in the
 reported artifact directory. The shell runner also checks `/proc/netdev` and
-FAT32 write/read with the NIC present.
+a write/read on the HDD root with the NIC present.
 
 ## References
 
@@ -798,7 +798,7 @@ python3 scripts/qemu_network_validation.py --mode static
 python3 scripts/qemu_network_validation.py --mode static --keep-config
 ```
 
-Native runners require host `mcopy`, `mmd`, `mdel` and `mtype` (mtools). They copy
+The fixture editor uses `debugfs` for the ext2 root and mtools for a FAT-only image. Native runners copy
 the source image before installing test policies. The full network run tests
 boot DHCP, mixed static/DHCP, DNS precedence, route preference, invalid/identical
 reloads and init recovery after killing the service. It edits the guest's real

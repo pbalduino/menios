@@ -75,7 +75,7 @@ The image recipe stages `limine.conf` alongside `kernel.elf` before running
 xorriso. Both the HDD and ISO must contain the configuration; successfully
 building an ISO does not by itself establish that it boots.
 
-After `make build`, run this on the host with QEMU and mtools available:
+After `make build`, run this on the host with QEMU, mtools and either host `debugfs` or the meniOS build container available:
 
 ```sh
 python3 scripts/qemu_iso_validation.py
@@ -83,7 +83,7 @@ python3 scripts/qemu_iso_validation.py
 
 The runner copies the HDD, removes its `limine.conf` so it cannot conceal a
 missing ISO configuration, and boots the ISO as an AHCI CD-ROM. It checks
-kernel startup, the FAT32 HDD root mount, Mosh and an external command from
+kernel startup, the root mount selected by the HDD layout (ext2 by default), Mosh and an external command from
 `.moshrc`. The source images are unchanged. Use `--image PATH --iso PATH` for
 images outside the repository root. See the
 [README](../README.md#running-an-existing-image) for manual launch commands.

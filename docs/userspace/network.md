@@ -262,7 +262,7 @@ The parser accepts eth0–eth3, a 4 KiB file, 256-byte lines and full-line/inlin
 keep guest-edited configuration in ASCII/LF. See the architecture reference for
 complete validation and ownership rules.
 
-Changes saved on FAT32 survive reboot of **the same disk**. `make build`
+The default image stores `/etc/network.conf` on ext2. Saved changes survive reboot of **the same disk**. `make build`
 creates a new image from `config/network.conf`, replacing guest edits. To
 choose a different image template, use a file inside the checkout:
 

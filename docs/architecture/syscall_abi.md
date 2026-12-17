@@ -118,7 +118,7 @@ promise.  Below is a summary of the calls that ship in meniOS v0.1.0.
 - **`SYS_MMAP` (9)** —
   `void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset);`
   Anonymous private mappings reserve guarded virtual ranges and allocate zeroed
-  pages on first access. Regular files support `MAP_PRIVATE` snapshots on FAT32
+  pages on first access. Regular files support `MAP_PRIVATE` snapshots on ext2, FAT32
   and tmpfs; the descriptor offset is preserved and private writes are not saved
   to disk. Existing `MAP_SHARED` device mappings use their driver callback.
   `MAP_FIXED`, shared regular-file mappings, and pages wholly beyond EOF remain
@@ -218,22 +218,16 @@ arena entirely in userspace.
   Copies the current working directory into user memory.  The return value is
   the provided buffer pointer on success.
 - **`SYS_STAT` (99)** — `int stat(const char *path, struct stat *buf);`
-  Retrieves file metadata for the given path.  Follows symbolic links.  Returns
-  zero on success or `-ENOENT` if the path does not exist, `-EFAULT` if `buf`
-  is inaccessible, or `-ENOSYS` for pseudo-filesystems that don't yet expose
-  metadata (devfs, procfs, pipes).  FAT32 and tmpfs provide full metadata;
-  additional filesystems will be updated incrementally.
-- **`SYS_LSTAT` (100)** — `int lstat(const char *path, struct stat *buf);`
-  Like `SYS_STAT` but does not follow symbolic links.  Since symbolic links are
-  not yet implemented, this currently behaves identically to `SYS_STAT`.
-- **`SYS_FSTAT` (101)** — `int fstat(int fd, struct stat *buf);`
-  Retrieves file metadata for an open file descriptor.  Returns zero on success
-  or `-EBADF` if the descriptor is invalid, `-EFAULT` if `buf` is inaccessible,
-  or `-ENOSYS` if the underlying filesystem driver does not implement the
-  `.stat` operation.  The VFS caches metadata at open time when available.
+  Follows symbolic links and returns the target metadata. Ext2 supplies inode
+  metadata. FAT32 derives metadata from directory entries.
+- **`SYS_FSTAT` (100)** — `int fstat(int fd, struct stat *buf);`
+  Retrieves metadata for an open descriptor. On ext2 this includes an inode
+  whose last name was removed while the file was open.
+- **`SYS_LSTAT` (101)** — `int lstat(const char *path, struct stat *buf);`
+  Returns metadata for the final symbolic link itself when the path names one.
 - **`SYS_CHMOD` (102)** — `int chmod(const char *path, mode_t mode);`
-  Updates the permission bits associated with the path.  For tmpfs this
-  applies immediately; FAT32/devfs/procfs currently return `-ENOSYS`.
+  Ext2 stores Unix mode bits on disk. Tmpfs stores them in memory. FAT32 maps
+  write permission to its read-only attribute.
 - **`SYS_FCHMOD` (103)** — `int fchmod(int fd, mode_t mode);`
   Updates permissions on an open file descriptor.  Behaves like `SYS_CHMOD`
   but operates on an already opened handle.

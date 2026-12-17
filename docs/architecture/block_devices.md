@@ -59,10 +59,9 @@ A partition flush resolves to its physical disk. `block_cache_flush_device` repo
 
 ## Next Steps
 
-- SATA disks are now exposed as `sataN` block devices backed by DMA reads and
-  writes, with interrupts unmasking completion on vector `0x40`. During boot the
-  VFS mounts the FAT32 volume at `/`, and `user_demo_launch()` logs a
-  depth-limited directory tree to the serial console as a smoke test.
+- SATA disks appear as `sataN` block devices. On the default QEMU disk, init
+  mounts the Linux partition at `/` (ext2) and the EFI System Partition at
+  `/boot` (FAT32). Check the active devices in `/proc/mounts`.
 - Extend the API with asynchronous I/O and request queues once drivers require
   higher throughput.
 

@@ -1,5 +1,13 @@
 # meniOS Milestones
 
+## Ext2 root and persistence (2026-12-17)
+
+The default QEMU image mounts ext2 at `/` and the FAT32 ESP at `/boot`
+(#227–#229). Open files survive unlink, `fsync` reports writeback errors,
+and the driver supports atomic rename replacement, resizing and sparse files
+(#469–#474). Host and QEMU tests cover full volumes, interrupted writes and
+restart persistence. [Coverage and remaining validation](architecture/filesystem.md#support-status-and-remaining-validation)
+
 ## Kernel integration (2026-12-11)
 
 The SMP integration pass (#42) ran the SDK suite on 1, 2, 4, 8 and 16 virtual CPUs, including user pthread migration, futex lifetime and descriptor replacement. See the [SMP validation results](road/road_to_smp.md). The follow-up kernel changes expose [heap reclamation metrics](architecture/kmalloc_vm.md) (#99), give PID 1 responsibility for [orphan adoption](architecture/scheduler.md#orphan-adoption-and-wait) (#146), and define [shared SDK and kernel address windows](architecture/per_process_vm.md#address-windows) (#55).

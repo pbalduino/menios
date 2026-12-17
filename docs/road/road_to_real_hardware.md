@@ -102,9 +102,9 @@ can boot and cryptographic reads retain their initial wait or return
 #### **USB Installer Creation** ⛳ **TODO** (No existing issue)
 - **Scope**:
   - Create bootable USB stick with Limine
-  - FAT32 partition with kernel and boot files
+  - FAT32 EFI System Partition with kernel and boot files, plus an ext2 root for userspace
   - Test on all three target laptops
-- **Tools needed**: `dd`, `sgdisk`, `mformat`, `mcopy`
+- **Tools needed**: `dd`, `sgdisk`, `mformat`, `mcopy`, e2fsprogs
 - **Impact**: Required to boot meniOS on real hardware
 - **Estimated effort**: 1-2 days
 - **Priority**: **Critical** - Without this, can't test on real hardware
@@ -119,7 +119,7 @@ can boot and cryptographic reads retain their initial wait or return
 - **Estimated effort**: 1 week
 - **Priority**: **High** - Critical for debugging
 
-### **Phase 2: Storage & File System** ✅ **COMPLETE**
+### Phase 2: Storage and filesystems in QEMU
 
 #### **SATA/AHCI Driver** ✅ **COMPLETE** (Issues #62, #114)
 - ✅ Works in QEMU with AHCI controller
@@ -127,11 +127,12 @@ can boot and cryptographic reads retain their initial wait or return
 - **Compatibility**: Should work on all three laptops (all have SATA)
 - **Real hardware test needed**: Verify on physical SATA controllers
 
-#### **FAT32 File System** ✅ **COMPLETE** (Issues #64, #189)
-- ✅ Read support
-- ✅ Write support (#291, #292, #293)
-- **Compatibility**: FAT32 is universal, will work everywhere
-- **Real hardware test needed**: Verify write operations on real HDD/SSD
+#### Root and boot filesystems
+
+The default QEMU disk has a writable ext2 root and a FAT32 ESP at `/boot`.
+On a physical SATA disk, verify the mounts, sync a file and its parent
+directory, then reboot and check the contents and filesystem offline.
+[Filesystem validation](../architecture/filesystem.md#regression-checks)
 
 #### **VFS Layer** ✅ **COMPLETE** (Issue #65)
 - ✅ Generic VFS with mount points
@@ -339,7 +340,7 @@ The **minimum viable path** to boot meniOS on real hardware:
 5. **AHCI/SATA validation**
    - Test disk detection on real SATA controllers
    - Verify block I/O on physical drives
-   - Test FAT32 read/write on real hardware
+   - Test ext2 read/write and device flush on a disposable physical disk, and verify access to the FAT32 ESP
 
 ### **Week 5-6: Input & Display**
 6. **PS/2 keyboard validation**
@@ -480,10 +481,10 @@ meniOS will be "real hardware ready" when:
 - ✅ Can navigate filesystem and run commands
 
 ### **Phase 3 Success: Storage Access** (8-10 weeks)
-- ✅ Can read files from USB stick or internal drive
-- ✅ Can write files to disk
-- ✅ FAT32 filesystem stable on real hardware
-- ✅ No data corruption or crashes
+- [ ] Read files from the USB stick or internal drive
+- [ ] Write a file to disk and sync the file and parent directory
+- [ ] Verify the ext2 root and FAT32 ESP on a physical disk
+- [ ] Verify file contents after reboot and check the unmounted ext2 partition with `e2fsck -fn`
 
 ### **Phase 4 Success: Full Desktop** (12-16 weeks)
 - ✅ Mouse/trackpad input functional
