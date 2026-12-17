@@ -1,6 +1,6 @@
 # Project diagrams
 
-The issue graphs record GitHub state on 2026-12-11. Green boxes are closed issues
+The issue graphs record GitHub state on 2026-12-16. Green boxes are closed issues
 and yellow boxes are open issues. A solid arrow runs from a prerequisite to
 the issue that uses it. Dashed blue arrows connect a subtask to its tracker.
 A dotted arrow identifies a duplicate. Closure can also mean that work moved to
@@ -22,6 +22,12 @@ listed in issue descriptions, and the implementation relations shown in the
 focused views. Issue labels give the status explicitly so they remain readable
 in monochrome. The [SMP roadmap](road/road_to_smp.md) describes the execution
 paths shown in the dispatch diagram.
+
+The full graph includes the SQLite port (#466) used by hibernation metadata,
+the package database and structured logging. Archive support (#467) supplies
+tar and gzip for timezone data. Symbolic links (#468) can start in tmpfs.
+The edge from ext2 (#227) applies to persistent links. The libc and full views
+show #342 as a duplicate of the locale tracker (#133).
 
 After editing documentation, check which diagrams describe the changed facts.
 For a change to an issue's status or dependencies, review both the full graph
