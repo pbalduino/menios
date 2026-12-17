@@ -447,6 +447,11 @@ digraph Issues {
     issue468 [label="#468  closed\nImplement symlink() and readlink()\nwith symlink-aware path resolution", fillcolor="#d7eddf"];
     issue469 [label="#469  closed\nKeep open ext2 inodes alive after\nunlink and recover orphaned files", fillcolor="#d7eddf"];
     issue470 [label="#470  closed\nImplement fsync() and propagate\ndelayed filesystem writeback errors", fillcolor="#d7eddf"];
+    issue471 [label="#471  closed\nAtomic replacement of existing\next2 files with rename()", fillcolor="#d7eddf"];
+    issue472 [label="#472  closed\nExpose truncate() and ftruncate()\nfor ext2 regular files", fillcolor="#d7eddf"];
+    issue473 [label="#473  closed\nAllocate sparse ext2 blocks\non demand", fillcolor="#d7eddf"];
+    issue474 [label="#474  closed\nTest full volumes and interrupted\next2 metadata updates", fillcolor="#d7eddf"];
+    issue475 [label="#475  closed\nList existing regular files\nwith ls", fillcolor="#d7eddf"];
 
     issue6 -> issue99;
     issue12 -> issue101;
@@ -959,4 +964,11 @@ digraph Issues {
     issue467 -> issue299;
     issue468 -> issue229;
     issue470 -> issue466 [label="durable writes"];
+    issue227 -> issue473;
+    issue469 -> issue471;
+    issue469 -> issue472;
+    issue470 -> issue474;
+    issue471 -> issue474;
+    issue472 -> issue474;
+    issue473 -> issue474;
 }
