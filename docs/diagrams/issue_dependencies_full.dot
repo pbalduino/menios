@@ -452,6 +452,7 @@ digraph Issues {
     issue473 [label="#473  closed\nAllocate sparse ext2 blocks\non demand", fillcolor="#d7eddf"];
     issue474 [label="#474  closed\nTest full volumes and interrupted\next2 metadata updates", fillcolor="#d7eddf"];
     issue475 [label="#475  closed\nList existing regular files\nwith ls", fillcolor="#d7eddf"];
+    issue476 [label="#476  open\nMake /boot and its FAT32 boot\npartition read-only", fillcolor="#fff0c5"];
 
     issue6 -> issue99;
     issue12 -> issue101;
@@ -736,6 +737,7 @@ digraph Issues {
     issue227 -> issue468 [label="ext2 persistence"];
     issue227 -> issue469;
     issue228 -> issue229;
+    issue228 -> issue476;
     issue230 -> issue228;
     issue231 -> issue228;
     issue239 -> issue240;
