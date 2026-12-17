@@ -883,6 +883,7 @@ digraph Issues {
     issue396 -> issue408;
     issue396 -> issue409;
     issue396 -> issue410;
+    issue397 -> issue396 [label="Pixman"];
     issue397 -> issue403;
     issue398 -> issue396;
     issue399 -> issue400;
