@@ -113,7 +113,8 @@ target builds guest development tools; it is not a prerequisite for booting.
 
 Inside Mosh, run `cat /proc/mounts`. On the default QEMU disk, `/dev/sata0p3`
 is ext2 at `/`, and `/dev/sata0p2` is FAT32 at `/boot`. To build the legacy
-layout with a FAT32 root, use `make build DISK_LAYOUT=fat32`.
+layout with a FAT32 root, use `make build DISK_LAYOUT=fat32`. Set `DISK_SIZE_MIB`
+to choose the disk size. [Image tools, diagnostics and benchmarks](docs/filesystem/README.md)
 
 To point userland at a custom toolchain:
 

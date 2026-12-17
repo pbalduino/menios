@@ -26,6 +26,12 @@ typedef struct buffer_head {
   struct buffer_head*  lru_next;
 } buffer_head_t;
 
+typedef struct {
+  uint64_t hits, misses, evictions, writebacks, write_errors;
+  size_t dirty_buffers, pool_bytes;
+} block_cache_stats_t;
+
+block_cache_stats_t block_cache_get_stats(void);
 void block_cache_initialize(void);
 void block_cache_shutdown(void);
 

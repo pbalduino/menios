@@ -243,7 +243,7 @@ static void test_sparse_resize(void) {
   TEST_ASSERT_EQUAL_INT(8,f->ops->write(f,"abcdefgh",8));
   TEST_ASSERT_EQUAL_INT(0,f->ops->truncate(f,3));
   TEST_ASSERT_EQUAL_INT(8,f->ops->seek(f,0,SEEK_CUR));
-  const off_t far = (off_t)1024*1024*1024 + 17; // triple indirect on 1 KiB ext2
+  const off_t far = ((off_t)4 << 30) + 17; // triple indirect on 1 KiB ext2
   TEST_ASSERT_EQUAL_INT(0,mounted->truncate(context,"/sparse",far+100));
   struct stat st;
   TEST_ASSERT_EQUAL_INT(0,f->ops->stat(f,&st));

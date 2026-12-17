@@ -354,8 +354,34 @@ static void test_pressure_flush_reserves_idle_victim(void) {
   TEST_ASSERT_EQUAL_UINT(0, bcache_dirty_count);
 }
 
+static void test_cache_statistics(void) {
+  buffer_head_t* buffer = bread(&device, 1);
+  TEST_ASSERT_NOT_NULL(buffer);
+  brelse(buffer);
+  buffer = bread(&device, 1);
+  TEST_ASSERT_NOT_NULL(buffer);
+  bdirty(buffer);
+  brelse(buffer);
+  fail_write = true;
+  TEST_ASSERT_FALSE(block_cache_flush_device(&device));
+  block_cache_stats_t stats = block_cache_get_stats();
+  TEST_ASSERT_EQUAL_UINT(1, stats.dirty_buffers);
+  TEST_ASSERT_EQUAL_UINT64(1, stats.write_errors);
+  fail_write = false;
+  TEST_ASSERT_TRUE(block_cache_flush_device(&device));
+  brelse(bread(&device, 2));
+  stats = block_cache_get_stats();
+  TEST_ASSERT_EQUAL_UINT64(1, stats.hits);
+  TEST_ASSERT_EQUAL_UINT64(2, stats.misses);
+  TEST_ASSERT_EQUAL_UINT64(1, stats.evictions);
+  TEST_ASSERT_EQUAL_UINT64(1, stats.writebacks);
+  TEST_ASSERT_EQUAL_UINT(0, stats.dirty_buffers);
+  TEST_ASSERT_EQUAL_UINT(sizeof(bcache_pool), stats.pool_bytes);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_cache_statistics);
   RUN_TEST(test_device_flush_waits_for_owner_to_finish_mutating);
   RUN_TEST(test_flush_reservation_preserves_later_dirty_generation);
   RUN_TEST(test_flush_keeps_slot_identity_until_io_completes);

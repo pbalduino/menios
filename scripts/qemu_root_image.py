@@ -6,21 +6,62 @@ import struct
 import subprocess
 import tempfile
 import uuid
+import zlib
+
+
+SECTOR = 512
+TYPES = {
+    '21686148-6449-6e6f-744e-656564454649': 'bios',
+    'c12a7328-f81f-11d2-ba4b-00a0c93ec93b': 'esp',
+    '0fc63daf-8483-4772-8e79-3d69d8477de4': 'linux',
+}
+
+
+def partitions(image):
+    """Read the primary GPT, verifying its checksums and extent bounds."""
+    sectors = image.stat().st_size // SECTOR
+    with image.open('rb') as disk:
+        disk.seek(SECTOR)
+        header = bytearray(disk.read(SECTOR))
+        if header[:8] != b'EFI PART' or len(header) != SECTOR:
+            raise ValueError('expected a GPT disk image')
+        size, crc = struct.unpack_from('<II', header, 12)
+        header[16:20] = bytes(4)
+        if not 92 <= size <= SECTOR or zlib.crc32(header[:size]) != crc:
+            raise ValueError('invalid primary GPT header')
+        low, high = struct.unpack_from('<QQ', header, 40)
+        start, count, stride, crc = struct.unpack_from('<QIII', header, 72)
+        table_size = count * stride
+        if not (2 <= start < low <= high < sectors and 128 <= stride and
+                0 < table_size <= min((low - start) * SECTOR, 16 << 20)):
+            raise ValueError('invalid GPT table bounds')
+        disk.seek(start * SECTOR)
+        table = disk.read(table_size)
+        if len(table) != table_size or zlib.crc32(table) != crc:
+            raise ValueError('invalid primary GPT entries')
+        parts = []
+        for index in range(count):
+            entry = table[index * stride:(index + 1) * stride]
+            if entry[:16] == bytes(16):
+                continue
+            guid = str(uuid.UUID(bytes_le=entry[:16]))
+            first, last = struct.unpack_from('<QQ', entry, 32)
+            if not low <= first <= last <= high or any(first <= end and begin <= last
+                                                       for _, _, begin, end in parts):
+                raise ValueError(f'invalid extent for partition {index + 1}')
+            parts.append((index + 1, TYPES.get(guid, guid), first, last))
+        return parts
 
 
 def root_slice(disk):
-    linux = uuid.UUID('0fc63daf-8483-4772-8e79-3d69d8477de4').bytes_le
-    with open(disk, 'rb') as stream:
-        stream.seek(512)
-        header = stream.read(512)
-        if header[:8] == b'EFI PART':
-            start, count, stride = struct.unpack_from('<QII', header, 72)
-            stream.seek(start * 512)
-            for _ in range(count):
-                entry = stream.read(stride)
-                if entry[:16] == linux:
-                    first, last = struct.unpack_from('<QQ', entry, 32)
-                    return first*512, (last-first+1)*512
+    disk = Path(disk)
+    with disk.open('rb') as stream:
+        stream.seek(SECTOR)
+        if stream.read(8) != b'EFI PART':
+            return None
+    for _, kind, first, last in partitions(disk):
+        if kind == 'linux':
+            return first * SECTOR, (last - first + 1) * SECTOR
     return None
 
 

@@ -14,6 +14,25 @@ from qemu_network_image import network_image
 from qemu_root_image import edit, make_storage_fixture, root_slice, verify_storage_fixture
 
 
+def record_benchmark(args, disk, serial):
+    metrics = {}
+    for name, values in re.findall(r'^FS_METRIC (\w+) ([^\r\n]+)', serial, re.M):
+        row = {key: int(value) for key, value in re.findall(r'(\w+)=(-?\d+)', values)}
+        required = {'ops', 'ns', 'hits', 'misses', 'evictions', 'writes', 'heap_bytes',
+                    'heap_delta', 'pool_bytes'}
+        if set(row) != required or row['ns'] <= 0 or row['pool_bytes'] <= 0:
+            raise ValueError(f'incomplete {name} sample: {values}')
+        metrics[name] = row
+    for name in ('first_read', 'repeat_read', 'random_read', 'seq_write', 'create', 'lookup'):
+        operations = args.bench_files if name in ('create', 'lookup') else 64
+        if metrics.get(name, {}).get('ops') != operations:
+            raise ValueError(f'missing or incomplete {name} workload')
+    layout = 'ext2' if root_slice(disk) else 'fat32'
+    result = {'filesystem': layout, 'cpus': args.cpus, 'block_bytes': 4096, 'metrics': metrics}
+    args.fs_bench.write_text(json.dumps(result, indent=2) + '\n')
+    print(f'PASS {layout} filesystem benchmark: {args.fs_bench}', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', type=Path, default=Path('menios.hdd'))
@@ -30,7 +49,11 @@ def main():
     parser.add_argument('--rng', choices=('host', 'absent', 'delayed'),
                         help='run the entropy regression with this host source')
     parser.add_argument('--storage', action='store_true', help='exercise a second MBR disk and ext2 remounts')
+    parser.add_argument('--fs-bench', type=Path, metavar='JSON', help='record guest filesystem benchmarks')
+    parser.add_argument('--bench-files', type=int, default=256, help='directory workload size (1 to 100000)')
     args = parser.parse_args()
+    if args.fs_bench and (not 1 <= args.bench_files <= 100000 or args.storage or args.rng):
+        parser.error('--fs-bench needs 1 to 100000 files and a dedicated run')
     if args.storage:
         with tempfile.TemporaryDirectory(prefix='ext2-', dir='/tmp') as work:
             scratch = make_storage_fixture(Path(work))
@@ -49,6 +72,10 @@ def run_guest(args, scratch=None, storage_mode=None):
     with tempfile.TemporaryDirectory(prefix='mvm-', dir='/tmp') as temporary:
         disk = network_image(args.image, temporary)
         edit(disk, '/bin/vm_check', str(args.payload))
+        if args.fs_bench:
+            seed = Path(temporary) / 'seed'
+            seed.write_bytes(b''.join(bytes([i]) * 4096 for i in range(64)))
+            edit(disk, '/home/fsseed.bin', str(seed))
         qmp_path = Path(temporary) / 'qmp'
         command = ['qemu-system-x86_64', '-smp', str(args.cpus), '-M', 'q35,hpet=off' if args.no_hpet else 'q35,hpet=on', '-m', '2G',
                    '-vga', 'std', '-nic', 'none', '-no-reboot', '-snapshot', '-display', 'none', '-monitor', 'none',
@@ -183,6 +210,8 @@ def run_guest(args, scratch=None, storage_mode=None):
                         time.sleep(.1)
                 keys = {'/': 'slash', '_': 'shift-minus', ' ': 'spc', '>': 'shift-dot'}
                 payload_args = ' ' + storage_mode if args.storage else (' ' + args.rng if args.rng else '')
+                if args.fs_bench:
+                    payload_args = f' fsbench {args.bench_files}'
                 for char in f'/bin/vm_check{payload_args} > /dev/ttyS0\n':
                     key = 'ret' if char == '\n' else keys.get(char, 'shift-' + char.lower() if char.isupper() else char)
                     qmp('human-monitor-command', {'command-line': 'sendkey ' + key + ' 40'})
@@ -198,6 +227,12 @@ def run_guest(args, scratch=None, storage_mode=None):
                         raise AssertionError(serial.read_text(errors='replace')[-2000:])
                     qmp('quit')
                     process.wait(timeout=10)
+                    return
+                if args.fs_bench:
+                    result = wait_for(r'FS_BENCH (PASS|FAIL)')
+                    if 'FS_BENCH PASS' not in result:
+                        raise AssertionError(f'Guest benchmark failed; inspect {serial}')
+                    record_benchmark(args, disk, result)
                     return
                 if args.rng:
                     if feed is not None:

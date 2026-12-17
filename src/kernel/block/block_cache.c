@@ -27,6 +27,17 @@ static buffer_head_t* bcache_lru_head = NULL;
 static buffer_head_t* bcache_lru_tail = NULL;
 static size_t        bcache_dirty_count = 0;
 
+static block_cache_stats_t counters;
+
+block_cache_stats_t block_cache_get_stats(void) {
+  kmutex_lock(&bcache_lock);
+  block_cache_stats_t snapshot = counters;
+  snapshot.dirty_buffers = bcache_dirty_count;
+  snapshot.pool_bytes = sizeof(bcache_pool);
+  kmutex_unlock(&bcache_lock);
+  return snapshot;
+}
+
 static inline uint32_t bcache_hash_key(block_device_t* device, uint64_t lba) {
   return (uint32_t)(((uintptr_t)device >> 4) ^ (uint32_t)lba) & (BCACHE_HASH_BUCKETS - 1u);
 }
@@ -104,6 +115,7 @@ static bool bcache_flush_locked(buffer_head_t* bh) {
   }
   block_device_t* dev = bh->device;
   if(dev->ops == NULL || dev->ops->write_blocks == NULL) {
+    counters.write_errors++;
     block_device_writeback_failed(dev);
     return false;
   }
@@ -118,7 +130,12 @@ static bool bcache_flush_locked(buffer_head_t* bh) {
   kmutex_unlock(&bcache_lock);
   bool ok = dev->ops->write_blocks(dev, lba, local, 1);
   kmutex_lock(&bcache_lock);
-  if(!ok) { block_device_writeback_failed(dev); }
+  if(ok) {
+    counters.writebacks++;
+  } else {
+    counters.write_errors++;
+    block_device_writeback_failed(dev);
+  }
   if(ok && bh->dirty) {
     bh->dirty = false;
     if(bcache_dirty_count > 0) {
@@ -163,6 +180,7 @@ static buffer_head_t* bcache_get_locked(block_device_t* device, uint64_t lba, bo
       bh->refcount++;
       bcache_lru_detach(bh);
       bcache_lru_push_front(bh);
+      counters.hits++;
       *fresh_block = false;
       return bh;
     }
@@ -211,6 +229,7 @@ static buffer_head_t* bcache_get_locked(block_device_t* device, uint64_t lba, bo
     }
 
     if(victim->valid) {
+      counters.evictions++;
       bcache_hash_remove(victim);
     }
 
@@ -223,6 +242,7 @@ static buffer_head_t* bcache_get_locked(block_device_t* device, uint64_t lba, bo
     bcache_hash_insert(victim);
     bcache_lru_detach(victim);
     bcache_lru_push_front(victim);
+    counters.misses++;
     *fresh_block = true;
     return victim;
   }
@@ -246,6 +266,7 @@ void block_cache_initialize(void) {
   if(bcache_initialized) {
     return;
   }
+  memset(&counters, 0, sizeof(counters));
   kmutex_init(&bcache_lock);
   kcondvar_init(&bcache_cv);
   memset(bcache_hash, 0, sizeof(bcache_hash));

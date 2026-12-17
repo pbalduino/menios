@@ -592,6 +592,7 @@ static int ext2_remount(void) {
   return rmdir(at) == 0 && ok;
 }
 
+int user_fs_bench(unsigned files);
 int user_random_check(const char* mode);
 
 int main(int argc, char** argv) {
@@ -599,6 +600,9 @@ int main(int argc, char** argv) {
     const char* value = getenv("VM_EXEC_TEST");
     return !(strcmp(argv[0], "/bin/vm_check") == 0 && argv[2][0] == '\0' && argv[3] == NULL &&
              value && strcmp(value, "page-end") == 0);
+  }
+  if(argc == 3 && !strcmp(argv[1], "fsbench")) {
+    return user_fs_bench(atoi(argv[2]));
   }
   if(argc == 2 && !strcmp(argv[1], "syncseed")) {
     ext2_sync_seed();

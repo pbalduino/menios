@@ -1,0 +1,56 @@
+name: Filesystems
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  filesystem:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build and inspection tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y nasm gdisk mtools e2fsprogs dosfstools xorriso qemu-system-x86 gcc-multilib graphviz pandoc
+          git init "$RUNNER_TEMP/limine"
+          git -C "$RUNNER_TEMP/limine" fetch --depth=1 https://github.com/limine-bootloader/limine.git 7a9013f305de0bea1f6310e76e7baba30499fef0
+          git -C "$RUNNER_TEMP/limine" checkout --detach FETCH_HEAD
+          make -C "$RUNNER_TEMP/limine"
+          echo "LIMINE_PATH=$RUNNER_TEMP/limine/limine" >> "$GITHUB_ENV"
+      - name: Build and run host regressions
+        run: |
+          make build DISK_SIZE_MIB=288
+          make vm-check-payload
+          make test
+          python3 scripts/build_disk.py build/test/fat.hdd build/bin config/network.conf fat32 --size-mib 144
+      - name: Check images and restore backups
+        run: |
+          python3 test/filesystem/check_image.py menios.hdd ext2 288
+          python3 test/filesystem/check_image.py build/test/fat.hdd fat32 144
+      - name: Boot and test filesystem operations
+        run: |
+          python3 scripts/qemu_iso_validation.py
+          python3 scripts/qemu_vm_validation.py --storage
+          python3 scripts/qemu_shell_validation.py --listings-only
+      - name: Measure both filesystems
+        run: |
+          mkdir -p build/fs-report
+          python3 scripts/qemu_vm_validation.py --fs-bench build/fs-report/ext2.json
+          python3 scripts/qemu_vm_validation.py --image build/test/fat.hdd --fs-bench build/fs-report/fat32.json
+          for fs in ext2 fat32; do
+            python3 scripts/fs_benchmark_compare.py "test/filesystem/$fs-baseline.json" "build/fs-report/$fs.json"
+          done
+      - name: Validate and render the filesystem guide
+        run: |
+          python3 test/filesystem/check_docs.py
+          dot -Tpng docs/diagrams/storage_layout.dot -o build/fs-report/storage_layout.png
+          printf '<base href="https://github.com/%s/blob/%s/docs/filesystem/">\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA" > "$RUNNER_TEMP/fs-base.html"
+          pandoc --standalone -M pagetitle="Filesystem operations and diagnostics" --include-in-header="$RUNNER_TEMP/fs-base.html" docs/filesystem/README.md -o build/fs-report/guide.html
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: filesystem-results
+          path: build/fs-report/

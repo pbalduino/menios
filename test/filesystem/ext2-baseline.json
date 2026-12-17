@@ -1,0 +1,73 @@
+{
+  "filesystem": "ext2",
+  "cpus": 2,
+  "block_bytes": 4096,
+  "metrics": {
+    "first_read": {
+      "ops": 64,
+      "ns": 38980000,
+      "hits": 0,
+      "misses": 768,
+      "evictions": 768,
+      "writes": 1,
+      "heap_bytes": 2226160,
+      "heap_delta": 64,
+      "pool_bytes": 2129920
+    },
+    "repeat_read": {
+      "ops": 64,
+      "ns": 48304000,
+      "hits": 0,
+      "misses": 756,
+      "evictions": 756,
+      "writes": 0,
+      "heap_bytes": 2226160,
+      "heap_delta": 0,
+      "pool_bytes": 2129920
+    },
+    "random_read": {
+      "ops": 64,
+      "ns": 44752000,
+      "hits": 0,
+      "misses": 756,
+      "evictions": 756,
+      "writes": 0,
+      "heap_bytes": 2226160,
+      "heap_delta": 0,
+      "pool_bytes": 2129920
+    },
+    "seq_write": {
+      "ops": 64,
+      "ns": 181200000,
+      "hits": 0,
+      "misses": 3068,
+      "evictions": 3068,
+      "writes": 3031,
+      "heap_bytes": 2226128,
+      "heap_delta": -32,
+      "pool_bytes": 2129920
+    },
+    "create": {
+      "ops": 256,
+      "ns": 1803278000,
+      "hits": 0,
+      "misses": 34588,
+      "evictions": 34588,
+      "writes": 10240,
+      "heap_bytes": 2226064,
+      "heap_delta": -64,
+      "pool_bytes": 2129920
+    },
+    "lookup": {
+      "ops": 256,
+      "ns": 1884045000,
+      "hits": 0,
+      "misses": 42000,
+      "evictions": 42000,
+      "writes": 1,
+      "heap_bytes": 2226064,
+      "heap_delta": 0,
+      "pool_bytes": 2129920
+    }
+  }
+}

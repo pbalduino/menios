@@ -17,6 +17,7 @@ RUN apt-get update && \
       gcc \
       gcc-multilib \
       gdisk \
+      dosfstools \
       e2fsprogs \
       git \
       grep \

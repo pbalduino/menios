@@ -61,7 +61,7 @@ digraph Issues {
     issue63 [label="#63  closed\nImplement block cache and buffer\nmanagement system", fillcolor="#d7eddf"];
     issue64 [label="#64  closed\nImplement filesystem library\n(FAT32/ext2/simple FS)", fillcolor="#d7eddf"];
     issue65 [label="#65  closed\nImplement VFS (Virtual File\nSystem) layer", fillcolor="#d7eddf"];
-    issue66 [label="#66  open\nCreate filesystem tooling and\ndocumentation", fillcolor="#fff0c5"];
+    issue66 [label="#66  closed\nCreate filesystem tooling and\ndocumentation", fillcolor="#d7eddf"];
     issue67 [label="#67  closed\nImplement network device driver\n(e1000/virtio-net)", fillcolor="#d7eddf"];
     issue68 [label="#68  closed\nImplement Ethernet II dispatch and\nbounded IPv4 ARP", fillcolor="#d7eddf"];
     issue69 [label="#69  closed\nImplement host IPv4, static\nrouting, ICMP and loopback", fillcolor="#d7eddf"];

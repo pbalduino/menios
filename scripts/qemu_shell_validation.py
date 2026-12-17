@@ -117,7 +117,7 @@ def main():
                 line("echo net-disk-ok > /home/net-disk-check")
                 line("cat /home/net-disk-check > /dev/ttyS0")
                 wait_for(lambda t: "\nnet-disk-ok\n" in t[start:], "AHCI write/read with shared network IRQ")
-                print("PASS /proc/netdev and FAT32 write/read with e1000 present", flush=True)
+                print("PASS /proc/netdev and root filesystem write/read with e1000 present", flush=True)
                 if args.powerdown_only:
                     qmp("system_powerdown")
                     process.wait(timeout=args.timeout)
@@ -166,7 +166,7 @@ def main():
                     if listing("/tmp/", "tmp") != ["listing-fixture"]:
                         raise AssertionError("tmpfs listing contains unrelated entries")
                     proc = listing("/proc", "proc")
-                    if set(proc) != {"meminfo", "heapinfo", "heap_profile", "devices", "netdev", "cpus", "mounts"}:
+                    if set(proc) != {"blockcache", "meminfo", "heapinfo", "heap_profile", "devices", "netdev", "cpus", "mounts"}:
                         raise AssertionError(f"Unexpected procfs entries: {proc}")
                     dev = listing("/dev", "dev")
                     if not {"zero", "null", "tty0", "eth0"}.issubset(dev) or {"tmp/", "dev/", "proc/"}.intersection(dev):

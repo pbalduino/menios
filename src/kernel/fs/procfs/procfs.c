@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include <time.h>
 
+#include <kernel/block_cache.h>
 #include <kernel/console.h>
 #include <kernel/file.h>
 #include <kernel/fs/core.h>
@@ -44,6 +45,8 @@ static bool procfs_generate_cpus(char** out_buffer, size_t* out_size);
 static bool procfs_generate_heapinfo(char** out_buffer, size_t* out_size);
 static bool procfs_generate_heap_profile(char** out_buffer, size_t* out_size);
 
+static bool procfs_generate_blockcache(char** out_buffer, size_t* out_size);
+
 static const procfs_entry_t procfs_entries[] = {
   { "mounts", vfs_mount_table },
   { "meminfo", procfs_generate_meminfo },
@@ -52,6 +55,7 @@ static const procfs_entry_t procfs_entries[] = {
   { "devices", procfs_generate_devices },
   { "cpus", procfs_generate_cpus },
   { "netdev", procfs_generate_netdev },
+  { "blockcache", procfs_generate_blockcache },
 };
 
 static size_t procfs_entry_count(void) {
@@ -544,6 +548,24 @@ static bool procfs_generate_netdev(char** out_buffer, size_t* out_size) {
     netdev_unlock(dev, flags);
   }
   if(!ok) {
+    kfree(buffer);
+    return false;
+  }
+  *out_buffer = buffer;
+  *out_size = used;
+  return true;
+}
+
+static bool procfs_generate_blockcache(char** out_buffer, size_t* out_size) {
+  block_cache_stats_t s = block_cache_get_stats();
+  char* buffer = kmalloc(320);
+  if(!buffer) { return false; }
+  size_t used = 0;
+  if(!procfs_append(buffer, 320, &used,
+                    "hits: %llu\nmisses: %llu\nevictions: %llu\nwritebacks: %llu\n"
+                    "write_errors: %llu\ndirty_buffers: %zu\npool_bytes: %zu\n",
+                    s.hits, s.misses, s.evictions, s.writebacks, s.write_errors,
+                    s.dirty_buffers, s.pool_bytes)) {
     kfree(buffer);
     return false;
   }

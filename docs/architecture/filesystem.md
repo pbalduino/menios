@@ -28,12 +28,12 @@ The ext2 build disables journaling, extents and extended attributes. Journaled v
 
 ### Support status and remaining validation
 
-The read/write driver and its use as the default root are delivered. The default GPT image uses 4 KiB filesystem blocks and 256-byte inodes. The host and secondary-disk tests use 1 KiB blocks and 128-byte inodes. The host sparse-file test reaches triple-indirect addressing just beyond 1 GiB on a small image. [Driver milestone #227](https://github.com/pbalduino/menios/issues/227)
+The read/write driver and its use as the default root are delivered. The default GPT image uses 4 KiB filesystem blocks and 256-byte inodes. The host and secondary-disk tests use 1 KiB blocks and 128-byte inodes. The host sparse-file test reaches triple-indirect addressing just beyond 4 GiB on a small image. [Driver milestone #227](https://github.com/pbalduino/menios/issues/227)
 
 To qualify the driver for a broader set of ext2 disks, the remaining work is:
 
 - **Format compatibility.** Exercise 2 KiB blocks and additional inode-size combinations. Test read-only and read/write mount outcomes for supported feature combinations, unknown incompatible flags and journaled volumes. Verify guest-written images with host e2fsprogs.
-- **Scale and performance.** Reproduce the original targets for files around 4 GB and directories with 100,000 entries. Compare sequential reads with FAT32 and record cached lookup and block allocation latency. The original targets were under 1 ms per cached lookup and under 100 µs per allocation. The guest `ls` has a 4 KiB listing buffer, so use the directory API for the scale test. [Original targets](https://github.com/pbalduino/menios/issues/227) · [Filesystem tooling and benchmarks #66](https://github.com/pbalduino/menios/issues/66)
+- **Scale and performance.** The sparse-file regression crosses 4 GiB. Qualify dense files near the size limit and directories with 100,000 entries. The QEMU benchmarks compare ext2 and FAT32 throughput and metadata lookups. Isolate cached lookup and block allocation latency for the original targets. The original targets were under 1 ms per cached lookup and under 100 µs per allocation. The guest `ls` has a 4 KiB listing buffer, so use the directory API for the scale test. [Original targets](https://github.com/pbalduino/menios/issues/227) · [Filesystem tools and benchmark guide](../filesystem/README.md)
 - **Physical storage.** When a supported AHCI machine is available, repeat the file-and-directory `fsync`, reboot and offline consistency checks on a disposable disk. QEMU and host fault injection cover completed virtual-device writes. [Hardware validation roadmap](../road/road_to_real_hardware.md)
 
 Image creation, inspection and general offline repair currently use e2fsprogs on the host. The guest can mount and unmount volumes. Its VFS has no `statvfs` interface for reporting free blocks and inodes to applications. Persistent device-node creation on ext2, extended attributes and ACLs would extend the current feature set. Ext2 already stores UID, GID and mode bits. Enforcing access by process credentials belongs to the multiuser milestone. [Multiuser roadmap](../road/road_to_multiuser.md)
@@ -142,6 +142,8 @@ the VFS, invoke the appropriate driver callbacks, convert results to
 - **access()** — Checks file permissions correctly.
 
 ## Regression checks
+
+See the [operations guide](../filesystem/README.md) for image inspection, backup, restore, cache counters and performance baselines.
 
 - `make test-block-cache` exercises partition-table validation and bounded I/O.
 - `make test-ext2` mounts and reads an e2fsprogs volume 16 times. Each unmount must release every tracked allocation, and the read-only mount must issue zero device writes. Writable tests inject device write and flush failures, check error delivery and retry, and ensure a failed unmount preserves the volume. They also cover independent opens, name reuse, offsets, descriptor metadata and final reclamation. A separate host process exits with two unlinked files open. The next writable mount must preserve a replacement file, recover the original free block and inode counts, and pass offline `e2fsck -fn`.

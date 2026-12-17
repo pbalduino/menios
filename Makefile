@@ -957,7 +957,7 @@ ifeq ($(OS_NAME),linux)
 	done
 
 	@test -r "$(NETWORK_CONFIG)" || { echo "Missing NETWORK_CONFIG: $(NETWORK_CONFIG)"; exit 1; }
-	python3 scripts/build_disk.py $(IMAGE_NAME).hdd $(OUTPUT_DIR) "$(NETWORK_CONFIG)" $(DISK_LAYOUT) $(if $(LEGACY_BIN_IMAGE),--from-fat32 "$(LEGACY_BIN_IMAGE)")
+	python3 scripts/build_disk.py $(IMAGE_NAME).hdd $(OUTPUT_DIR) "$(NETWORK_CONFIG)" $(DISK_LAYOUT) $(if $(DISK_SIZE_MIB),--size-mib "$(DISK_SIZE_MIB)") $(if $(LEGACY_BIN_IMAGE),--from-fat32 "$(LEGACY_BIN_IMAGE)")
 
 	@echo Building ISO
 	cp limine.conf $(OUTPUT_DIR)/limine.conf
@@ -968,7 +968,7 @@ ifeq ($(OS_NAME),linux)
         $(OUTPUT_DIR) -o $(IMAGE_NAME).iso
 	$(OUTPUT_DIR)/limine bios-install $(IMAGE_NAME).iso
 else
-	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make DISK_LAYOUT=$(DISK_LAYOUT) LEGACY_BIN_IMAGE='$(LEGACY_BIN_IMAGE)' EXTRA_CFLAGS='$(EXTRA_CFLAGS)' build"
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make DISK_LAYOUT=$(DISK_LAYOUT) DISK_SIZE_MIB='$(DISK_SIZE_MIB)' LEGACY_BIN_IMAGE='$(LEGACY_BIN_IMAGE)' EXTRA_CFLAGS='$(EXTRA_CFLAGS)' build"
 endif
 
 .PHONY: run
@@ -1364,7 +1364,7 @@ check-random: build vm-check-payload
 vm-check-payload: sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(OUTPUT_DIR)
-	$(SDK_BIN_DIR)/menios-gcc -g -fno-omit-frame-pointer test/user_vm_check.c test/user_signal_red_zone.S test/user_signal_mask.c test/user_random_check.c test/user_futex_check.c test/user_sync_check.c test/user_thread_debug.c test/user_pthread_check.c test/user_libc_threads.c -o $(OUTPUT_DIR)/vm_check.elf
+	$(SDK_BIN_DIR)/menios-gcc -g -fno-omit-frame-pointer test/user_vm_check.c test/user_fs_bench.c test/user_signal_red_zone.S test/user_signal_mask.c test/user_random_check.c test/user_futex_check.c test/user_sync_check.c test/user_thread_debug.c test/user_pthread_check.c test/user_libc_threads.c -o $(OUTPUT_DIR)/vm_check.elf
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make vm-check-payload"
 endif

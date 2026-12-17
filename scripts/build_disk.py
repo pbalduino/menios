@@ -11,18 +11,23 @@ def run(*args):
     subprocess.run(args, check=True)
 
 
-def build(image, out, config, layout, legacy_bin=None):
+def build(image, out, config, layout, legacy_bin=None, size_mib=None):
+    dual = layout == 'ext2'
+    if size_mib is None:
+        size_mib = 256 if dual else 128
+    if size_mib < (128 if dual else 64):
+        raise ValueError('disk too small for the requested layout')
+    total_sectors = size_mib * 2048
     with tempfile.TemporaryDirectory(dir=image.parent) as tmp:
         work = Path(tmp)
         disk = work / 'disk'
-        dual = layout == 'ext2'
         with disk.open('wb') as stream:
-            stream.truncate((256 if dual else 128) << 20)
+            stream.truncate(size_mib << 20)
         run('sgdisk', '-n', '1:2048:4095', '-t', '1:ef02', '-n',
             '2:4096:200703' if dual else '2:4096:0', '-t', '2:ef00', disk)
         esp = f'{disk}@@2M'
         # -T bounds mformat to partition 2 instead of the rest of the disk.
-        sectors = 196608 if dual else 262144 - 4096 - 33
+        sectors = 196608 if dual else total_sectors - 4096 - 33
         run('mformat', '-F', '-T', str(sectors), '-i', esp)
         run('mmd', '-i', esp, '::/EFI', '::/EFI/BOOT', '::/limine', '::/boot', '::/boot/limine')
         run('mcopy', '-i', esp, out/'kernel.elf', 'limine.conf', out/'limine-bios.sys', '::/')
@@ -57,7 +62,7 @@ def build(image, out, config, layout, legacy_bin=None):
                 link.symlink_to(target)
             (root/'etc/environment').write_text('PATH=/bin:/usr/bin\n')
             run('sgdisk', '-n', '3:200704:0', '-t', '3:8300', disk)
-            root_blocks = (524288 - 33 - 200704) // 8
+            root_blocks = (total_sectors - 33 - 200704) // 8
             volume = work/'root.ext2'
             run('mke2fs', '-q', '-t', 'ext2', '-b', '4096', '-I', '256', '-L', 'menios-root',
                 '-E', 'root_owner=0:0', '-d', root, '-F', volume, str(root_blocks))
@@ -87,5 +92,6 @@ if __name__ == '__main__':
     parser.add_argument('config', type=Path)
     parser.add_argument('layout', choices=('ext2', 'fat32'))
     parser.add_argument('--from-fat32', type=Path, help='import /bin from a legacy meniOS FAT-only disk')
+    parser.add_argument('--size-mib', type=int, help='total disk size in MiB')
     args = parser.parse_args()
-    build(args.image, args.output, args.config, args.layout, args.from_fat32)
+    build(args.image, args.output, args.config, args.layout, args.from_fat32, args.size_mib)
