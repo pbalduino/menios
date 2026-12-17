@@ -54,3 +54,12 @@ Validation on 2026-12-07: `make build` succeeded; 30 focused host tests passed
 stat tests). The native check passed with one configured CPU: root contained
 `dev/`, `tmp/`, `proc/` once each; fresh tmpfs was empty and then contained only
 `listing-fixture`; procfs and devfs exposed only their own entries.
+
+## Mount lifetime
+
+Path lookup pins the selected mount before releasing the mount-table lock.
+A successful open transfers its pin to the file until the last descriptor
+reference closes. Unmount returns `EBUSY` for active operations, open files,
+working directories, child mounts and the root. After unmount, paths resolve
+against the underlying filesystem again. Opening `/proc/mounts` captures a
+snapshot with the source, target, filesystem type and mount options.

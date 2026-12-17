@@ -3,6 +3,7 @@
 #include <string.h>
 #include <sys/fcntl.h>
 #include <kernel/file.h>
+#include <kernel/heap.h>
 #include <kernel/fs/vfs/vfs.h>
 #include <kernel/fs/tmpfs/tmpfs.h>
 #include <kernel/fs/devfs/devfs.h>
@@ -183,8 +184,30 @@ void test_listdir_syscall_preserves_mount_scope_and_buffer_bounds(void) {
   TEST_ASSERT_EQUAL_HEX8(0x5a, buffer[2]);
 }
 
+static void test_unmount_waits_for_files_children_and_active_lookups(void) {
+  file_t* f;
+  TEST_ASSERT_EQUAL_INT(0, vfs_open("/tmp/held", O_CREAT | O_RDWR, &f));
+  file_ref(f);
+  file_unref(f);
+  TEST_ASSERT_EQUAL_INT(-EBUSY, vfs_unmount("/tmp"));
+  file_unref(f);
+  TEST_ASSERT_TRUE(vfs_mount("/tmp/child", &driver, NULL, false));
+  TEST_ASSERT_EQUAL_INT(-EBUSY, vfs_unmount("/tmp"));
+  TEST_ASSERT_EQUAL_INT(0, vfs_unmount("/tmp/child"));
+  char* table;
+  size_t len;
+  TEST_ASSERT_TRUE(vfs_mount_table(&table, &len));
+  TEST_ASSERT_NOT_NULL(strstr(table, "tmpfs /tmp tmpfs rw 0 0\n"));
+  TEST_ASSERT_EQUAL_UINT(strlen(table), len);
+  kfree(table);
+  TEST_ASSERT_EQUAL_INT(0, vfs_unmount("/tmp"));
+  TEST_ASSERT_EQUAL_INT(-EINVAL, vfs_unmount("/tmp"));
+  TEST_ASSERT_EQUAL_INT(-EBUSY, vfs_unmount("/"));
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_unmount_waits_for_files_children_and_active_lookups);
   RUN_TEST(test_global_root_lists_direct_mounts);
   RUN_TEST(test_tmpfs_root_lists_only_its_files);
   RUN_TEST(test_device_and_proc_roots_do_not_replay_mounts);

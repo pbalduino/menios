@@ -37,11 +37,14 @@ typedef struct vfs_fs_driver_t {
   int (*chmod)(void* fs_ctx, const char* path, mode_t mode);
   int (*utimens)(void* fs_ctx, const char* path, const struct timespec times[2]);
   void (*destroy)(void* fs_ctx);
+  const char* name;
 } vfs_fs_driver_t;
 
 bool vfs_initialize(void);
 void vfs_shutdown(void);
 bool vfs_mount(const char* path, const vfs_fs_driver_t* driver, void* fs_ctx, bool read_only);
+int vfs_unmount(const char* path);
+bool vfs_mount_table(char** out, size_t* size);
 bool vfs_mount_root(const vfs_fs_driver_t* driver, void* fs_ctx, bool read_only);
 bool vfs_list(const char* path, vfs_dir_iter_t iter, void* context);
 bool vfs_read(const char* path, size_t offset, void* buffer, size_t length, size_t* bytes_read);

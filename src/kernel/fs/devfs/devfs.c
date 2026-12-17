@@ -391,6 +391,7 @@ int devfs_device_stat(char_device_t* device, struct stat* out_stat) {
 }
 
 static const vfs_fs_driver_t devfs_driver = {
+  .name = "devfs",
   .list = devfs_list,
   .read = devfs_read,
   .read_all = devfs_read_all,

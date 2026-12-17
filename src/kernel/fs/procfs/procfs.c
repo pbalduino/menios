@@ -45,6 +45,7 @@ static bool procfs_generate_heapinfo(char** out_buffer, size_t* out_size);
 static bool procfs_generate_heap_profile(char** out_buffer, size_t* out_size);
 
 static const procfs_entry_t procfs_entries[] = {
+  { "mounts", vfs_mount_table },
   { "meminfo", procfs_generate_meminfo },
   { "heapinfo", procfs_generate_heapinfo },
   { "heap_profile", procfs_generate_heap_profile },
@@ -418,6 +419,7 @@ static bool procfs_generate_devices(char** out_buffer, size_t* out_size) {
 }
 
 static const vfs_fs_driver_t procfs_driver = {
+  .name = "procfs",
   .list = procfs_list,
   .read = procfs_read,
   .read_all = procfs_read_all,

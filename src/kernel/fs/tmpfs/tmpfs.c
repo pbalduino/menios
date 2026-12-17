@@ -930,6 +930,7 @@ static void tmpfs_destroy(void* fs_ctx) {
 }
 
 static const vfs_fs_driver_t tmpfs_driver = {
+  .name = "tmpfs",
   .list = tmpfs_list,
   .read = tmpfs_read,
   .read_all = tmpfs_read_all,

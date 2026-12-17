@@ -10,6 +10,8 @@
 #include <time.h>
 
 #include <kernel/block_device.h>
+#include <kernel/proc.h>
+#include <kernel/kernel.h>
 #include <kernel/fs/core.h>
 #include <kernel/heap.h>
 #include <kernel/mutex.h>
@@ -80,7 +82,8 @@ static const char* vfs_debug_path(const char* path, char* buffer, size_t buffer_
 }
 
 typedef struct vfs_mount_entry_t {
-  char                        path[128];
+  unsigned                    refs;
+  char                        path[VFS_PATH_MAX];
   size_t                      path_len;
   const vfs_fs_driver_t*      driver;
   void*                       fs_ctx;
@@ -107,7 +110,7 @@ typedef struct vfs_file_buffer_t {
 
 static const file_ops_t vfs_file_ops;
 static bool vfs_stream_refresh_size(vfs_file_buffer_t* ctx);
-static bool vfs_resolve(const char* path,
+static bool vfs_resolve(vfs_mount_entry_t** pin, const char* path,
                         const vfs_fs_driver_t** driver_out,
                         void** fs_ctx_out,
                         char* relative,
@@ -182,6 +185,7 @@ static bool vfs_canonicalize(const char* input, char* out, size_t out_size, size
       return false;
     }
 
+    stack[depth++] = out_pos;
     if(out_pos > 1) {
       if(out_pos + 1 >= out_size) {
         return false;
@@ -189,7 +193,6 @@ static bool vfs_canonicalize(const char* input, char* out, size_t out_size, size
       out[out_pos++] = '/';
     }
 
-    stack[depth++] = out_pos;
     if(out_pos + seg_len >= out_size) {
       return false;
     }
@@ -260,7 +263,18 @@ static bool vfs_normalize_path(const char* path, char* out, size_t out_size, siz
   return true;
 }
 
+static void vfs_put_mount(void* ptr) {
+  vfs_mount_entry_t* entry = ptr;
+  if(entry && __atomic_sub_fetch(&entry->refs, 1, __ATOMIC_ACQ_REL) == 0) {
+    if(entry->driver->destroy) { entry->driver->destroy(entry->fs_ctx); }
+    kfree(entry);
+  }
+}
+
+static void vfs_drop_pin(vfs_mount_entry_t** entry) { vfs_put_mount(*entry); }
+
 bool vfs_path_info(const char* path, fs_path_info_t* out_info) {
+  vfs_mount_entry_t* pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
   const vfs_fs_driver_t* driver = NULL;
   void* fs_ctx = NULL;
   char relative[VFS_PATH_MAX];
@@ -270,7 +284,7 @@ bool vfs_path_info(const char* path, fs_path_info_t* out_info) {
     return false;
   }
 
-  if(!vfs_resolve(path, &driver, &fs_ctx, relative, sizeof(relative), &read_only)) {
+  if(!vfs_resolve(&pin, path, &driver, &fs_ctx, relative, sizeof(relative), &read_only)) {
     return false;
   }
 
@@ -312,16 +326,13 @@ void vfs_shutdown(void) {
 
   kmutex_lock(&vfs_lock);
   vfs_mount_entry_t* entry = vfs_mounts;
-  while(entry) {
-    vfs_mount_entry_t* next = entry->next;
-    if(entry->driver && entry->driver->destroy) {
-      entry->driver->destroy(entry->fs_ctx);
-    }
-    kfree(entry);
-    entry = next;
-  }
   vfs_mounts = NULL;
   kmutex_unlock(&vfs_lock);
+  while(entry) {
+    vfs_mount_entry_t* next = entry->next;
+    vfs_put_mount(entry);
+    entry = next;
+  }
   vfs_initialized = false;
 }
 
@@ -364,7 +375,7 @@ bool vfs_mount(const char* path, const vfs_fs_driver_t* driver, void* fs_ctx, bo
     return false;
   }
 
-  char normalized[128];
+  char normalized[VFS_PATH_MAX];
   size_t norm_len = 0;
   if(!vfs_normalize_path(path, normalized, sizeof(normalized), &norm_len)) {
     return false;
@@ -387,6 +398,7 @@ bool vfs_mount(const char* path, const vfs_fs_driver_t* driver, void* fs_ctx, bo
   memset(entry, 0, sizeof(*entry));
   memcpy(entry->path, normalized, norm_len + 1);
   entry->path_len = norm_len;
+  entry->refs = 1;
   entry->driver = driver;
   entry->fs_ctx = fs_ctx;
   entry->read_only = read_only;
@@ -394,15 +406,80 @@ bool vfs_mount(const char* path, const vfs_fs_driver_t* driver, void* fs_ctx, bo
   vfs_mounts = entry;
   kmutex_unlock(&vfs_lock);
 
-  serial_printf("vfs: mounted %s\n", entry->path);
+  serial_printf("vfs: mounted %s\n", normalized);
   return true;
+}
+
+int vfs_unmount(const char* path) {
+  char normalized[VFS_PATH_MAX];
+  size_t length;
+  if(!path || !*path || !vfs_normalize_path(path, normalized, sizeof(normalized), &length)) { return -EINVAL; }
+  if(length == 1) { return -EBUSY; }
+  kmutex_lock(&vfs_lock);
+  vfs_mount_entry_t** link = &vfs_mounts;
+  while(*link && strcmp((*link)->path, normalized)) { link = &(*link)->next; }
+  vfs_mount_entry_t* entry = *link;
+  int error = -EINVAL;
+  if(entry) {
+    error = -EBUSY;
+    if(__atomic_load_n(&entry->refs, __ATOMIC_ACQUIRE) != 1) { goto done; }
+    for(vfs_mount_entry_t* m = vfs_mounts; m; m = m->next) {
+      if(!strncmp(normalized, m->path, length) && m->path[length] == '/') { goto done; }
+    }
+    uint64_t irq = interrupts_save_disable();
+    bool busy = false;
+    for(unsigned i = 0; i < PROC_MAX; ++i) {
+      proc_info_p p = procs[i];
+      if(p && !strncmp(p->cwd, normalized, length) && (!p->cwd[length] || p->cwd[length] == '/')) { busy = true; break; }
+    }
+    interrupts_restore(irq);
+    if(busy) { goto done; }
+    *link = entry->next;
+    error = 0;
+  }
+done:
+  kmutex_unlock(&vfs_lock);
+  if(!error) { vfs_put_mount(entry); }
+  return error;
+}
+
+bool vfs_mount_table(char** out, size_t* size) {
+  kmutex_lock(&vfs_lock);
+  size_t capacity = 1;
+  for(vfs_mount_entry_t* m = vfs_mounts; m; m = m->next) {
+    const char* type = m->driver->name ? m->driver->name : "unknown";
+    capacity += 2 * strlen(type) + 4 * m->path_len + 16;
+  }
+  char* text = kmalloc(capacity);
+  size_t n = 0;
+  if(text) {
+    for(vfs_mount_entry_t* m = vfs_mounts; m; m = m->next) {
+      const char* type = m->driver->name ? m->driver->name : "unknown";
+      memcpy(text+n, type, strlen(type)); n += strlen(type);
+      text[n++] = ' ';
+      for(const char* p = m->path; *p; ++p) {
+        const char* escape = *p == ' ' ? "\\040" : *p == '\t' ? "\\011" :
+                             *p == '\n' ? "\\012" : *p == '\\' ? "\\134" : NULL;
+        if(escape) { memcpy(text+n, escape, 4); n += 4; }
+        else { text[n++] = *p; }
+      }
+      text[n++] = ' ';
+      memcpy(text+n, type, strlen(type)); n += strlen(type);
+      memcpy(text+n, m->read_only ? " ro 0 0\n" : " rw 0 0\n", 8); n += 8;
+    }
+    text[n] = 0;
+  }
+  kmutex_unlock(&vfs_lock);
+  *out = text;
+  *size = n;
+  return text != NULL;
 }
 
 bool vfs_mount_root(const vfs_fs_driver_t* driver, void* fs_ctx, bool read_only) {
   return vfs_mount("/", driver, fs_ctx, read_only);
 }
 
-static bool vfs_resolve(const char* path,
+static bool vfs_resolve(vfs_mount_entry_t** pin, const char* path,
                         const vfs_fs_driver_t** driver_out,
                         void** fs_ctx_out,
                         char* relative,
@@ -412,7 +489,7 @@ static bool vfs_resolve(const char* path,
     return false;
   }
 
-  char normalized[128];
+  char normalized[VFS_PATH_MAX];
   size_t norm_len = 0;
   if(!vfs_normalize_path(path, normalized, sizeof(normalized), &norm_len)) {
     return false;
@@ -421,6 +498,10 @@ static bool vfs_resolve(const char* path,
   kmutex_lock(&vfs_lock);
   size_t prefix_len = 0;
   vfs_mount_entry_t* entry = vfs_find_mount_locked(normalized, norm_len, &prefix_len);
+  if(entry) {
+    __atomic_add_fetch(&entry->refs, 1, __ATOMIC_RELAXED);
+    *pin = entry;
+  }
   kmutex_unlock(&vfs_lock);
 
   if(entry == NULL || entry->driver == NULL) {
@@ -510,6 +591,7 @@ static bool vfs_list_driver_entry(const fs_dir_entry_t* entry, void* context) {
 }
 
 bool vfs_list(const char* path, vfs_dir_iter_t iter, void* context) {
+  vfs_mount_entry_t* pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
   const vfs_fs_driver_t* driver = NULL;
   void* fs_ctx = NULL;
   char relative[VFS_PATH_MAX];
@@ -517,7 +599,7 @@ bool vfs_list(const char* path, vfs_dir_iter_t iter, void* context) {
   size_t directory_len;
 
   if(iter == NULL || !vfs_normalize_path(path, normalized, sizeof(normalized), &directory_len) ||
-     !vfs_resolve(normalized, &driver, &fs_ctx, relative, sizeof(relative), NULL) || driver->list == NULL) {
+     !vfs_resolve(&pin, normalized, &driver, &fs_ctx, relative, sizeof(relative), NULL) || driver->list == NULL) {
     return false;
   }
 
@@ -558,11 +640,12 @@ bool vfs_list(const char* path, vfs_dir_iter_t iter, void* context) {
 }
 
 bool vfs_read(const char* path, size_t offset, void* buffer, size_t length, size_t* bytes_read) {
+  vfs_mount_entry_t* pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
   const vfs_fs_driver_t* driver = NULL;
   void* fs_ctx = NULL;
   char relative[VFS_PATH_MAX];
 
-  if(!vfs_resolve(path, &driver, &fs_ctx, relative, sizeof(relative), NULL)) {
+  if(!vfs_resolve(&pin, path, &driver, &fs_ctx, relative, sizeof(relative), NULL)) {
     return false;
   }
   if(driver->read == NULL) {
@@ -572,11 +655,12 @@ bool vfs_read(const char* path, size_t offset, void* buffer, size_t length, size
 }
 
 bool vfs_read_all(const char* path, void** out_buffer, size_t* out_size) {
+  vfs_mount_entry_t* pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
   const vfs_fs_driver_t* driver = NULL;
   void* fs_ctx = NULL;
   char relative[VFS_PATH_MAX];
 
-  if(!vfs_resolve(path, &driver, &fs_ctx, relative, sizeof(relative), NULL)) {
+  if(!vfs_resolve(&pin, path, &driver, &fs_ctx, relative, sizeof(relative), NULL)) {
     return false;
   }
   if(driver->read_all == NULL) {
@@ -591,10 +675,11 @@ int vfs_read_all_bounded(const char* path, size_t limit, void** out_buffer, size
   if(!path || !out_buffer || !out_size) { return -EINVAL; }
   *out_buffer = NULL;
   *out_size = 0;
+  vfs_mount_entry_t* pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
   const vfs_fs_driver_t* driver;
   void* fs_ctx;
   char relative[VFS_PATH_MAX];
-  if(!vfs_resolve(path, &driver, &fs_ctx, relative, sizeof(relative), NULL)) { return -ENOENT; }
+  if(!vfs_resolve(&pin, path, &driver, &fs_ctx, relative, sizeof(relative), NULL)) { return -ENOENT; }
   if(!driver->stat || !driver->read) { return -ENOSYS; }
 
   fs_path_info_t info;
@@ -1180,12 +1265,13 @@ int vfs_open(const char* path, int flags, file_t** out_file) {
 
   *out_file = NULL;
 
+  vfs_mount_entry_t* pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
   const vfs_fs_driver_t* driver = NULL;
   void* fs_ctx = NULL;
   char relative[VFS_PATH_MAX];
 
   bool read_only = true;
-  if(!vfs_resolve(path, &driver, &fs_ctx, relative, sizeof(relative), &read_only)) {
+  if(!vfs_resolve(&pin, path, &driver, &fs_ctx, relative, sizeof(relative), &read_only)) {
     serial_printf("vfs_open: resolve failed path=%s\n", path ? path : "(null)");
     return -ENOENT;
   }
@@ -1200,6 +1286,11 @@ int vfs_open(const char* path, int flags, file_t** out_file) {
                       flags,
                       rc,
                       read_only ? "yes" : "no");
+      }
+      if(rc == 0 && *out_file) {
+        (*out_file)->mount = pin;
+        (*out_file)->release_mount = vfs_put_mount;
+        pin = NULL;
       }
       return rc;
     }
@@ -1218,6 +1309,11 @@ int vfs_open(const char* path, int flags, file_t** out_file) {
                   buffered,
                   read_only ? "yes" : "no");
   }
+  if(buffered == 0 && *out_file) {
+    (*out_file)->mount = pin;
+    (*out_file)->release_mount = vfs_put_mount;
+    pin = NULL;
+  }
   return buffered;
 }
 
@@ -1226,12 +1322,13 @@ int vfs_unlink(const char* path) {
     return -EINVAL;
   }
 
+  vfs_mount_entry_t* pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
   const vfs_fs_driver_t* driver = NULL;
   void* fs_ctx = NULL;
   char relative[VFS_PATH_MAX];
   bool read_only = true;
 
-  if(!vfs_resolve(path, &driver, &fs_ctx, relative, sizeof(relative), &read_only)) {
+  if(!vfs_resolve(&pin, path, &driver, &fs_ctx, relative, sizeof(relative), &read_only)) {
     return -ENOENT;
   }
 
@@ -1251,12 +1348,13 @@ int vfs_rmdir(const char* path) {
     return -EINVAL;
   }
 
+  vfs_mount_entry_t* pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
   const vfs_fs_driver_t* driver = NULL;
   void* fs_ctx = NULL;
   char relative[VFS_PATH_MAX];
   bool read_only = true;
 
-  if(!vfs_resolve(path, &driver, &fs_ctx, relative, sizeof(relative), &read_only)) {
+  if(!vfs_resolve(&pin, path, &driver, &fs_ctx, relative, sizeof(relative), &read_only)) {
     return -ENOENT;
   }
 
@@ -1276,12 +1374,13 @@ int vfs_mknod(const char* path, mode_t mode, dev_t dev) {
     return -EINVAL;
   }
 
+  vfs_mount_entry_t* pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
   const vfs_fs_driver_t* driver = NULL;
   void* fs_ctx = NULL;
   char relative[VFS_PATH_MAX];
   bool read_only = true;
 
-  if(!vfs_resolve(path, &driver, &fs_ctx, relative, sizeof(relative), &read_only)) {
+  if(!vfs_resolve(&pin, path, &driver, &fs_ctx, relative, sizeof(relative), &read_only)) {
     return -ENOENT;
   }
 
@@ -1306,12 +1405,13 @@ int vfs_mkdir(const char* path) {
     return -EINVAL;
   }
 
+  vfs_mount_entry_t* pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
   const vfs_fs_driver_t* driver = NULL;
   void* fs_ctx = NULL;
   char relative[VFS_PATH_MAX];
   bool read_only = true;
 
-  if(!vfs_resolve(path, &driver, &fs_ctx, relative, sizeof(relative), &read_only)) {
+  if(!vfs_resolve(&pin, path, &driver, &fs_ctx, relative, sizeof(relative), &read_only)) {
     return -ENOENT;
   }
 
@@ -1352,25 +1452,27 @@ int vfs_rename(const char* old_path, const char* new_path) {
     return 0;
   }
 
+  vfs_mount_entry_t* old_pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
   const vfs_fs_driver_t* old_driver = NULL;
   void* old_ctx = NULL;
   char old_relative[VFS_PATH_MAX];
   bool old_read_only = true;
 
-  if(!vfs_resolve(old_path, &old_driver, &old_ctx, old_relative, sizeof(old_relative), &old_read_only)) {
+  if(!vfs_resolve(&old_pin, old_path, &old_driver, &old_ctx, old_relative, sizeof(old_relative), &old_read_only)) {
     return -ENOENT;
   }
 
+  vfs_mount_entry_t* new_pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
   const vfs_fs_driver_t* new_driver = NULL;
   void* new_ctx = NULL;
   char new_relative[VFS_PATH_MAX];
   bool new_read_only = true;
 
-  if(!vfs_resolve(new_path, &new_driver, &new_ctx, new_relative, sizeof(new_relative), &new_read_only)) {
+  if(!vfs_resolve(&new_pin, new_path, &new_driver, &new_ctx, new_relative, sizeof(new_relative), &new_read_only)) {
     return -ENOENT;
   }
 
-  if(old_driver != new_driver || old_ctx != new_ctx) {
+  if(old_pin != new_pin) {
     return -EXDEV;
   }
 
@@ -1390,12 +1492,13 @@ int vfs_chmod(const char* path, mode_t mode) {
     return -EINVAL;
   }
 
+  vfs_mount_entry_t* pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
   const vfs_fs_driver_t* driver = NULL;
   void* fs_ctx = NULL;
   char relative[VFS_PATH_MAX];
   bool read_only = true;
 
-  if(!vfs_resolve(path, &driver, &fs_ctx, relative, sizeof(relative), &read_only)) {
+  if(!vfs_resolve(&pin, path, &driver, &fs_ctx, relative, sizeof(relative), &read_only)) {
     return -ENOENT;
   }
 
@@ -1415,12 +1518,13 @@ int vfs_utimens(const char* path, const struct timespec times[2]) {
     return -EINVAL;
   }
 
+  vfs_mount_entry_t* pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
   const vfs_fs_driver_t* driver = NULL;
   void* fs_ctx = NULL;
   char relative[VFS_PATH_MAX];
   bool read_only = true;
 
-  if(!vfs_resolve(path, &driver, &fs_ctx, relative, sizeof(relative), &read_only)) {
+  if(!vfs_resolve(&pin, path, &driver, &fs_ctx, relative, sizeof(relative), &read_only)) {
     return -ENOENT;
   }
 
@@ -1573,6 +1677,7 @@ static void fat32_destroy_adapter(void* fs_ctx) {
 }
 
 static const vfs_fs_driver_t fat32_driver = {
+  .name = "fat32",
   .list = fat32_list_adapter,
   .read = fat32_read_adapter,
   .read_all = fat32_read_all_adapter,

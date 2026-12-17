@@ -394,6 +394,8 @@ file_t* file_create(const file_ops_t* ops, void* private_data, uint32_t mode) {
   handle->private_data = private_data;
   handle->subscriptions = NULL;
   handle->device_next = NULL;
+  handle->mount = NULL;
+  handle->release_mount = NULL;
   handle->refcount = 1;
   handle->mode = mode;
   return handle;
@@ -411,6 +413,7 @@ static void file_destroy(file_t* file) {
   if(file->ops && file->ops->close) {
     file->ops->close(file);
   }
+  if(file->release_mount) { file->release_mount(file->mount); }
   kfree(file);
 }
 
