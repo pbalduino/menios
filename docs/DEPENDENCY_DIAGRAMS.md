@@ -15,6 +15,7 @@ another issue, as happened with #341 and the socket tracker #71.
 | Signal delivery | AMD64 user stack at handler entry, including the red zone and optional signal information | [DOT](diagrams/signal_stack_frame.dot) | [PNG](diagrams/signal_stack_frame.png) |
 | Framebuffer mappings | Display memory, backbuffer references and the lifetime of a forked copy | [DOT](diagrams/framebuffer_mapping.dot) | [PNG](diagrams/framebuffer_mapping.png) |
 | Kernel randomness | First seed, periodic reseeding, request limit and VM restore | [DOT](diagrams/kernel_random.dot) | [PNG](diagrams/kernel_random.png) |
+| Default disk | BIOS boot partition, FAT32 ESP, ext2 root and VFS mount paths | [DOT](diagrams/storage_layout.dot) | [PNG](diagrams/storage_layout.png) |
 | Kernel dispatch | User pthread placement, service on the bootstrap processor, blocking and wakeup | [DOT](diagrams/kernel_dispatch.dot) | [PNG](diagrams/kernel_dispatch.png) |
 
 The full graph includes GitHub blocking relations and sub-issues, prerequisites

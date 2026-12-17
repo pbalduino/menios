@@ -52,7 +52,7 @@ A release that meets this milestone must satisfy all of the following:
    - `fork`, `execve`, `waitpid`, `read`, `write`, `dup2`, `close`, `sleep` reachable from userland.
    - Future: `pipe`, `signal`, `mmap` enhancements for scripting.
 3. **Filesystem Mounts** *(Complete / Follow-up)*
-   - FAT32 root mounted before init launches userland.
+   - The kernel mounts the ext2 root before init launches userland. FAT-only images use their ESP as root.
    - `/dev` (devfs) mounted before the shell reads stdin/stdout.
    - `/tmp` mounted (verify permissions + usage from shell scripts).
 4. **Console and Input Drivers** *(Complete)*

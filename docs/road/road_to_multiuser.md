@@ -36,10 +36,10 @@ Multiple accounts do not require multiple simultaneous sessions in the first del
 | Area | Current implementation and remaining gap |
 | --- | --- |
 | Process identity | `proc_info_t` in `include/kernel/proc.h` has no UID/GID credentials or supplementary groups. The system has an implicit single-user policy, not an implemented root/user distinction. |
-| File metadata | `struct stat` exposes UID/GID fields, but `fs_path_info_to_stat()` in `include/kernel/fs/core.h` supplies zero for both. `fs_path_info_t` has mode/timestamp metadata but no owner/group fields. |
+| File metadata | `struct stat` exposes UID/GID fields, and the ext2 driver supplies persistent inode ownership. Filesystems with synthetic ownership use zero. |
 | Mode changes | `SYS_CHMOD` and `SYS_FCHMOD` already delegate to filesystem operations. FAT32 maps writable bits to its read-only attribute; tmpfs stores mode metadata in memory. Neither constitutes complete user/group authorization. |
 | Creation mask | `umask()` in `src/libc/stat.c` keeps a static libc value. It is not a kernel-enforced process creation mask and does not provide the required lifecycle/exec semantics. |
-| Storage | The root filesystem is FAT32; VFS already mounts devfs, procfs, and tmpfs. No ext2 driver is implemented. Do not plan VFS or mount-point support as work from zero. |
+| Storage | The default root is writable ext2. VFS also mounts the FAT32 ESP, devfs, procfs and tmpfs. |
 | Signals | `syscall_kill_handler()` rejects the kernel process as a target but does not check caller/target ownership. Existing signals and Mosh job control can be reused with explicit authorization/session rules. |
 | Terminal | `/dev/tty0` supports basic I/O, console claim/release, and `TIOCGWINSZ`. Termios attributes, full session control, and PTYs remain separate work. |
 | Tests | Filesystem metadata, process lifecycle, and terminal features have existing tests. Cross-user authorization cannot be claimed from those tests. |
@@ -71,10 +71,10 @@ Current code references: [process state](../../include/kernel/proc.h), [filesyst
 
 FAT32 has no native Unix UID/GID or full mode storage. Choose and document one of these approaches:
 
-1. Use fixed owner/group/mode policy for FAT32 mounts and a filesystem with persistent POSIX metadata for private data, such as a future writable ext2 implementation.
+1. Use fixed owner/group/mode policy for FAT32 mounts and a filesystem with persistent POSIX metadata for private data, such as the ext2 root.
 2. Design protected auxiliary metadata, including synchronization with file creation, rename, deletion, and recovery. This has its own persistence and consistency costs.
 
-A mount-wide policy alone cannot represent different owners for individual home directories on the same FAT32 volume. Existing FAT32 `chmod` support must not be presented as that capability. Ext2 is a candidate, not a prerequisite for designing credentials or for in-memory tests; read-only ext2 would not satisfy writable account/home storage requirements.
+A mount-wide policy alone cannot represent different owners for individual home directories on the same FAT32 volume. Existing FAT32 `chmod` support must not be presented as that capability. The writable ext2 root can store per-user ownership. Credential checks still belong in the kernel.
 
 **Deliverables**
 
@@ -162,7 +162,7 @@ Each milestone should have bounded acceptance criteria, tests, and documentation
 | #65, #189, #181 | Existing VFS, FAT32 writing, and tmpfs foundations. They do not establish per-user authorization. |
 | #365, #366, #367, #317 | Completed mode, pseudo-filesystem metadata, FAT32 metadata, and timestamp work. FAT32 remains limited by its native format; tmpfs data remains volatile. |
 | [#232](https://github.com/pbalduino/menios/issues/232#issuecomment-7552784194) | Closed as **not planned** on 2026-12-09. The useful chmod/fchmod subset exists; chown, ownership enforcement, and the broader proposal were not delivered. Create or rescope follow-ups only when multi-user work is explicitly prioritized. |
-| [#227](https://github.com/pbalduino/menios/issues/227) | Future ext2 support, one possible persistent metadata backend. Not a blanket dependency for all phases. |
+| [#227](https://github.com/pbalduino/menios/issues/227) | Writable ext2 with persistent ownership and modes. |
 | [#169](https://github.com/pbalduino/menios/issues/169), [#336](https://github.com/pbalduino/menios/issues/336), [#462](https://github.com/pbalduino/menios/issues/462) | TTY, termios, and device readiness work shared with single-user applications. PTY/session scope must be made explicit when planned. |
 | [#139](https://github.com/pbalduino/menios/issues/139) | Kernel randomness for in-system credential provisioning is available with the QEMU entropy device. Physical machines still need a trusted seed source. |
 

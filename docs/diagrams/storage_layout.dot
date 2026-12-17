@@ -1,0 +1,16 @@
+digraph storage {
+  graph [rankdir=LR, bgcolor="white", pad=0.25, nodesep=0.35, ranksep=0.65];
+  node [shape=box, style="rounded,filled", fontname="Helvetica", color="#40596b", fillcolor="#edf4f7"];
+  edge [fontname="Helvetica", color="#516878", fontsize=10];
+  disk [label="Default QEMU disk\nsata0 · GPT"];
+  bios [label="p1 · BIOS boot\nLimine BIOS stage"];
+  esp [label="p2 · FAT32 ESP\nEFI loader, Limine, kernel"];
+  root [label="p3 · ext2\n/bin, /etc, /home, /usr"];
+  bootpath [label="/boot", fillcolor="#d7eddf"];
+  rootpath [label="/", fillcolor="#d7eddf"];
+  virtual [label="devfs at /dev\nprocfs at /proc\ntmpfs at /tmp", fillcolor="#d7eddf"];
+  disk -> {bios esp root};
+  esp -> bootpath [label="mount"];
+  root -> rootpath [label="mount"];
+  rootpath -> virtual [label="child mounts"];
+}

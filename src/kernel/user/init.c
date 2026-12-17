@@ -33,8 +33,20 @@ static void init_mount_root(void) {
     serial_printf("init: no partitioned SATA disk available\n");
     return;
   }
-  if(!vfs_mount_fat32_root(device)) {
-    serial_printf("init: no FAT32 root on %s\n", device->name);
+  block_device_t* fat = NULL;
+  block_device_t* root = NULL;
+  for(block_device_t* part = block_device_first(); part; part = block_device_next(part)) {
+    if(part->parent != device) { continue; }
+    if(part->partition_kind == PART_EFI || part->partition_kind == PART_FAT) { fat = part; }
+    if(!root && part->partition_kind == PART_LINUX && !ext2_mount_at(part,"/",0)) { root = part; }
+  }
+  if(root) {
+    serial_printf("init: mounted ext2 root on %s\n",root->name);
+    if(!fat || vfs_mount_fat32_slice(fat,"/boot",0)) { serial_printf("init: boot volume unavailable\n"); }
+  } else if(fat && !vfs_mount_fat32_slice(fat,"/",0)) {
+    serial_printf("init: mounted FAT32 root on '%s'\n",device->name);
+  } else {
+    serial_printf("init: no supported root filesystem\n");
   }
 }
 

@@ -1,20 +1,25 @@
-# Filesystem Library
+# Filesystems and mounts
 
-The storage stack now includes a minimal filesystem layer capable of mounting
-and reading FAT32 volumes discovered on GPT-partitioned disks. The initial
-implementation is intentionally small but provides the primitives needed to load
-configuration files and, eventually, user binaries from persistent storage.
+The default disk boots from a FAT32 EFI System Partition and runs userspace from an ext2 root. On the standard QEMU disk, the kernel mounts `/dev/sata0p3` at `/` and `/dev/sata0p2` at `/boot`. Partition 1 is reserved for BIOS boot. A FAT-only build mounts the ESP at `/`. The kernel, Limine files and EFI loader stay on the ESP in both layouts.
 
-## Design Overview
+[Disk and mount diagram](../diagrams/storage_layout.png)
 
-- **Mount points** – `fs_mount_fat32_first()` scans the attached block device
-  for GPT entries, validates their boot sector, and mounts the first partition
-  that exposes a FAT32 volume. Callers receive an opaque `fs_mount_t` handle
-  describing the mounted filesystem.
-- **GPT awareness** – The mount logic parses the primary GPT header and partition
-  table directly from the disk, avoiding assumptions about hard-coded offsets.
-  Only partitions with a non-zero type GUID are considered; each candidate is
-  validated against the FAT32 BPB before use.
+## Boot and mount lifetime
+
+`src/kernel/user/init.c` discovers SATA partitions before launching userspace. It prefers the boot disk named `sata0`, tries Linux partition candidates for the root, and selects the FAT volume when no ext2 candidate mounts. devfs, procfs and tmpfs appear at `/dev`, `/proc` and `/tmp`. The mount table reports the source, target, filesystem and flags in `/proc/mounts`.
+
+The VFS selects the longest matching mount path at a component boundary. Lookups and open files take references under the mount-table lock. The root, a filesystem with active references or child mounts, and the filesystem containing a process's current directory return `EBUSY` on unmount. A read-only mount rejects mutations. A noexec mount rejects execution and executable mappings.
+
+## ext2
+
+`src/kernel/fs/ext2/ext2.c` adapts the kernel block API to the vendored lwext4 core, built with its ext2 feature set. The adapter serializes library calls because the library shares a mount registry across volumes. Disk access goes through the partition and its parent cache. The library validates the superblock and block-group geometry, manages allocation bitmaps, and follows direct and indirect block pointers.
+
+Regular files support reads, writes, truncation and zero-filled gaps. The driver persists directory entries, symbolic and hard links, mode, owner, group and timestamps. `stat` reports the target inode and `lstat` reports the final link. The pathname walker resolves relative targets against the containing directory and returns `ELOOP` after 40 links. FAT32 continues to use synthetic ownership. Process credentials and multiuser permission enforcement are separate roadmap items.
+
+The ext2 build disables journaling, extents and extended attributes. Journaled volumes are rejected during probing. Keep ext2 backups and use host e2fsprogs for offline checks following an unclean shutdown. Writable VFS streams currently retain a pathname. Applications that need to continue writing through a descriptor after its last name is removed require inode-backed open handles.
+
+## FAT32 driver
+
 - **In-memory FAT** – The driver loads the first FAT into kernel memory during
   mount. The table provides fast cluster-chain traversal for file and directory
   operations while keeping the code simple. The current disk image requires only
@@ -34,32 +39,6 @@ configuration files and, eventually, user binaries from persistent storage.
   `limine.conf`, `EFI/BOOT/BOOTX64.EFI`). The driver falls back to short 8.3
   aliases when no LFN metadata exists.
 
-## Integration Points
-
-- `src/kernel/fs/fat32.c` implements the GPT scanner, FAT32 parser, and the
-  public API surface declared in `include/kernel/fs.h`.
-- `user_demo_launch()` now demonstrates the stack end-to-end: it mounts the SATA
-  disk through the VFS, walks the FAT32 directory tree (depth-limited), and logs
-  both the top-level entries and the first layer of children to `com1.log`.
-- The FAT32 mount plugs into the VFS dispatcher declared in `include/kernel/vfs.h`.
-  `vfs_mount_fat32_root()` discovers the first GPT partition, registers it at
-  the `/` mountpoint, and exposes generic helpers such as `vfs_list()` and
-  `vfs_open()`. The open helper now returns `int` error codes and fills an
-  output `file_t*`, rejecting write/create flags (`-EROFS`) while falling back
-  to a read-only, buffered view when the filesystem driver does not offer a
-  native `open` implementation.
-- The VFS layer feeds the existing file-descriptor subsystem (`file.c`), so
-  `fopen("/path", "r")` transparently loads data from the mounted FAT32 volume
-  while other sources (serial, framebuffer) continue to use bespoke handlers.
-- Userspace now reaches the filesystem via the usual Unix syscalls: `open`
-  installs descriptors backed by the VFS, `read`/`write` reuse the existing file
-  helpers, and `lseek` walks the per-file offsets maintained by the buffered
-  `vfs_open()` context.
-- Regression coverage exercises the syscall dispatcher and VFS bridge end to
-  end: a Unity harness issues `SYS_OPEN`/`SYS_READ`/`SYS_LSEEK`/`SYS_CLOSE`
-  requests, validating descriptor allocation, stream positioning, and error
-  propagation for missing files or unsupported write flags.
-
 ## File Metadata (stat family)
 
 The filesystem layer now exposes file metadata through a unified infrastructure
@@ -68,7 +47,7 @@ userspace programs to query file properties via the POSIX stat() family.
 
 ### Architecture
 
-**Kernel Infrastructure** (`include/kernel/fs.h:24`, `src/kernel/fs/fat32.c:2721`):
+**Kernel Infrastructure** (`include/kernel/fs/core.h`, `src/kernel/fs/fat32/fat32.c`):
 - `struct fs_path_info` — uniform descriptor for file metadata including size,
   permissions, timestamps, file type, ownership, and inode number.
 - `fs_path_info_to_stat()` — helper to convert `fs_path_info` to POSIX
@@ -107,7 +86,7 @@ the VFS, invoke the appropriate driver callbacks, convert results to
 
 ### Driver Support
 
-**FAT32** (`src/kernel/fs/fat32.c`):
+**FAT32** (`src/kernel/fs/fat32/fat32.c`):
 - Implements `.stat` callback (`fat32_stream_stat()`).
 - Populates `fs_path_info` with cluster-derived metadata including timestamps,
   DOS attribute byte, and derived POSIX mode bits.
@@ -136,36 +115,9 @@ the VFS, invoke the appropriate driver callbacks, convert results to
 - **realpath()** — Resolves canonical paths and verifies existence.
 - **access()** — Checks file permissions correctly.
 
-### Outstanding Work
+## Regression checks
 
-- ~~**Issue #367** — Parse rich FAT32 metadata (timestamps, DOS attributes, LFN
-  information).~~ ✅ Completed
-- ~~**Issue #317** — Implement `utime()` syscall to modify file timestamps~~ ✅ Completed
-- **Issue #368** — Complete `pathconf()` implementation for all POSIX queries.
-
-## Limitations and Follow-up Work
-
-- Write support remains limited to buffered, single-writer use cases; unlinking
-  currently handles regular files and empty directories, but recursive pruning
-  or concurrent writers still need design work.
-- Only the primary GPT is consulted. Mirroring, MBR fallbacks, and partition
-  attributes are not validated yet.
-- The global block cache (Issue #63) keeps frequently accessed sectors resident,
-  so repeated directory walks avoid redundant DMA transactions.
-- There is no generic mount manager; callers track their own `fs_mount_t`
-  handles. The upcoming VFS layer (Issue #65) should centralize mount tables
-  and expose filesystem namespaces.
-
-Despite these gaps, the kernel can now load configuration files directly from
-its install media—an essential milestone on the road to user-space loaders and a
-shell.
-
-## ext2
-
-`src/kernel/fs/ext2/ext2.c` adapts the kernel block API to the vendored lwext4 core, built with its ext2 feature set. The adapter serializes library calls because the library shares a mount registry across volumes. Disk access goes through the partition and its parent cache. The library validates the superblock and block-group geometry, manages allocation bitmaps, and follows direct and indirect block pointers.
-
-Regular files support reads, writes, truncation and zero-filled gaps. The driver persists directory entries, symbolic and hard links, mode, owner, group and timestamps. `stat` reports the target inode and `lstat` reports the final link. The pathname walker resolves relative targets against the containing directory and returns `ELOOP` after 40 links. FAT32 continues to use synthetic ownership. Process credentials and multiuser permission enforcement are separate roadmap items.
-
-The ext2 build disables journaling, extents and extended attributes. Journaled volumes are rejected during probing. Keep ext2 backups and use host e2fsprogs for offline checks following an unclean shutdown. Writable VFS streams currently retain a pathname. Applications that need to continue writing through a descriptor after its last name is removed require inode-backed open handles.
-
-Run `make test-ext2` to exercise 16 read-only mount cycles and check that every kernel allocation and mount slot is released.
+- `make test-block-cache` exercises partition-table validation and bounded I/O.
+- `make test-ext2` mounts and reads an e2fsprogs volume 16 times. Each unmount must release every tracked allocation, and the read-only mount must issue zero device writes.
+- `python3 scripts/qemu_vm_validation.py` checks VFS mounts and tmpfs links. On the ext2 image it also checks boot files, symbolic links and the installed executables.
+- `python3 scripts/qemu_vm_validation.py --storage` attaches a second disk with an MBR and a 1 KiB-block ext2 filesystem. It exercises double-indirect I/O, links, metadata and three read-only remounts, then runs offline `e2fsck -fn` on the guest-written partition.
