@@ -1129,176 +1129,51 @@ finish:
 }
 
 
-/**@brief Release data block from i-node
- * @param inode_ref I-node to release block from
- * @param iblock    Logical block to be released
- * @return Error code
- */
-static int ext4_fs_release_inode_block(struct ext4_inode_ref *inode_ref,
-				ext4_lblk_t iblock)
+/* Shrink a sparse tree by visiting its allocated branches. Return empty
+ * pointer blocks to the allocator as the recursion unwinds. */
+static int ext4_fs_prune_branch(struct ext4_inode_ref *ref, ext4_fsblk_t physical,
+                                unsigned level, uint64_t first, uint64_t keep,
+                                bool *freed)
 {
-	ext4_fsblk_t fblock;
-
-	struct ext4_fs *fs = inode_ref->fs;
-
-	/* Extents are handled otherwise = there is not support in this function
-	 */
-	ext4_assert(!(
-	    ext4_sb_feature_incom(&fs->sb, EXT4_FINCOM_EXTENTS) &&
-	    (ext4_inode_has_flag(inode_ref->inode, EXT4_INODE_FLAG_EXTENTS))));
-
-	struct ext4_inode *inode = inode_ref->inode;
-
-	/* Handle simple case when we are dealing with direct reference */
-	if (iblock < EXT4_INODE_DIRECT_BLOCK_COUNT) {
-		fblock = ext4_inode_get_direct_block(inode, iblock);
-
-		/* Sparse file */
-		if (fblock == 0)
-			return EOK;
-
-		ext4_inode_set_direct_block(inode, iblock, 0);
-		return ext4_balloc_free_block(inode_ref, fblock);
-	}
-
-	/* Determine the indirection level needed to get the desired block */
-	unsigned int level = 0;
-	unsigned int i;
-	for (i = 1; i < 4; i++) {
-		if (iblock < fs->inode_block_limits[i]) {
-			level = i;
-			break;
-		}
-	}
-
-	if (level == 0)
-		return EIO;
-
-	/* Compute offsets for the topmost level */
-	uint32_t block_offset_in_level =
-		(uint32_t)(iblock - fs->inode_block_limits[level - 1]);
-	ext4_fsblk_t current_block =
-	    ext4_inode_get_indirect_block(inode, level - 1);
-	uint32_t offset_in_block =
-	    (uint32_t)(block_offset_in_level / fs->inode_blocks_per_level[level - 1]);
-
-	/*
-	 * Navigate through other levels, until we find the block number
-	 * or find null reference meaning we are dealing with sparse file
-	 */
+	struct ext4_fs *fs = ref->fs;
 	struct ext4_block block;
+	int rc = ext4_trans_block_get(fs->bdev, &block, physical);
+	if (rc)
+		return rc;
 
-	while (level > 0) {
-
-		/* Sparse check */
-		if (current_block == 0)
-			return EOK;
-
-		int rc = ext4_trans_block_get(fs->bdev, &block, current_block);
-		if (rc != EOK)
-			return rc;
-
-		current_block =
-		    to_le32(((uint32_t *)block.data)[offset_in_block]);
-
-		/* Set zero if physical data block address found */
-		if (level == 1) {
-			((uint32_t *)block.data)[offset_in_block] = to_le32(0);
-			ext4_trans_set_block_dirty(block.buf);
-		}
-
-		rc = ext4_block_set(fs->bdev, &block);
-		if (rc != EOK)
-			return rc;
-
-		level--;
-
-		/*
-		 * If we are on the last level, break here as
-		 * there is no next level to visit
-		 */
-		if (level == 0)
-			break;
-
-		/* Visit the next level */
-		block_offset_in_level %= fs->inode_blocks_per_level[level];
-		offset_in_block = (uint32_t)(block_offset_in_level /
-				  fs->inode_blocks_per_level[level - 1]);
-	}
-
-	fblock = current_block;
-	if (fblock == 0)
-		return EOK;
-
-	/* Physical block is not referenced, it can be released */
-	return ext4_balloc_free_block(inode_ref, fblock);
-}
-
-/**@brief Free the indirect blocks of a block mapped inode that only map
- *        logical blocks at or past @p keep (whose data blocks have already
- *        been released).
- * @param inode_ref I-node
- * @param blk       Indirect block
- * @param level     1 if the entries of @p blk are data blocks, 2 if they are
- *                  single indirect blocks, 3 if double indirect blocks
- * @param first     First logical block mapped by @p blk
- * @param keep      Number of logical blocks that stay
- * @param freed     Set to true if @p blk itself was freed
- * @return Error code */
-static int ext4_fs_trunc_indirect(struct ext4_inode_ref *inode_ref,
-				  ext4_fsblk_t blk, unsigned int level,
-				  uint64_t first, uint64_t keep, bool *freed)
-{
-	struct ext4_fs *fs = inode_ref->fs;
 	uint32_t count = ext4_sb_get_block_size(&fs->sb) / sizeof(uint32_t);
-	uint64_t per_entry = fs->inode_blocks_per_level[level - 1];
-	int r;
-
-	*freed = false;
-	if (level > 1) {
-		struct ext4_block block;
-		bool dirty = false;
-		uint32_t i;
-
-		r = ext4_trans_block_get(fs->bdev, &block, blk);
-		if (r != EOK)
-			return r;
-
-		for (i = 0; i < count; i++) {
-			uint64_t start = first + i * per_entry;
-			uint32_t *entry = (uint32_t *)block.data + i;
-			bool child_freed;
-
-			if (!*entry || start + per_entry <= keep)
-				continue;
-
-			r = ext4_fs_trunc_indirect(inode_ref, to_le32(*entry),
-						   level - 1, start, keep,
-						   &child_freed);
-			if (r != EOK) {
-				ext4_block_set(fs->bdev, &block);
-				return r;
+	uint64_t span = fs->inode_blocks_per_level[level - 1];
+	uint32_t *entries = (void *)block.data;
+	bool empty = true;
+	for (uint32_t i = 0; i < count; ++i) {
+		uint64_t start = first + i * span;
+		if (!entries[i])
+			continue;
+		bool removed = false;
+		if (start + span > keep) {
+			if (level == 1) {
+				rc = ext4_balloc_free_block(ref, to_le32(entries[i]));
+				removed = !rc;
+			} else {
+				rc = ext4_fs_prune_branch(ref, to_le32(entries[i]),
+					level - 1, start, keep, &removed);
 			}
-
-			if (child_freed) {
-				*entry = 0;
-				dirty = true;
-			}
+			if (rc)
+				break;
 		}
-
-		if (dirty && first < keep)
+		if (removed) {
+			entries[i] = 0;
 			ext4_trans_set_block_dirty(block.buf);
-
-		r = ext4_block_set(fs->bdev, &block);
-		if (r != EOK)
-			return r;
+		} else {
+			empty = false;
+		}
 	}
-
-	if (first < keep)
-		return EOK;
-
-	*freed = true;
-	return ext4_balloc_free_block(inode_ref, blk);
+	int put = ext4_block_set(fs->bdev, &block);
+	if (!rc && !put && empty) {
+		rc = ext4_balloc_free_block(ref, physical);
+		*freed = !rc;
+	}
+	return rc ? rc : put;
 }
 
 int ext4_fs_truncate_inode(struct ext4_inode_ref *inode_ref, uint64_t new_size)
@@ -1345,14 +1220,12 @@ int ext4_fs_truncate_inode(struct ext4_inode_ref *inode_ref, uint64_t new_size)
 	/* Compute how many blocks will be released */
 	uint32_t block_size = ext4_sb_get_block_size(sb);
 	uint32_t new_blocks_cnt = (uint32_t)((new_size + block_size - 1) / block_size);
-	uint32_t old_blocks_cnt = (uint32_t)((old_size + block_size - 1) / block_size);
-	uint32_t diff_blocks_cnt = old_blocks_cnt - new_blocks_cnt;
 #if CONFIG_EXTENT_ENABLE && CONFIG_EXTENTS_ENABLE
 	if ((ext4_sb_feature_incom(sb, EXT4_FINCOM_EXTENTS)) &&
 	    (ext4_inode_has_flag(inode_ref->inode, EXT4_INODE_FLAG_EXTENTS))) {
 
 		/* Extents require special operation */
-		if (diff_blocks_cnt) {
+		if (old_size / block_size >= new_blocks_cnt) {
 			r = ext4_extent_remove_space(inode_ref, new_blocks_cnt,
 						     EXT_MAX_BLOCKS);
 			if (r != EOK)
@@ -1362,28 +1235,28 @@ int ext4_fs_truncate_inode(struct ext4_inode_ref *inode_ref, uint64_t new_size)
 	} else
 #endif
 	{
-		/* Release data blocks from the end of file */
-
-		/* Starting from 1 because of logical blocks are numbered from 0
-		 */
-		for (i = 0; i < diff_blocks_cnt; ++i) {
-			r = ext4_fs_release_inode_block(inode_ref,
-							new_blocks_cnt + i);
-			if (r != EOK)
+		for (i = new_blocks_cnt; i < EXT4_INODE_DIRECT_BLOCK_COUNT; ++i) {
+			ext4_fsblk_t block = ext4_inode_get_direct_block(inode_ref->inode, i);
+			if (!block)
+				continue;
+			r = ext4_balloc_free_block(inode_ref, block);
+			if (r)
 				return r;
+			ext4_inode_set_direct_block(inode_ref->inode, i, 0);
+			inode_ref->dirty = true;
 		}
 
 		/* Release the indirect blocks that map nothing any more */
 		for (i = 1; i < 4; i++) {
 			ext4_fsblk_t ind;
-			bool freed;
+			bool freed = false;
 
 			ind = ext4_inode_get_indirect_block(inode_ref->inode,
 							    i - 1);
-			if (!ind)
+			if (!ind || inode_ref->fs->inode_block_limits[i] <= new_blocks_cnt)
 				continue;
 
-			r = ext4_fs_trunc_indirect(inode_ref, ind, i,
+			r = ext4_fs_prune_branch(inode_ref, ind, i,
 					inode_ref->fs->inode_block_limits[i - 1],
 					new_blocks_cnt, &freed);
 			if (r != EOK)
@@ -1616,171 +1489,120 @@ int ext4_fs_init_inode_dblk_idx(struct ext4_inode_ref *inode_ref,
 						   true, true);
 }
 
-static int ext4_fs_set_inode_data_block_index(struct ext4_inode_ref *inode_ref,
-				       ext4_lblk_t iblock, ext4_fsblk_t fblock)
+/* Prepare the entire missing path before publishing any pointers. ENOSPC
+ * at the last indirect level must leave the original tree untouched. */
+static int ext4_fs_map_block(struct ext4_inode_ref *ref, uint32_t logical,
+                             ext4_fsblk_t data, bool *installed)
 {
-	struct ext4_fs *fs = inode_ref->fs;
-
-#if CONFIG_EXTENT_ENABLE && CONFIG_EXTENTS_ENABLE
-	/* Handle inode using extents */
-	if ((ext4_sb_feature_incom(&fs->sb, EXT4_FINCOM_EXTENTS)) &&
-	    (ext4_inode_has_flag(inode_ref->inode, EXT4_INODE_FLAG_EXTENTS))) {
-		/* Not reachable */
-		return ENOTSUP;
-	}
-#endif
-
-	/* Handle simple case when we are dealing with direct reference */
-	if (iblock < EXT4_INODE_DIRECT_BLOCK_COUNT) {
-		ext4_inode_set_direct_block(inode_ref->inode, (uint32_t)iblock,
-					    (uint32_t)fblock);
-		inode_ref->dirty = true;
-
+	struct ext4_fs *fs = ref->fs;
+	struct ext4_inode *inode = ref->inode;
+	if (logical < EXT4_INODE_DIRECT_BLOCK_COUNT) {
+		ext4_inode_set_direct_block(inode, logical, data);
+		ref->dirty = *installed = true;
 		return EOK;
 	}
 
-	/* Determine the indirection level needed to get the desired block */
-	unsigned int l = 0;
-	unsigned int i;
-	for (i = 1; i < 4; i++) {
-		if (iblock < fs->inode_block_limits[i]) {
-			l = i;
-			break;
+	unsigned depth = 1;
+	while (depth <= 3 && logical >= fs->inode_block_limits[depth])
+		++depth;
+	if (depth > 3)
+		return EFBIG;
+
+	struct ext4_block path[3];
+	ext4_fsblk_t address[3];
+	bool fresh[3];
+	uint32_t slot[3];
+	uint64_t offset = logical - fs->inode_block_limits[depth - 1];
+	ext4_fsblk_t current = ext4_inode_get_indirect_block(inode, depth - 1);
+	unsigned held = 0;
+	int rc = EOK;
+	while (held < depth) {
+		unsigned i = held;
+		uint64_t span = fs->inode_blocks_per_level[depth - i - 1];
+		slot[i] = offset / span;
+		offset %= span;
+		fresh[i] = !current;
+		if (!current) {
+			rc = ext4_balloc_alloc_block(ref, data, &current);
+			if (rc)
+				break;
+			rc = ext4_trans_block_get_noread(fs->bdev, &path[i], current);
+			if (rc) {
+				ext4_balloc_free_block(ref, current);
+				break;
+			}
+			memset(path[i].data, 0, ext4_sb_get_block_size(&fs->sb));
+		} else {
+			rc = ext4_trans_block_get(fs->bdev, &path[i], current);
+			if (rc)
+				break;
 		}
+		address[i] = current;
+		current = to_le32(((uint32_t *)path[i].data)[slot[i]]);
+		++held;
 	}
-
-	if (l == 0)
-		return EIO;
-
-	uint32_t block_size = ext4_sb_get_block_size(&fs->sb);
-
-	/* Compute offsets for the topmost level */
-	uint32_t blk_off_in_lvl = (uint32_t)(iblock - fs->inode_block_limits[l - 1]);
-	ext4_fsblk_t current_block =
-			ext4_inode_get_indirect_block(inode_ref->inode, l - 1);
-	uint32_t off_in_blk = (uint32_t)(blk_off_in_lvl / fs->inode_blocks_per_level[l - 1]);
-
-	ext4_fsblk_t new_blk;
-
-	struct ext4_block block;
-	struct ext4_block new_block;
-
-	/* Is needed to allocate indirect block on the i-node level */
-	if (current_block == 0) {
-		/* Allocate new indirect block */
-		ext4_fsblk_t goal;
-		int rc = ext4_fs_indirect_find_goal(inode_ref, &goal);
-		if (rc != EOK)
-			return rc;
-
-		rc = ext4_balloc_alloc_block(inode_ref, goal, &new_blk);
-		if (rc != EOK)
-			return rc;
-
-		/* Update i-node */
-		ext4_inode_set_indirect_block(inode_ref->inode, l - 1,
-				(uint32_t)new_blk);
-		inode_ref->dirty = true;
-
-		/* Load newly allocated block */
-		rc = ext4_trans_block_get_noread(fs->bdev, &new_block, new_blk);
-		if (rc != EOK) {
-			ext4_balloc_free_block(inode_ref, new_blk);
-			return rc;
+	if (!rc) {
+		ext4_fsblk_t child = data;
+		for (unsigned i = depth; i-- > 0;) {
+			if (i == depth - 1 || fresh[i+1]) {
+				((uint32_t *)path[i].data)[slot[i]] = to_le32((uint32_t)child);
+				ext4_trans_set_block_dirty(path[i].buf);
+			}
+			child = address[i];
 		}
-
-		/* Initialize new block */
-		memset(new_block.data, 0, block_size);
-		ext4_trans_set_block_dirty(new_block.buf);
-
-		/* Put back the allocated block */
-		rc = ext4_block_set(fs->bdev, &new_block);
-		if (rc != EOK)
-			return rc;
-
-		current_block = new_blk;
+		if (fresh[0]) {
+			ext4_inode_set_indirect_block(inode, depth - 1, address[0]);
+			ref->dirty = true;
+		}
+		*installed = true;
 	}
-
-	/*
-	 * Navigate through other levels, until we find the block number
-	 * or find null reference meaning we are dealing with sparse file
-	 */
-	while (l > 0) {
-		int rc = ext4_trans_block_get(fs->bdev, &block, current_block);
-		if (rc != EOK)
-			return rc;
-
-		current_block = to_le32(((uint32_t *)block.data)[off_in_blk]);
-		if ((l > 1) && (current_block == 0)) {
-			ext4_fsblk_t goal;
-			rc = ext4_fs_indirect_find_goal(inode_ref, &goal);
-			if (rc != EOK) {
-				ext4_block_set(fs->bdev, &block);
-				return rc;
-			}
-
-			/* Allocate new block */
-			rc =
-			    ext4_balloc_alloc_block(inode_ref, goal, &new_blk);
-			if (rc != EOK) {
-				ext4_block_set(fs->bdev, &block);
-				return rc;
-			}
-
-			/* Load newly allocated block */
-			rc = ext4_trans_block_get_noread(fs->bdev, &new_block,
-					    new_blk);
-
-			if (rc != EOK) {
-				ext4_block_set(fs->bdev, &block);
-				return rc;
-			}
-
-			/* Initialize allocated block */
-			memset(new_block.data, 0, block_size);
-			ext4_trans_set_block_dirty(new_block.buf);
-
-			rc = ext4_block_set(fs->bdev, &new_block);
-			if (rc != EOK) {
-				ext4_block_set(fs->bdev, &block);
-				return rc;
-			}
-
-			/* Write block address to the parent */
-			uint32_t * p = (uint32_t * )block.data;
-			p[off_in_blk] = to_le32((uint32_t)new_blk);
-			ext4_trans_set_block_dirty(block.buf);
-			current_block = new_blk;
-		}
-
-		/* Will be finished, write the fblock address */
-		if (l == 1) {
-			uint32_t * p = (uint32_t * )block.data;
-			p[off_in_blk] = to_le32((uint32_t)fblock);
-			ext4_trans_set_block_dirty(block.buf);
-		}
-
-		rc = ext4_block_set(fs->bdev, &block);
-		if (rc != EOK)
-			return rc;
-
-		l--;
-
-		/*
-		 * If we are on the last level, break here as
-		 * there is no next level to visit
-		 */
-		if (l == 0)
-			break;
-
-		/* Visit the next level */
-		blk_off_in_lvl %= fs->inode_blocks_per_level[l];
-		off_in_blk = (uint32_t)(blk_off_in_lvl / fs->inode_blocks_per_level[l - 1]);
+	while (held) {
+		unsigned i = --held;
+		int put = ext4_block_set(fs->bdev, &path[i]);
+		if (!rc)
+			rc = put;
+		if (!*installed && fresh[i])
+			ext4_balloc_free_block(ref, address[i]);
 	}
-
-	return EOK;
+	return rc;
 }
 
+int ext4_fs_write_file_block(struct ext4_inode_ref *ref, uint32_t logical,
+                             unsigned offset, const void *bytes, size_t len)
+{
+	struct ext4_fs *fs = ref->fs;
+	uint32_t block_size = ext4_sb_get_block_size(&fs->sb);
+	ext4_fsblk_t physical;
+	int rc = ext4_fs_get_inode_dblk_idx(ref, logical, &physical, true);
+	if (rc)
+		return rc;
+	if (physical)
+		return ext4_block_writebytes(fs->bdev, physical * block_size + offset, bytes, len);
+
+	/* Zero unwritten bytes of recycled data blocks before linking them. */
+	void *partial = NULL;
+	if (len != block_size) {
+		partial = ext4_calloc(1, block_size);
+		if (!partial)
+			return ENOMEM;
+		memcpy((uint8_t *)partial + offset, bytes, len);
+		bytes = partial;
+	}
+	ext4_fsblk_t goal;
+	rc = ext4_fs_indirect_find_goal(ref, &goal);
+	if (!rc)
+		rc = ext4_balloc_alloc_block(ref, goal, &physical);
+	if (!rc) {
+		bool installed = false;
+		rc = ext4_blocks_set_direct(fs->bdev, bytes, physical, 1);
+		if (!rc)
+			rc = ext4_fs_map_block(ref, logical, physical, &installed);
+		if (!installed)
+			ext4_balloc_free_block(ref, physical);
+	}
+	ext4_free(partial);
+	return rc;
+}
 
 int ext4_fs_append_inode_dblk(struct ext4_inode_ref *inode_ref,
 			      ext4_fsblk_t *fblock, ext4_lblk_t *iblock)
@@ -1835,10 +1657,11 @@ int ext4_fs_append_inode_dblk(struct ext4_inode_ref *inode_ref,
 		return rc;
 
 	/* Add physical block address to the i-node */
-	rc = ext4_fs_set_inode_data_block_index(inode_ref, new_block_idx,
-						phys_block);
+	bool installed = false;
+	rc = ext4_fs_map_block(inode_ref, new_block_idx, phys_block, &installed);
 	if (rc != EOK) {
-		ext4_balloc_free_block(inode_ref, phys_block);
+		if (!installed)
+			ext4_balloc_free_block(inode_ref, phys_block);
 		return rc;
 	}
 

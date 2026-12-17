@@ -110,6 +110,7 @@ static uint64_t syscall_stub_unimplemented(syscall_frame_t* frame);
 static uint64_t syscall_read_handler(syscall_frame_t* frame);
 static uint64_t syscall_write_handler(syscall_frame_t* frame);
 static uint64_t syscall_fsync_handler(syscall_frame_t* frame);
+static uint64_t syscall_resize_handler(syscall_frame_t* frame);
 static uint64_t syscall_close_handler(syscall_frame_t* frame);
 static uint64_t syscall_open_handler(syscall_frame_t* frame);
 static uint64_t syscall_stat_handler(syscall_frame_t* frame);
@@ -866,6 +867,8 @@ void syscall_initialize(void) {
   syscall_register(SYS_STAT, syscall_stat_handler);
   syscall_register(SYS_FSTAT, syscall_fstat_handler);
   syscall_register(SYS_LSTAT, syscall_lstat_handler);
+  syscall_register(SYS_TRUNCATE, syscall_resize_handler);
+  syscall_register(SYS_FTRUNCATE, syscall_resize_handler);
   syscall_register(SYS_FSYNC, syscall_fsync_handler);
   syscall_register(SYS_CLOSE, syscall_close_handler);
   syscall_register(SYS_LSEEK, syscall_lseek_handler);
@@ -1048,6 +1051,25 @@ static uint64_t syscall_write_handler(syscall_frame_t* frame) {
   file_unref(file);
   frame->rax = (uint64_t)result;
   return frame->rax;
+}
+
+static uint64_t syscall_resize_handler(syscall_frame_t* frame) {
+  if((int64_t)frame->rsi < 0) { return -EINVAL; }
+  if(frame->rax == SYS_TRUNCATE) {
+    char path[VFS_PATH_MAX], absolute[VFS_PATH_MAX];
+    int rc = copy_user_string((const char*)frame->rdi,path,sizeof(path));
+    if(rc < 0) { return rc; }
+    rc = vfs_walk_path(proc_group(current)->cwd,path,absolute,sizeof(absolute),true);
+    return rc < 0 ? rc : vfs_truncate(absolute,frame->rsi);
+  }
+  file_t* file = proc_file_get(current,(int)frame->rdi,NULL);
+  if(!file) { return -EBADF; }
+  int rc = -EINVAL;
+  if((file->mode & FILE_MODE_WRITE) && file->ops && file->ops->truncate) {
+    rc = file->ops->truncate(file,frame->rsi);
+  }
+  file_unref(file);
+  return rc;
 }
 
 static uint64_t syscall_fsync_handler(syscall_frame_t* frame) {

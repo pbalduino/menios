@@ -256,6 +256,9 @@ int ext4_fs_init_inode_dblk_idx(struct ext4_inode_ref *inode_ref,
  * @param iblock    Output logical number of newly allocated block
  * @return Error code
  */
+int ext4_fs_write_file_block(struct ext4_inode_ref *ref, uint32_t logical,
+                             unsigned offset, const void *bytes, size_t len);
+
 int ext4_fs_append_inode_dblk(struct ext4_inode_ref *inode_ref,
 			      ext4_fsblk_t *fblock, ext4_lblk_t *iblock);
 

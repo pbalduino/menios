@@ -514,13 +514,27 @@ static int ext2_unlinked_fds(void) {
 
 static const char* synced_path = "/home/vm-volume/durable";
 
+static const char* sparse_path = "/home/vm-volume/sparse";
+static const off_t sparse_offset = 1024 * 1024 + 31;
+
 static int ext2_sync_seed(void) {
   const char* at = "/home/vm-volume";
   if(mkdir(at, 0755) || mount("/dev/sata1p2", at, "ext2", 0, NULL)) { return 0; }
-  int fd = open(synced_path, O_CREAT | O_EXCL | O_RDWR, 0640);
+  const char* temporary = "/home/vm-volume/new";
+  int previous = open(synced_path, O_CREAT | O_EXCL | O_RDWR, 0640);
+  int fd = open(temporary, O_CREAT | O_EXCL | O_RDWR, 0640);
   int directory = open(at, O_RDONLY | O_DIRECTORY);
-  if(fd < 0 || directory < 0 || write(fd, "synced", 6) != 6 ||
-     fsync(fd) || fsync(directory)) { return 0; }
+  struct stat st;
+  if(previous < 0 || fd < 0 || directory < 0 || write(previous,"old",3) != 3 ||
+     write(fd,"synced",6) != 6 || fsync(fd) || rename(temporary,synced_path) ||
+     fstat(previous,&st) || st.st_nlink || ftruncate(previous,2) ||
+     close(previous)) { return 0; }
+  int hole = open(sparse_path,O_CREAT|O_EXCL|O_RDWR,0600);
+  if(hole < 0 || truncate(sparse_path,sparse_offset+20) ||
+     ftruncate(hole,-1) != -1 || errno != EINVAL ||
+     lseek(hole,sparse_offset,SEEK_SET) != sparse_offset || write(hole,"x",1) != 1 ||
+     ftruncate(hole,sparse_offset+3) || lseek(hole,0,SEEK_CUR) != sparse_offset+1 ||
+     fsync(hole) || fsync(directory)) { return 0; }
   puts("STORAGE_SYNC_READY");
   fflush(stdout);
   for(;;) { pause(); }
@@ -539,6 +553,11 @@ static int ext2_remount(void) {
   if(saved < 0 || fstat(saved, &saved_stat) || saved_stat.st_size != sizeof(bytes) ||
      read(saved, bytes, sizeof(bytes)) != sizeof(bytes) || memcmp(bytes, "synced", sizeof(bytes)) ||
      close(saved) || unlink(synced_path)) { return 0; }
+  int hole = open(sparse_path,O_RDONLY);
+  if(hole < 0 || fstat(hole,&saved_stat) || saved_stat.st_size != sparse_offset+3 ||
+     saved_stat.st_blocks != 6 || ftruncate(hole,0) != -1 || errno != EINVAL ||
+     lseek(hole,sparse_offset-1,SEEK_SET) != sparse_offset-1 ||
+     read(hole,bytes,4) != 4 || memcmp(bytes,"\0x\0\0",4) || close(hole) || unlink(sparse_path)) { return 0; }
   int pipefd[2];
   if(fsync(-1) != -1 || errno != EBADF || pipe(pipefd)) { return 0; }
   int pipe_result = fsync(pipefd[0]);

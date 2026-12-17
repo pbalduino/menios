@@ -52,7 +52,7 @@ static void inode_info(struct volume* v, uint32_t number, struct ext4_inode* ino
   *info = (fs_path_info_t){.has_mode=true, .mode=inode->mode, .inode=number,
     .uid=ext4_inode_get_uid(inode), .gid=ext4_inode_get_gid(inode),
     .has_nlink=true, .nlink=ext4_inode_get_links_cnt(inode), .is_directory=S_ISDIR(inode->mode), .block_size=v->bd.lg_bsize,
-    .size=inode->size_lo, .has_times=true, .atime={inode->access_time,0},
+    .has_blocks=true, .blocks=inode->blocks_count_lo, .size=inode->size_lo, .has_times=true, .atime={inode->access_time,0},
     .mtime={inode->modification_time,0}, .ctime={inode->change_inode_time,0}};
   if(S_ISREG(inode->mode)) { info->size |= (uint64_t)inode->size_hi << 32; }
 }
@@ -170,15 +170,6 @@ static int64_t handle_write(file_t* file, const void* data, size_t length) {
   uint64_t offset = (view.flags & O_APPEND) ? info.size : view.fpos;
   if(offset > INT64_MAX || length > INT64_MAX-offset) { return -EFBIG; }
 
-  // lwext4 appends at EOF. Initialize a gap before placing user data beyond it.
-  static const uint8_t zeros[4096];
-  view.fpos = info.size;
-  while(view.fpos < offset) {
-    uint64_t gap = offset - view.fpos;
-    size_t done = 0;
-    rc = ext4_fwrite(&view, zeros, gap < sizeof(zeros) ? gap : sizeof(zeros), &done);
-    if(rc || !done) { return rc ? -rc : -EIO; }
-  }
   view.fpos = offset;
   size_t done = 0;
   rc = ext4_fwrite(&view, data, length, &done);
@@ -216,6 +207,35 @@ static int handle_stat(file_t* file, struct stat* result) {
   fs_path_info_t info;
   int rc = handle_info(file->private_data, &info);
   if(!rc) { fs_path_info_to_stat(&info, result); }
+  return rc;
+}
+
+static int resize_inode(ext4_file* handle, uint64_t size) {
+  int rc = ext4_ftruncate(handle, size);
+  if(rc) { return -rc; }
+  uint32_t now = unix_time_us() / 1000000ull;
+  return -ext4_finode_set(handle, NULL, NULL, &now, now);
+}
+
+static int handle_truncate(file_t* file, uint64_t size) {
+  struct open_file* f = file->private_data;
+  LOCK_LIBRARY();
+  return resize_inode(&f->handle, size);
+}
+
+static int truncate_path(void* ctx, const char* path, uint64_t size) {
+  LOCK_LIBRARY();
+  char name[EXT_PATH];
+  full_path(ctx,path,name);
+  struct ext4_inode inode;
+  int rc = ext4_raw_inode_fill(name,NULL,&inode);
+  if(rc) { return -rc; }
+  if(!S_ISREG(inode.mode)) { return S_ISDIR(inode.mode) ? -EISDIR : -EINVAL; }
+  ext4_file handle;
+  rc = ext4_fopen2(&handle,name,O_WRONLY);
+  if(rc) { return -rc; }
+  rc = resize_inode(&handle,size);
+  ext4_fclose(&handle);
   return rc;
 }
 
@@ -274,7 +294,7 @@ static int handle_close(file_t* file) {
 
 static const file_ops_t regular_ops = {
   .read = handle_read, .read_at = handle_read_at, .write = handle_write,
-  .seek = handle_seek, .stat = handle_stat, .chmod = handle_chmod,
+  .truncate = handle_truncate, .seek = handle_seek, .stat = handle_stat, .chmod = handle_chmod,
   .utimens = handle_utimens, .close = handle_close,
   .sync = handle_sync, .check_error = handle_check_error,
 };
@@ -378,7 +398,24 @@ static int remove_file(void* ctx,const char* path) {
 static int rename_file(void* ctx,const char* old,const char* new_path) {
   struct volume* v = ctx; LOCK_LIBRARY();
   char a[EXT_PATH], b[EXT_PATH]; full_path(v,old,a); full_path(v,new_path,b);
-  return -ext4_frename(a,b);
+  if(!strcmp(old,"/") || !strcmp(new_path,"/")) { return -EBUSY; }
+  size_t len = strlen(old);
+  if(!strncmp(old,new_path,len) && new_path[len] == '/') { return -EINVAL; }
+  struct ext4_inode inode;
+  uint32_t ino = 0;
+  int rc = ext4_raw_inode_fill(b,&ino,&inode);
+  if(rc && rc != ENOENT) { return -rc; }
+  uint32_t held_inode = !rc && find_open(v,ino) ? ino : 0;
+  bool orphaned = false;
+  rc = ext4_frename_held(a,b,held_inode,&orphaned);
+  if(orphaned) {
+    for(struct open_file* f = v->open_files; f; f = f->next) {
+      if(f->handle.inode == held_inode) {
+        f->unlinked = true;
+      }
+    }
+  }
+  return -rc;
 }
 static int hard_link(void* ctx, const char* old, const char* path) {
   struct volume* v = ctx; LOCK_LIBRARY();
@@ -475,7 +512,7 @@ static int read_link(void* ctx,const char* path,char* buf,size_t size) {
 }
 static const vfs_fs_driver_t driver = {
   .name="ext2", .symlink=make_link, .readlink=read_link, .list=list, .stat=stat_path, .read=read_bytes, .read_all=read_all,
-  .open=open_inode, .mkdir=make_dir,
+  .open=open_inode, .truncate=truncate_path, .mkdir=make_dir,
   .rmdir=remove_dir, .unlink=remove_file, .rename=rename_file, .chmod=change_mode,
   .link=hard_link, .chown=change_owner, .utimens=change_times, .destroy=destroy, .unmount=unmount_volume,
 };

@@ -36,6 +36,8 @@ typedef struct fs_path_info_t {
   uint32_t block_size;
   uint64_t inode;
   uint64_t size;
+  bool has_blocks;
+  uint64_t blocks;
   uid_t    uid;
   gid_t    gid;
   bool     has_nlink;
@@ -84,7 +86,7 @@ static inline void fs_path_info_to_stat(const fs_path_info_t* info, struct stat*
   if(out_stat->st_blksize == 0) {
     out_stat->st_blksize = 512;
   }
-  out_stat->st_blocks = (blkcnt_t)((info->size + 511ull) / 512ull);
+  out_stat->st_blocks = (blkcnt_t)(info->has_blocks ? info->blocks : (info->size + 511ull) / 512ull);
   out_stat->st_ino = (ino_t)info->inode;
   out_stat->st_dev = 0;
   if(info->has_rdev) {

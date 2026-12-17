@@ -112,6 +112,8 @@ extern "C" {
 #define SYS_LINK 150
 #define SYS_CHOWN 151
 #define SYS_FSYNC 152
+#define SYS_TRUNCATE 153
+#define SYS_FTRUNCATE 154
 
 #ifdef __cplusplus
 }

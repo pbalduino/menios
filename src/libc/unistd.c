@@ -55,6 +55,18 @@ ssize_t write(int fd, const void* buffer, size_t length) {
   return (ssize_t)rc;
 }
 
+int truncate(const char* path, off_t length) {
+  long rc = __menios_syscall2(SYS_TRUNCATE, (long)path, length);
+  if(rc < 0) { errno = -rc; return -1; }
+  return 0;
+}
+
+int ftruncate(int fd, off_t length) {
+  long rc = __menios_syscall2(SYS_FTRUNCATE, fd, length);
+  if(rc < 0) { errno = -rc; return -1; }
+  return 0;
+}
+
 int fsync(int fd) {
   long rc = __menios_syscall1(SYS_FSYNC, (long)fd);
   if(rc < 0) { errno = (int)-rc; return -1; }

@@ -303,6 +303,7 @@ int ext4_flink(const char *path, const char *hardlink_path);
  * @param path Source.
  * @param new_path Destination.
  * @return  Standard error code. */
+int ext4_frename_held(const char *path, const char *new_path, uint32_t held_inode, bool *orphaned);
 int ext4_frename(const char *path, const char *new_path);
 
 /**@brief   File open function.

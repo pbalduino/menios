@@ -1608,7 +1608,9 @@ ifeq ($(OS_NAME),linux)
 	cp $(BUILD_DIR)/test/ext2-ro.img $(BUILD_DIR)/test/ext2-crash.img
 	$(BUILD_DIR)/test/test_ext2_volume $(BUILD_DIR)/test/ext2-crash.img crash
 	$(BUILD_DIR)/test/test_ext2_volume $(BUILD_DIR)/test/ext2-crash.img recover
+	e2fsck -fn $(BUILD_DIR)/test/ext2-ro.img
 	e2fsck -fn $(BUILD_DIR)/test/ext2-crash.img
+	python3 scripts/ext2_crash_validation.py $(BUILD_DIR)/test/test_ext2_volume $(BUILD_DIR)/test/ext2-ro.img
 	@for field in 'Free blocks' 'Free inodes'; do \
 		before=$$(dumpe2fs -h $(BUILD_DIR)/test/ext2-ro.img 2>/dev/null | grep "^$$field:"); \
 		after=$$(dumpe2fs -h $(BUILD_DIR)/test/ext2-crash.img 2>/dev/null | grep "^$$field:"); \

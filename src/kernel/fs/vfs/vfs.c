@@ -1572,7 +1572,8 @@ static int vfs_link_or_rename(const char* old_path, const char* new_path, bool h
   }
 
   if(!hard_link && strcmp(old_path, new_path) == 0) {
-    return 0;
+    fs_path_info_t info;
+    return vfs_path_info(old_path, &info) ? 0 : -ENOENT;
   }
 
   vfs_mount_entry_t* old_pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
@@ -1627,6 +1628,14 @@ int vfs_chown(const char* path, uid_t uid, gid_t gid) {
   if(!vfs_resolve(&pin,path,NULL,NULL,relative,sizeof(relative),NULL)) { return -ENOENT; }
   if(pin->read_only) { return -EROFS; }
   return pin->driver->chown ? pin->driver->chown(pin->fs_ctx,relative,uid,gid) : -EOPNOTSUPP;
+}
+
+int vfs_truncate(const char* path, uint64_t size) {
+  vfs_mount_entry_t* pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
+  char relative[VFS_PATH_MAX];
+  if(!vfs_resolve(&pin,path,NULL,NULL,relative,sizeof(relative),NULL)) { return -ENOENT; }
+  if(pin->read_only) { return -EROFS; }
+  return pin->driver->truncate ? pin->driver->truncate(pin->fs_ctx,relative,size) : -EOPNOTSUPP;
 }
 
 int vfs_chmod(const char* path, mode_t mode) {

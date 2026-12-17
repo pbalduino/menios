@@ -6,4 +6,6 @@ The kernel Makefile selects the ext2 feature level, uses the meniOS allocator an
 
 `ext4_volume_sync` drains dirty blocks, writes the mounted superblock and invokes the adapter’s device flush. Failed buffer writes remain queued for retry. Unmount flushes outstanding data before writing the clean marker and retains the mount if either barrier fails.
 
+The ext2 block mapper allocates sparse data and indirect paths on demand. It prepares missing indirect blocks before linking the branch and prunes allocated subtrees on shrink. File replacement pins both directory entries before changing their inode references and defers reclamation when an open description holds the displaced file.
+
 The meniOS VFS and block-device adapter lives in `src/kernel/fs/ext2/ext2.c`. Image creation uses e2fsprogs on the build host. The upstream LICENSE and per-file license notices accompany the imported sources.

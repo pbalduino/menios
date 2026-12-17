@@ -37,6 +37,7 @@ typedef struct file_ops_t {
   int64_t (*read_at)(file_t* file, void* buffer, size_t length, size_t offset);
   int64_t (*write)(file_t* file, const void* buffer, size_t length);
   int (*close)(file_t* file);
+  int (*truncate)(file_t* file, uint64_t size);
   int (*sync)(file_t* file);
   int (*check_error)(file_t* file);
   int64_t (*seek)(file_t* file, int64_t offset, int whence);

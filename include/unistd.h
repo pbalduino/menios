@@ -48,6 +48,8 @@ ssize_t read(int fd, void* buffer, size_t length);
 ssize_t write(int fd, const void* buffer, size_t length);
 int close(int fd);
 int fsync(int fd);
+int truncate(const char* path, off_t length);
+int ftruncate(int fd, off_t length);
 int dup(int fd);
 int dup2(int oldfd, int newfd);
 int pipe(int pipefd[2]);
