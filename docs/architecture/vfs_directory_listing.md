@@ -63,3 +63,9 @@ reference closes. Unmount returns `EBUSY` for active operations, open files,
 working directories, child mounts and the root. After unmount, paths resolve
 against the underlying filesystem again. Opening `/proc/mounts` captures a
 snapshot with the source, target, filesystem type and mount options.
+
+The SDK exposes `mount` and `umount` in `<sys/mount.h>`. A runtime target
+must be an existing directory. Each tmpfs mount owns an independent instance.
+`mount -t tmpfs tmpfs /home/mnt` mounts one there after the directory is
+created. `mount` lists the snapshot and `umount /home/mnt` releases it.
+`make check-vm` exercises open files, remounting and read-only creation.

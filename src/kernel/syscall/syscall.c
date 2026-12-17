@@ -7,6 +7,8 @@
 #include <kernel/random.h>
 #include <kernel/console.h>
 #include <kernel/file.h>
+#include <kernel/fs/tmpfs/tmpfs.h>
+#include <sys/mount.h>
 #include <kernel/block_cache.h>
 #include <kernel/heap.h>
 #include <kernel/kernel.h>
@@ -374,6 +376,29 @@ static int copy_user_string(const char* source, char* dest, size_t capacity) {
     if(dest[i] == '\0') { return (int)(i + 1); }
   }
   return -ENAMETOOLONG;
+}
+
+static uint64_t syscall_mount_handler(syscall_frame_t* frame) {
+  char target[VFS_PATH_MAX], absolute[VFS_PATH_MAX];
+  const char* user_target = (const char*)(frame->rax == SYS_UMOUNT ? frame->rdi : frame->rsi);
+  int rc = copy_user_string(user_target, target, sizeof(target));
+  if(rc < 0) { return rc; }
+  if(!*target) { return -ENOENT; }
+  if(!vfs_build_absolute_path(proc_group(current)->cwd, target, absolute, sizeof(absolute))) { return -ENAMETOOLONG; }
+  if(frame->rax == SYS_UMOUNT) { return vfs_unmount(absolute); }
+  if((frame->r10 & ~(MS_RDONLY | MS_NOEXEC)) || frame->r8) { return -EINVAL; }
+  char type[32], source[VFS_PATH_MAX] = {0};
+  rc = copy_user_string((const char*)frame->rdx, type, sizeof(type));
+  if(rc < 0) { return rc; }
+  if(frame->rdi) {
+    rc = copy_user_string((const char*)frame->rdi, source, sizeof(source));
+    if(rc < 0) { return rc; }
+  }
+  fs_path_info_t info;
+  if(!vfs_path_info(absolute, &info)) { return -ENOENT; }
+  if(!info.is_directory) { return -ENOTDIR; }
+  if(!strcmp(type, "tmpfs")) { return tmpfs_mount_at(absolute, frame->r10); }
+  return -ENODEV;
 }
 
 static void free_string_vector(char** vector, size_t count) {
@@ -796,6 +821,8 @@ void syscall_initialize(void) {
   for(unsigned i = SYS_THREAD_SETNAME; i <= SYS_THREAD_LOCK_SAMPLES; ++i) {
     syscall_register(i, syscall_thread_debug);
   }
+  syscall_register(SYS_MOUNT, syscall_mount_handler);
+  syscall_register(SYS_UMOUNT, syscall_mount_handler);
   syscall_register(SYS_GETRANDOM, random_syscall);
   syscall_register(SYS_FUTEX, futex_syscall);
   syscall_register(SYS_PPOLL, poll_syscall);
@@ -1243,6 +1270,10 @@ static uint64_t syscall_mmap_handler(syscall_frame_t* frame) {
     return frame->rax;
   }
 
+  if((prot & PROT_EXEC) && (file->mount_flags & MS_NOEXEC)) {
+    file_unref(file);
+    return -EACCES;
+  }
   if(file->ops == NULL || file->ops->mmap == NULL) {
     file_unref(file);
     if(current) {

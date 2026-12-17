@@ -52,6 +52,7 @@ struct file {
   void*             private_data;
   struct poll_subscription* subscriptions;
   file_t*           device_next;
+  unsigned long     mount_flags;
   void*             mount;
   void              (*release_mount)(void*);
   int64_t           refcount;

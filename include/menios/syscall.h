@@ -105,6 +105,8 @@ extern "C" {
 #define SYS_EPOLL_CTL 143
 #define SYS_EPOLL_WAIT 144
 #define SYS_GETRANDOM 145
+#define SYS_MOUNT 146
+#define SYS_UMOUNT 147
 
 #ifdef __cplusplus
 }

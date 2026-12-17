@@ -8,6 +8,7 @@ extern "C" {
 #include <stdbool.h>
 
 bool tmpfs_mount(void);
+int tmpfs_mount_at(const char* path, unsigned long flags);
 
 #ifdef __cplusplus
 }

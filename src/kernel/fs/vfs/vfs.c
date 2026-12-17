@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <sys/fcntl.h>
+#include <sys/mount.h>
 #include <unistd.h>
 #include <time.h>
 
@@ -88,6 +89,8 @@ typedef struct vfs_mount_entry_t {
   const vfs_fs_driver_t*      driver;
   void*                       fs_ctx;
   bool                        read_only;
+  unsigned long               flags;
+  char                        source[40];
   struct vfs_mount_entry_t*   next;
 } vfs_mount_entry_t;
 
@@ -366,19 +369,19 @@ static vfs_mount_entry_t* vfs_find_mount_locked(const char* path, size_t path_le
   return best;
 }
 
-bool vfs_mount(const char* path, const vfs_fs_driver_t* driver, void* fs_ctx, bool read_only) {
+int vfs_attach(const char* path, const vfs_fs_driver_t* driver, void* fs_ctx, const char* source, unsigned long flags) {
   if(!vfs_initialized && !vfs_initialize()) {
-    return false;
+    return -EINVAL;
   }
 
   if(path == NULL || driver == NULL) {
-    return false;
+    return -EINVAL;
   }
 
   char normalized[VFS_PATH_MAX];
   size_t norm_len = 0;
   if(!vfs_normalize_path(path, normalized, sizeof(normalized), &norm_len)) {
-    return false;
+    return -ENAMETOOLONG;
   }
 
   kmutex_lock(&vfs_lock);
@@ -386,13 +389,13 @@ bool vfs_mount(const char* path, const vfs_fs_driver_t* driver, void* fs_ctx, bo
   vfs_mount_entry_t* existing = vfs_find_mount_locked(normalized, norm_len, &prefix_len);
   if(existing && prefix_len == norm_len) {
     kmutex_unlock(&vfs_lock);
-    return false;
+    return -EBUSY;
   }
 
   vfs_mount_entry_t* entry = kmalloc(sizeof(vfs_mount_entry_t));
   if(entry == NULL) {
     kmutex_unlock(&vfs_lock);
-    return false;
+    return -ENOMEM;
   }
 
   memset(entry, 0, sizeof(*entry));
@@ -401,13 +404,20 @@ bool vfs_mount(const char* path, const vfs_fs_driver_t* driver, void* fs_ctx, bo
   entry->refs = 1;
   entry->driver = driver;
   entry->fs_ctx = fs_ctx;
-  entry->read_only = read_only;
+  entry->read_only = (flags & MS_RDONLY) != 0;
+  entry->flags = flags;
+  const char* name = source ? source : driver->name;
+  if(name) { strncpy(entry->source, name, sizeof(entry->source)-1); }
   entry->next = vfs_mounts;
   vfs_mounts = entry;
   kmutex_unlock(&vfs_lock);
 
   serial_printf("vfs: mounted %s\n", normalized);
-  return true;
+  return 0;
+}
+
+bool vfs_mount(const char* path, const vfs_fs_driver_t* driver, void* fs_ctx, bool read_only) {
+  return vfs_attach(path, driver, fs_ctx, NULL, read_only ? MS_RDONLY : 0) == 0;
 }
 
 int vfs_unmount(const char* path) {
@@ -448,14 +458,15 @@ bool vfs_mount_table(char** out, size_t* size) {
   size_t capacity = 1;
   for(vfs_mount_entry_t* m = vfs_mounts; m; m = m->next) {
     const char* type = m->driver->name ? m->driver->name : "unknown";
-    capacity += 2 * strlen(type) + 4 * m->path_len + 16;
+    capacity += sizeof(m->source) + strlen(type) + 4 * m->path_len + 24;
   }
   char* text = kmalloc(capacity);
   size_t n = 0;
   if(text) {
     for(vfs_mount_entry_t* m = vfs_mounts; m; m = m->next) {
       const char* type = m->driver->name ? m->driver->name : "unknown";
-      memcpy(text+n, type, strlen(type)); n += strlen(type);
+      const char* source = m->source[0] ? m->source : type;
+      memcpy(text+n, source, strlen(source)); n += strlen(source);
       text[n++] = ' ';
       for(const char* p = m->path; *p; ++p) {
         const char* escape = *p == ' ' ? "\\040" : *p == '\t' ? "\\011" :
@@ -465,7 +476,9 @@ bool vfs_mount_table(char** out, size_t* size) {
       }
       text[n++] = ' ';
       memcpy(text+n, type, strlen(type)); n += strlen(type);
-      memcpy(text+n, m->read_only ? " ro 0 0\n" : " rw 0 0\n", 8); n += 8;
+      memcpy(text+n, m->read_only ? " ro" : " rw", 3); n += 3;
+      if(m->flags & MS_NOEXEC) { memcpy(text+n, ",noexec", 7); n += 7; }
+      memcpy(text+n, " 0 0\n", 5); n += 5;
     }
     text[n] = 0;
   }
@@ -680,6 +693,7 @@ int vfs_read_all_bounded(const char* path, size_t limit, void** out_buffer, size
   void* fs_ctx;
   char relative[VFS_PATH_MAX];
   if(!vfs_resolve(&pin, path, &driver, &fs_ctx, relative, sizeof(relative), NULL)) { return -ENOENT; }
+  if(pin->flags & MS_NOEXEC) { return -EACCES; }
   if(!driver->stat || !driver->read) { return -ENOSYS; }
 
   fs_path_info_t info;
@@ -1276,6 +1290,9 @@ int vfs_open(const char* path, int flags, file_t** out_file) {
     return -ENOENT;
   }
 
+  // A read-only devfs still permits I/O to its character devices.
+  if(read_only && (flags & (O_ACCMODE | O_TRUNC | O_CREAT)) &&
+     (!driver->name || strcmp(driver->name, "devfs"))) { return -EROFS; }
   if(driver->open) {
     int rc = driver->open(fs_ctx, relative, flags, out_file);
     if(rc != -ENOSYS) {
@@ -1288,7 +1305,8 @@ int vfs_open(const char* path, int flags, file_t** out_file) {
                       read_only ? "yes" : "no");
       }
       if(rc == 0 && *out_file) {
-        (*out_file)->mount = pin;
+        (*out_file)->mount_flags = pin->flags;
+    (*out_file)->mount = pin;
         (*out_file)->release_mount = vfs_put_mount;
         pin = NULL;
       }
@@ -1310,6 +1328,7 @@ int vfs_open(const char* path, int flags, file_t** out_file) {
                   read_only ? "yes" : "no");
   }
   if(buffered == 0 && *out_file) {
+    (*out_file)->mount_flags = pin->flags;
     (*out_file)->mount = pin;
     (*out_file)->release_mount = vfs_put_mount;
     pin = NULL;

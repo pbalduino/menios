@@ -249,8 +249,10 @@ NET_CHECK_ELF = $(OBJDIR)/usermode/net_check.elf
 NETCTL_ELF = $(OBJDIR)/usermode/netctl.elf
 NET_STACK_CHECK_ELF = $(OBJDIR)/usermode/net_stack_check.elf
 
-USER_PROGRAM_ELFS = $(MOE_ELF) $(NETCTL_ELF) $(NET_STACK_CHECK_ELF) $(NET_CHECK_ELF) $(SHELL_CHECK_ELF) $(MOSH_ELF) $(ECHO_ELF) $(CAT_ELF) $(ENV_ELF) $(TRUE_ELF) $(FALSE_ELF) $(LS_ELF) $(KILL_ELF) $(PS_ELF) $(STAT_ELF) $(REALPATH_ELF) $(MALLOC_STRESS_ELF) $(MEM_ELF) $(ALARM_DEMO_ELF) $(TOUCH_ELF) $(MKNOD_ELF) $(SHUTDOWN_ELF)
-USERLAND_BINS = moe netctl net_stack_check net_check shell_check mosh echo cat env true false ls kill ps stat realpath malloc_stress mem alarm_demo touch mknod shutdown
+FS_UTILS = mount umount
+FS_UTIL_ELFS = $(addprefix $(OBJDIR)/usermode/,$(addsuffix .elf,$(FS_UTILS)))
+USER_PROGRAM_ELFS = $(FS_UTIL_ELFS) $(MOE_ELF) $(NETCTL_ELF) $(NET_STACK_CHECK_ELF) $(NET_CHECK_ELF) $(SHELL_CHECK_ELF) $(MOSH_ELF) $(ECHO_ELF) $(CAT_ELF) $(ENV_ELF) $(TRUE_ELF) $(FALSE_ELF) $(LS_ELF) $(KILL_ELF) $(PS_ELF) $(STAT_ELF) $(REALPATH_ELF) $(MALLOC_STRESS_ELF) $(MEM_ELF) $(ALARM_DEMO_ELF) $(TOUCH_ELF) $(MKNOD_ELF) $(SHUTDOWN_ELF)
+USERLAND_BINS = $(FS_UTILS) moe netctl net_stack_check net_check shell_check mosh echo cat env true false ls kill ps stat realpath malloc_stress mem alarm_demo touch mknod shutdown
 
 
 BINUTILS_TOOLS = as ld objdump nm ar ranlib readelf objcopy strip strings size addr2line
@@ -293,7 +295,7 @@ SDK_OBJ_DIR     = $(SDK_DIR)/obj
 PTHREAD_SOURCES = user/libc/pthread.c user/libc/pthread_keys.c user/libc/pthread_attr.c \
 	user/libc/pthread_syncattr.c user/libc/pthread_sync.c
 
-USERLIBC_SOURCES = user/libc/getrandom.c \
+USERLIBC_SOURCES = user/libc/mount.c user/libc/getrandom.c \
 	user/libc/threads.c \
 	$(PTHREAD_SOURCES) \
 	user/libc/init.c \
@@ -687,6 +689,11 @@ else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' $@"
 endif
 
+$(foreach p,$(FS_UTILS),$(eval $(OBJDIR)/usermode/$(p).elf: app/$(p)/$(p).c))
+$(FS_UTIL_ELFS): | sdk
+	@mkdir -p $(dir $@)
+	$(SDK_BIN_DIR)/menios-gcc $(EXTRA_CFLAGS) $(filter %.c,$^) -o $@
+
 $(ECHO_ELF): app/echo/echo.c | sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(dir $@)
@@ -964,6 +971,7 @@ ifeq ($(OS_NAME),linux)
 	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/net_check ::/bin/net_check
 	mcopy -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/home/shell_validation.mosh ::/home/shell_validation.mosh
 	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/echo ::/bin/echo
+	for prog in $(FS_UTILS); do mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/$$prog ::/bin/$$prog || exit 1; done
 	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/cat ::/bin/cat
 	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/env ::/bin/env
 	mcopy -o -i $(IMAGE_NAME).hdd@@2M $(OUTPUT_DIR)/bin/true ::/bin/true

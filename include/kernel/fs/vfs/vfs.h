@@ -43,6 +43,7 @@ typedef struct vfs_fs_driver_t {
 bool vfs_initialize(void);
 void vfs_shutdown(void);
 bool vfs_mount(const char* path, const vfs_fs_driver_t* driver, void* fs_ctx, bool read_only);
+int vfs_attach(const char* path, const vfs_fs_driver_t* driver, void* fs_ctx, const char* source, unsigned long flags);
 int vfs_unmount(const char* path);
 bool vfs_mount_table(char** out, size_t* size);
 bool vfs_mount_root(const vfs_fs_driver_t* driver, void* fs_ctx, bool read_only);

@@ -950,16 +950,18 @@ static const vfs_fs_driver_t tmpfs_driver = {
   .destroy = tmpfs_destroy,
 };
 
-bool tmpfs_mount(void) {
+int tmpfs_mount_at(const char* path, unsigned long flags) {
   tmpfs_ctx_t* ctx = kmalloc(sizeof(tmpfs_ctx_t));
   if(ctx == NULL) {
-    return false;
+    return -ENOMEM;
   }
   kmutex_init(&ctx->lock);
   ctx->head = NULL;
-  if(!vfs_mount("/tmp", &tmpfs_driver, ctx, false)) {
+  int rc = vfs_attach(path, &tmpfs_driver, ctx, "tmpfs", flags);
+  if(rc) {
     kfree(ctx);
-    return false;
   }
-  return true;
+  return rc;
 }
+
+bool tmpfs_mount(void) { return tmpfs_mount_at("/tmp", 0) == 0; }

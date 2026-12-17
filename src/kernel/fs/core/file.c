@@ -16,6 +16,7 @@
 
 #include <kernel/condvar.h>
 #include <kernel/file.h>
+#include <sys/mount.h>
 #include <kernel/fs/devfs/devfs.h>
 #include <kernel/fs/core.h>
 #include <kernel/fs/procfs/procfs.h>
@@ -394,6 +395,7 @@ file_t* file_create(const file_ops_t* ops, void* private_data, uint32_t mode) {
   handle->private_data = private_data;
   handle->subscriptions = NULL;
   handle->device_next = NULL;
+  handle->mount_flags = 0;
   handle->mount = NULL;
   handle->release_mount = NULL;
   handle->refcount = 1;
@@ -601,6 +603,7 @@ int file_chmod(file_t* file, mode_t mode) {
     set_errno(EINVAL);
     return -EINVAL;
   }
+  if(file->mount_flags & MS_RDONLY) { return -EROFS; }
   if(file->ops == NULL || file->ops->chmod == NULL) {
     set_errno(ENOSYS);
     return -ENOSYS;
@@ -620,6 +623,7 @@ int file_utimens(file_t* file, const struct timespec times[2]) {
     set_errno(EINVAL);
     return -EINVAL;
   }
+  if(file->mount_flags & MS_RDONLY) { return -EROFS; }
   if(file->ops == NULL || file->ops->utimens == NULL) {
     set_errno(ENOSYS);
     return -ENOSYS;

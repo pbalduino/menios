@@ -7,6 +7,8 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
 #include <sys/ioctl.h>
 #include <menios/fb.h>
 #include <sys/wait.h>
@@ -423,6 +425,25 @@ static int exec_page_boundaries(void) {
   return wait_code(child, 0);
 }
 
+static int mount_lifetime(void) {
+  const char* path = "/home/vm-mount";
+  if(mkdir(path, 0755) && errno != EEXIST) { return 0; }
+  if(mount("tmpfs", path, "tmpfs", 0, NULL)) { return 0; }
+  int fd = open("/home/vm-mount/item", O_CREAT | O_RDWR, 0600);
+  int ok = fd >= 0 && umount(path) == -1 && errno == EBUSY;
+  if(fd >= 0) { close(fd); }
+  if(umount(path)) { return 0; }
+  if(mount("tmpfs", path, "tmpfs", MS_RDONLY | MS_NOEXEC, NULL)) { return 0; }
+  fd = open("/proc/mounts", O_RDONLY);
+  char table[1024];
+  ssize_t n = fd >= 0 ? read(fd, table, sizeof(table)-1) : -1;
+  if(fd >= 0) { close(fd); }
+  if(n > 0) { table[n] = 0; }
+  ok = ok && n > 0 && strstr(table, "tmpfs /home/vm-mount tmpfs ro,noexec ") &&
+       open("/home/vm-mount/item", O_CREAT | O_RDWR, 0600) == -1 && errno == EROFS;
+  return umount(path) == 0 && rmdir(path) == 0 && ok;
+}
+
 int user_random_check(const char* mode);
 
 int main(int argc, char** argv) {
@@ -435,6 +456,7 @@ int main(int argc, char** argv) {
   int online = online_cpu_count();
   printf("VM_CPUS online=%d\n", online);
   check(online > 0, "cpu-activity-snapshot");
+  check(mount_lifetime(), "mount-lifetime");
   check(tmpfs_gap_check(), "tmpfs-zero-filled-gap");
   check(file_buffer_permissions(), "file-buffer-permissions");
   check(child_check(user_signal_mask_check), "signal-handler-mask");

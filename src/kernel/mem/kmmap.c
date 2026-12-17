@@ -1,3 +1,4 @@
+#include <sys/mount.h>
 #include <errno.h>
 #include <kernel/mman.h>
 #include <kernel/proc.h>
@@ -64,6 +65,11 @@ void* kmmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset
   if(!anonymous) {
     file_t* file = proc_file_get(current, fd, NULL);
     if(file == NULL) { current->err_no = EBADF; return MAP_FAILED; }
+    if((prot & PROT_EXEC) && (file->mount_flags & MS_NOEXEC)) {
+      file_unref(file);
+      current->err_no = EACCES;
+      return MAP_FAILED;
+    }
     int error;
     backing = vm_backing_from_file(file, (size_t)offset, length, &data_length, &error);
     file_unref(file);
