@@ -324,9 +324,10 @@ bool block_device_read(block_device_t* device, uint64_t lba, void* buffer, size_
   if(!block_device_validate(device) || buffer == NULL || block_count == 0) {
     return false;
   }
-  if(lba + block_count > device->block_count) {
+  if(lba >= device->block_count || block_count > device->block_count - lba) {
     return false;
   }
+  if(device->parent) { return block_device_read(device->parent, device->first_sector+lba, buffer, block_count); }
   bool sequential = false;
   if(device->readahead_last_count > 0 && device->readahead_last_lba != UINT64_MAX) {
     uint64_t expected = device->readahead_last_lba + device->readahead_last_count;
@@ -364,9 +365,10 @@ bool block_device_write(block_device_t* device, uint64_t lba, const void* buffer
   if(device->ops == NULL || device->ops->write_blocks == NULL) {
     return false;
   }
-  if(lba + block_count > device->block_count) {
+  if(lba >= device->block_count || block_count > device->block_count - lba) {
     return false;
   }
+  if(device->parent) { return block_device_write(device->parent, device->first_sector+lba, buffer, block_count); }
   const uint8_t* src = (const uint8_t*)buffer;
   size_t block_size = device->block_size;
   for(size_t i = 0; i < block_count; i++) {
@@ -387,6 +389,7 @@ bool block_device_flush(block_device_t* device) {
   if(device == NULL || device->ops == NULL || device->ops->flush == NULL) {
     return true;
   }
+  if(device->parent) { return block_device_flush(device->parent); }
   block_cache_flush_device(device);
   return device->ops->flush(device);
 }

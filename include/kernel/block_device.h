@@ -29,6 +29,9 @@ struct block_device_t {
   const block_device_ops_t* ops;
   void*                driver_ctx;
   block_device_t*      next;
+  block_device_t*      parent;
+  uint64_t             first_sector;
+  unsigned             partition_kind;
   kmutex_t             queue_lock;
   kcondvar_t           queue_cv;
   struct block_io_request_t* queue_up;

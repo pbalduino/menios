@@ -94,7 +94,7 @@ KERNEL_SRC = $(TINYCRYPT_SOURCES) src/kernel/fs/core/random.c src/kernel/drivers
 	src/kernel/arch/x86_64/idt.c \
 	src/kernel/arch/x86_64/irq.c \
 	src/kernel/block/block_cache.c \
-	src/kernel/block/block_device.c \
+	src/kernel/block/block_device.c src/kernel/block/partition.c \
 	src/kernel/console/ansi.c \
 	src/kernel/console/console.c \
 	src/kernel/console/vprintk.c \
@@ -1655,6 +1655,9 @@ ifeq ($(OS_NAME),linux)
 		test/test_block_cache.c test/unity.c $(BUILD_DIR)/test/host_sync.o -pthread \
 		-o $(BUILD_DIR)/test/test_block_cache
 	$(BUILD_DIR)/test/test_block_cache
+	gcc -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+		test/test_partition.c test/unity.c -o $(BUILD_DIR)/test/test_partition
+	$(BUILD_DIR)/test/test_partition
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-block-cache"
 endif
