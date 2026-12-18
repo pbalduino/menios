@@ -70,11 +70,11 @@ subjectAltName = DNS:wrong.test
         sign(name, ca, start, end, ext)
 
 
-def peer(work, mode):
+def peer(work, mode, cipher='CHACHA20-POLY1305'):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ctx.maximum_version = ssl.TLSVersion.TLSv1_2
     auth = 'RSA' if mode == 'rsa' else 'ECDSA'
-    ctx.set_ciphers(f'ECDHE-{auth}-CHACHA20-POLY1305')
+    ctx.set_ciphers(f'ECDHE-{auth}-{cipher}')
     name = 'good' if mode in ('timeout', 'interrupt', 'truncated') else mode
     ctx.load_cert_chain(work/(name + '.pem'), work/(name + '.key'))
 
@@ -146,4 +146,7 @@ def start(image, out, no_rng):
             server = peer(out, mode)
             servers.append(server)
             check(mode, f'/bin/tls_check {mode} {server.server_address[1]} {error}')
+        server = peer(out, 'good', cipher='AES128-GCM-SHA256')
+        servers.append(server)
+        check('aes128_ecdsa', f'/bin/tls_check good {server.server_address[1]} 0')
     return servers, '\n'.join(script) + '\n', expected

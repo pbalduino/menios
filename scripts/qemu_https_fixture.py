@@ -58,10 +58,12 @@ def start(image, out, unseeded):
     edit(image, '/etc/tls-ca.pem', operation='delete')
     edit(image, '/bin/curl_check', Path('build/test/curl_check.elf'))
     servers = {}
-    for name in ('good',) if unseeded else ('good', 'wrong', 'untrusted', 'expired'):
+    for name in ('good',) if unseeded else ('good', 'rsa', 'wrong', 'untrusted', 'expired'):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.minimum_version = ctx.maximum_version = ssl.TLSVersion.TLSv1_2
-        ctx.set_ciphers('ECDHE-ECDSA-CHACHA20-POLY1305')
+        suite = {'rsa': 'ECDHE-RSA-AES128-GCM-SHA256',
+                 'expired': 'ECDHE-ECDSA-AES128-GCM-SHA256'}.get(name, 'ECDHE-ECDSA-CHACHA20-POLY1305')
+        ctx.set_ciphers(suite)
         ctx.load_cert_chain(out/(name+'.pem'), out/(name+'.key'))
         ctx.set_servername_callback(check_sni)
         servers[name] = serve(ctx)
@@ -103,6 +105,8 @@ def start(image, out, unseeded):
         check('download', cli('good', 'redirect', '-L -H X-Test:yes -o /home/https.bin'))
         check('upload', cli('good', 'post', '--data-binary @/home/https.bin'))
         check('easy', easy('good', 'chunk', 0))
+        check('aes128_rsa', cli('rsa', 'chunk'))
+        check('easy_aes128_rsa', easy('rsa', 'chunk', 0))
         for name in ('wrong', 'untrusted', 'expired'):
             check(name, cli(name, 'chunk'), 60)
         check('easy_untrusted', easy('untrusted', 'chunk', 60))
