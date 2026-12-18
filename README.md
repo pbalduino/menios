@@ -108,8 +108,7 @@ make check       # run cppcheck against kernel sources
 ```
 
 `make build` creates fresh `menios.hdd` and `menios.iso` images. It does not
-preserve files created inside a previous guest disk. The optional `make binutils`
-target builds guest development tools; it is not a prerequisite for booting.
+preserve files created inside a previous guest disk. Run `make binutils-native` before `make build` to include GNU development tools in the guest. `make binutils-host` builds Linux-hosted cross tools. `make binutils` builds both in separate directories on Linux and through Docker on macOS. [Tool paths and ELF validation](docs/tools.md#host-and-guest-binutils)
 
 Inside Mosh, run `cat /proc/mounts`. On the default QEMU disk, `/dev/sata0p3`
 is ext2 at `/`, and `/dev/sata0p2` is read-only FAT32 at `/boot`. To build the legacy
@@ -210,7 +209,7 @@ On the ext2 image, UID 0 owns `/root` with mode `0700`. Multiuser support must r
 - **size** — Section size analyzer
 - **readelf** — ELF header and section viewer
 
-All binutils tools fully operational on meniOS!
+The optional native tool installation supplies these commands. The image builder validates every ELF before copying it into the guest.
 
 ### Example Workflow
 

@@ -14,7 +14,7 @@ jobs:
       - name: Install build and inspection tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y nasm gdisk mtools e2fsprogs dosfstools xorriso qemu-system-x86 gcc-multilib graphviz pandoc
+          sudo apt-get install -y nasm gdisk mtools e2fsprogs dosfstools xorriso qemu-system-x86 gcc-multilib graphviz pandoc bison flex
           git init "$RUNNER_TEMP/limine"
           git -C "$RUNNER_TEMP/limine" fetch --depth=1 https://github.com/limine-bootloader/limine.git 7a9013f305de0bea1f6310e76e7baba30499fef0
           git -C "$RUNNER_TEMP/limine" checkout --detach FETCH_HEAD
@@ -22,7 +22,15 @@ jobs:
           echo "LIMINE_PATH=$RUNNER_TEMP/limine/limine" >> "$GITHUB_ENV"
       - name: Build and run host regressions
         run: |
+          make -j"$(nproc)" binutils
+          host_ld=build/toolchains/host/bin/x86_64-menios-ld
+          "$host_ld" --version
+          if python3 scripts/stage_binutils.py --verify build/toolchains/host x86_64-menios-ld; then
+            echo "Guest validation accepted the Linux linker" >&2
+            exit 1
+          fi
           make build DISK_SIZE_MIB=288
+          cmp build/toolchains/native/bin/ld build/bin/bin/ld
           make vm-check-payload curl-check-payload
           make test
           python3 scripts/build_disk.py build/test/fat.hdd build/bin config/network.conf fat32 --size-mib 144
@@ -32,7 +40,7 @@ jobs:
           python3 test/filesystem/check_image.py build/test/fat.hdd fat32 144
       - name: Boot and test filesystem operations
         run: |
-          python3 scripts/qemu_iso_validation.py --hardware --utilities --http --timeout 180
+          python3 scripts/qemu_iso_validation.py --hardware --utilities --native-ld --http --timeout 180
           python3 scripts/qemu_vm_validation.py --storage
           python3 scripts/qemu_shell_validation.py --listings-only
       - name: Measure both filesystems

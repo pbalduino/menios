@@ -64,10 +64,26 @@ userland components can rely on a self-contained toolchain. User applications
 and helper makefiles reference the staged copies—for example,
 `vendor/genericdoom/Makefile.menios` exports `MENIOS_GCC=$(ROOT_DIR)/build/sdk/bin/menios-gcc`.
 
-The same wrappers are threaded through optional host toolchain builds. During
-`make toolchain`, the top-level makefile sets `AR=$(abspath tools/menios-ar.sh)`
-and `RANLIB=$(abspath tools/menios-ranlib.sh)` while building binutils so that
-all leaf builds share the same selection logic.
+## Host and guest binutils
+
+| Make target | Runs on | Installed linker |
+| --- | --- | --- |
+| `binutils-host` | Linux x86-64, generates meniOS objects | `build/toolchains/host/bin/x86_64-menios-ld` |
+| `binutils-native` | meniOS x86-64, linked with the meniOS SDK | `build/toolchains/native/bin/ld` |
+| `binutils` | Builds both installations | Both paths above |
+
+Linux runs these targets directly. macOS uses the Linux x86-64 build container. The SDK compiler wrappers and C library stay in `build/sdk`. Older installations can contain binaries in `build/sdk/bin`. Image builds pick up programs exclusively from the native prefix. The installer checks the ELF type, architecture, absence of dynamic linking and presence of the meniOS linker script's TLS symbol before copying the tools.
+
+```sh
+make binutils
+readelf -hW build/toolchains/native/bin/ld
+readelf -lW build/toolchains/native/bin/ld
+readelf -sW build/toolchains/native/bin/ld | grep __menios_tls_size
+make build
+python3 scripts/qemu_iso_validation.py --utilities --native-ld
+```
+
+The native linker should be an x86-64 ELF64 `EXEC` with no `PT_INTERP` segment. In QEMU, the test assembles and links the bundled assembly sample, then uses TCC and the packaged GNU linker to build a program against the SDK and verifies its signal handler executes.
 
 ### ISO boot validation
 

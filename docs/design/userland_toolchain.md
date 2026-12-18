@@ -45,3 +45,5 @@ describes calling conventions and supported operations.
 The builder requires e2fsprogs, GPT fdisk and mtools. On macOS, `make build` checks the selected Docker image for the e2fsprogs tools and rebuilds a missing or outdated image before compiling. Use `make build DISK_LAYOUT=fat32` for the FAT-only image. Both layouts are built in a temporary file before replacing the output. For native QEMU fixture editing, install debugfs or select a Docker image containing e2fsprogs with `MENIOS_FS_TOOLS_IMAGE`.
 
 To carry locally installed binaries forward, build with `LEGACY_BIN_IMAGE=path/to/old.hdd`. The migration reads `/bin` from the legacy meniOS FAT-only layout at offset 2 MiB. The current build supplies updated copies of tools with matching names and installs the shell aliases. Keep the input image at a separate path to retain it after the build.
+
+Optional GNU tools have separate host and guest installation prefixes. The image accepts only the native installation, verified against the SDK linker script. [Host and guest binutils](../tools.md#host-and-guest-binutils)

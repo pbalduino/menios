@@ -312,6 +312,10 @@ and hotplug are not implemented. Up to four NICs are supported. Lower route
 metrics win among equally specific routes; connected routes beat default routes.
 `make run QEMU_NET='-nic none'` tests absence. Unsupported NICs do not block boot.
 
+## HTTP transfers
+
+Use `curl` to transfer files over IPv4 HTTP/1.1, follow redirects and upload binary request bodies. The native tests use local HTTP and DNS servers, compare 1 MiB transfers and check cancellation, timeouts and downloads across a reboot. [curl and libcurl](native_tools.md#curl-and-libcurl)
+
 ## Troubleshooting and limits
 
 | Observation | Check |

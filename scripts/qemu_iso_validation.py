@@ -40,7 +40,11 @@ def utility_fixture(image, out, native_ld=False):
                           'if(sigaction(SIGSEGV,&a,0)) return 1; '
                           'kill(getpid(),SIGSEGV); return 1; }\n')
         edit(image, '/home/hello.c', str(sample))
-        linked = ('/usr/bin/tcc /home/hello.c -o /home/hello\n'
+        linked = ('/bin/as --64 /home/hello.s -o /tmp/hello.o\n'
+                  '/bin/ld -T /usr/lib/user_elf.ld -o /tmp/asm-hello /tmp/hello.o\n'
+                  '/tmp/asm-hello > /tmp/asm-result\n'
+                  '/bin/shell_check contains /tmp/asm-result meniOS && /bin/echo NATIVE_AS_OK > /dev/ttyS0\n'
+                  '/usr/bin/tcc /home/hello.c -o /home/hello\n'
                   '/home/hello > /tmp/link-test\n'
                   '/bin/shell_check file /tmp/link-test native-link-ok && /bin/echo NATIVE_LINK_OK > /dev/ttyS0\n')
     return linked + (
@@ -146,6 +150,7 @@ def main():
                         for marker in ('UTIL_MATCH','UTIL_TAR','UTIL_MOTD','UTIL_HUSH','UTIL_STDERR','UTIL_ROOT','UTIL_STDIO','UTIL_TCC','UTIL_PS','UTIL_UPTIME','UTIL_ZONE','UTIL_CRON','UTIL_INIT_CRON'):
                             assert f'\n{marker}\n' in text, f'missing {marker}; see {serial}'
                         if args.native_ld:
+                            assert '\nNATIVE_AS_OK\n' in text, 'guest GNU as/ld sample failed'
                             assert '\nNATIVE_LINK_OK\n' in text, 'native GNU ld check failed'
                         print('PASS archives, aliases, grep/xargs pipeline, motd and stderr isolation')
                     print('PASS ISO configuration/kernel, AHCI root mount, Mosh and external command', flush=True)

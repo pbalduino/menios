@@ -293,10 +293,11 @@ USER_CCFLAGS = \
 SDK_DIR        = $(BUILD_DIR)/sdk
 
 BINUTILS_SRC_DIR := vendor/binutils-2.45
-BINUTILS_BUILD_DIR := $(BUILD_DIR)/binutils-menios
-BINUTILS_PREFIX := $(abspath $(SDK_DIR))
+BINUTILS_BUILD_DIR := $(BUILD_DIR)/ports/binutils-host
+BINUTILS_HOST_PREFIX := $(abspath $(BUILD_DIR)/toolchains/host)
+BINUTILS_NATIVE_PREFIX := $(abspath $(BUILD_DIR)/toolchains/native)
 BINUTILS_CONFIGURE_FLAGS := --disable-nls --disable-gdb --disable-gprof --disable-libdecnumber --disable-gold
-BINUTILS_NATIVE_BUILD_DIR := $(BUILD_DIR)/binutils-menios-native
+BINUTILS_NATIVE_BUILD_DIR := $(BUILD_DIR)/ports/binutils-guest
 SDK_INCLUDE_DIR = $(SDK_DIR)/include
 SDK_LIB_DIR     = $(SDK_DIR)/lib
 SDK_BIN_DIR     = $(SDK_DIR)/bin
@@ -935,6 +936,9 @@ else
 endif
 
 .PHONY: build
+ifneq ($(filter binutils binutils-native,$(MAKECMDGOALS)),)
+build: binutils-native
+endif
 build: $(BUILD_DEPS)
 ifeq ($(OS_NAME),linux)
 	@set -eux
@@ -985,12 +989,9 @@ ifeq ($(OS_NAME),linux)
 		fi; \
 		done
 
-	@# Stage toolchain binaries for installer image when available
-	@for tool in $(BINUTILS_TOOLS); do \
-		if [ -f "$(SDK_BIN_DIR)/$$tool" ]; then \
-			cp $(SDK_BIN_DIR)/$$tool $(OUTPUT_DIR)/bin/$$tool; \
-		fi; \
-	done
+	@if test -d "$(BINUTILS_NATIVE_PREFIX)"; then \
+		python3 scripts/stage_binutils.py --dest "$(OUTPUT_DIR)/bin" "$(BINUTILS_NATIVE_PREFIX)" $(BINUTILS_TOOLS); \
+	fi
 
 	@test -r "$(NETWORK_CONFIG)" || { echo "Missing NETWORK_CONFIG: $(NETWORK_CONFIG)"; exit 1; }
 	python3 scripts/build_disk.py $(IMAGE_NAME).hdd $(OUTPUT_DIR) "$(NETWORK_CONFIG)" $(DISK_LAYOUT) $(if $(DISK_SIZE_MIB),--size-mib "$(DISK_SIZE_MIB)") $(if $(LEGACY_BIN_IMAGE),--from-fat32 "$(LEGACY_BIN_IMAGE)")
@@ -1520,51 +1521,31 @@ else
 	@echo "(optional) Set DOOM2_WAD=/path/to/DOOM2.WAD before make get-doom-wad to bundle DOOM II"
 endif
 
-.PHONY: binutils binutils-host
-binutils: 
+.PHONY: binutils binutils-host binutils-native
+binutils: binutils-host binutils-native
+
 ifeq ($(OS_NAME),linux)
-	$(MAKE) binutils-host
-else
-	$(MAKE) docker
-	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --platform linux/amd64 --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make binutils-host"
-	$(MAKE) binutils-native
-endif
+binutils-host: $(BINUTILS_BUILD_DIR)/Makefile
+	$(MAKE) -C $(BINUTILS_BUILD_DIR) MAKEINFO=true
+	$(MAKE) -C $(BINUTILS_BUILD_DIR) MAKEINFO=true install
 
-binutils-host: userland $(BINUTILS_BUILD_DIR)/Makefile
-	MENIOS_HOST_BUILD=1 MENIOS_HOST_CC=gcc MENIOS_HOST_AR=ar MENIOS_HOST_RANLIB=ranlib MENIOS_ENABLE_SSE=1 AR=$(abspath tools/menios-ar.sh) RANLIB=$(abspath tools/menios-ranlib.sh) $(MAKE) -C $(BINUTILS_BUILD_DIR) MAKEINFO=true
-	MENIOS_HOST_BUILD=1 MENIOS_HOST_CC=gcc MENIOS_HOST_AR=ar MENIOS_HOST_RANLIB=ranlib MENIOS_ENABLE_SSE=1 AR=$(abspath tools/menios-ar.sh) RANLIB=$(abspath tools/menios-ranlib.sh) $(MAKE) -C $(BINUTILS_BUILD_DIR) MAKEINFO=true install
+$(BINUTILS_BUILD_DIR)/Makefile: Makefile $(BINUTILS_SRC_DIR)/configure
+	@mkdir -p $(BINUTILS_BUILD_DIR)
+	cd $(BINUTILS_BUILD_DIR) && CC=gcc AR=ar RANLIB=ranlib $(abspath $(BINUTILS_SRC_DIR))/configure \
+		--target=x86_64-menios --prefix=$(BINUTILS_HOST_PREFIX) $(BINUTILS_CONFIGURE_FLAGS)
 
-$(BINUTILS_BUILD_DIR)/Makefile: userland
-	rm -rf $(BINUTILS_BUILD_DIR)
-	mkdir -p $(BINUTILS_BUILD_DIR)
-	cd $(BINUTILS_BUILD_DIR) && \
-		MENIOS_HOST_BUILD=1 \
-		MENIOS_HOST_CC=gcc \
-		MENIOS_HOST_AR=ar \
-		MENIOS_HOST_RANLIB=ranlib \
-		MENIOS_ENABLE_SSE=1 \
-		MENIOS_SDK_ROOT=$(BINUTILS_PREFIX) \
-		CC=$(abspath tools/menios-gcc.sh) \
-		AR=$(abspath tools/menios-ar.sh) \
-		RANLIB=$(abspath tools/menios-ranlib.sh) \
-		ac_cv_header_stdio_ext_h=no \
-		$(abspath $(BINUTILS_SRC_DIR))/configure \
-		  --target=x86_64-menios \
-		  --prefix=$(BINUTILS_PREFIX) \
-		  $(BINUTILS_CONFIGURE_FLAGS)
+binutils-native: $(BINUTILS_NATIVE_BUILD_DIR)/Makefile
+	MENIOS_ENABLE_SSE=1 MENIOS_SDK_ROOT=$(abspath $(SDK_DIR)) $(MAKE) -C $(BINUTILS_NATIVE_BUILD_DIR) MAKEINFO=true
+	MENIOS_ENABLE_SSE=1 MENIOS_SDK_ROOT=$(abspath $(SDK_DIR)) $(MAKE) -C $(BINUTILS_NATIVE_BUILD_DIR) MAKEINFO=true install
+	python3 scripts/stage_binutils.py --verify "$(BINUTILS_NATIVE_PREFIX)" $(BINUTILS_TOOLS)
 
-.PHONY: binutils-native
-binutils-native: sdk $(BINUTILS_NATIVE_BUILD_DIR)/Makefile
-	MENIOS_ENABLE_SSE=1 MENIOS_SDK_ROOT=$(BINUTILS_PREFIX) $(MAKE) -C $(BINUTILS_NATIVE_BUILD_DIR) MAKEINFO=true
-	MENIOS_ENABLE_SSE=1 MENIOS_SDK_ROOT=$(BINUTILS_PREFIX) $(MAKE) -C $(BINUTILS_NATIVE_BUILD_DIR) MAKEINFO=true install
-
-$(BINUTILS_NATIVE_BUILD_DIR)/Makefile: sdk
+$(BINUTILS_NATIVE_BUILD_DIR)/Makefile: Makefile $(BINUTILS_SRC_DIR)/configure $(SDK_LIB) $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp tools/menios-gcc.sh | sdk
 	rm -rf $(BINUTILS_NATIVE_BUILD_DIR)
 	mkdir -p $(BINUTILS_NATIVE_BUILD_DIR)
 	cd $(BINUTILS_NATIVE_BUILD_DIR) && \
-		MENIOS_SDK_ROOT=$(BINUTILS_PREFIX) \
+		MENIOS_SDK_ROOT=$(abspath $(SDK_DIR)) \
 		MENIOS_ENABLE_SSE=1 \
-		CC=$(abspath tools/menios-gcc.sh) \
+		CC='$(abspath tools/menios-gcc.sh) -nostdinc' \
 		AR=$(abspath tools/menios-ar.sh) \
 		RANLIB=$(abspath tools/menios-ranlib.sh) \
 		bu_cv_header_utime_h=yes \
@@ -1578,9 +1559,14 @@ $(BINUTILS_NATIVE_BUILD_DIR)/Makefile: sdk
 		$(abspath $(BINUTILS_SRC_DIR))/configure \
 		  --host=x86_64-menios \
 		  --target=x86_64-menios \
-		  --prefix=$(BINUTILS_PREFIX) \
+		  --prefix=$(BINUTILS_NATIVE_PREFIX) \
 		  $(BINUTILS_CONFIGURE_FLAGS) \
 		  --with-zstd=no
+else
+binutils-host binutils-native: docker
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --platform linux/amd64 --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
+endif
+
 HOST_TEST_SRCS = \
 	test/test_ansi.c \
 	test/test_atomic.c \

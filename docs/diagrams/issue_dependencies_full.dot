@@ -185,8 +185,8 @@ digraph Issues {
     issue187 [label="#187  closed\nImplement /bin/ps and /bin/kill\nutilities", fillcolor="#d7eddf"];
     issue188 [label="#188  closed\nImplement /bin/env utility", fillcolor="#d7eddf"];
     issue189 [label="#189  closed\nFAT32 write support", fillcolor="#d7eddf"];
-    issue190 [label="#190  closed\nPort TCC to meniOS", fillcolor="#d7eddf"];
-    issue191 [label="#191  closed\nNative binutils", fillcolor="#d7eddf"];
+    issue190 [label="#190  closed\nTCC 0.9.27 · x86-64 ELF", fillcolor="#d7eddf"];
+    issue191 [label="#191  closed\nNative GNU binutils 2.45", fillcolor="#d7eddf"];
     issue192 [label="#192  closed\nImplement crt0 runtime startup\ncode for userland", fillcolor="#d7eddf"];
     issue193 [label="#193  closed\nBuild minimal userland libc", fillcolor="#d7eddf"];
     issue194 [label="#194  closed\nDocument meniOS userland syscall\nABI specification", fillcolor="#d7eddf"];

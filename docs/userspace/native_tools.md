@@ -2,7 +2,7 @@
 
 ## Compile inside meniOS
 
-The disk includes TCC 0.9.27, the x86-64 SDK headers in `/usr/include`, the runtime and the linker script in `/usr/lib`. TCC can preprocess and create relocatable objects on the standard image. To link applications that use the C library, run `make binutils-native` in the Linux build environment before `make build`. On macOS, run the native binutils target in the project’s Linux container. The guest driver invokes `/bin/ld` with the same static memory layout as the cross-compiler. [Tiny C Compiler](https://bellard.org/tcc/)
+The disk includes TCC 0.9.27, the x86-64 SDK headers in `/usr/include`, the runtime and the linker script in `/usr/lib`. TCC can preprocess and create relocatable objects on the standard image. To link applications that use the C library, run `make binutils-native` before `make build` on Linux or macOS. On macOS the target runs through Docker. The guest driver invokes `/bin/ld` with the same static memory layout as the cross-compiler. [Tiny C Compiler](https://bellard.org/tcc/)
 
 ```sh
 tcc -c /home/hello.c -o /tmp/hello.o

@@ -84,12 +84,12 @@ Running compilers natively on meniOS.
 | Component | Issue | Status | Complexity | Priority |
 | --- | --- | --- | --- | --- |
 | TCC Port | #190 | Native x86-64 ELF verified | Medium | Nice to have |
-| binutils Port | #191 | 🚀 READY | High | Nice to have |
+| binutils Port | #191 | Native tools, separate host cross installation | High | Nice to have |
 | GCC Port | - | ⛳ TODO | Very High | Future |
 
 The image ships TCC 0.9.27 for x86-64. See the [native compiler workflow](../userspace/native_tools.md).
 
-GNU [binutils 2.45](https://www.gnu.org/software/binutils/) has also been staged under `vendor/binutils-2.45/`. The upstream tree keeps each major component in its own directory (`binutils/` for user-facing tools, `bfd/` for the Binary File Descriptor library, `opcodes/` for disassembler tables, and `ld/` for the linker). Building it requires the usual GNU autotools flow (POSIX shell, `make`, a cross compiler targeting `x86_64-menios`—for now either `x86_64-elf-gcc` or `clang` with `-target x86_64-unknown-elf` paired with `lld`). For meniOS we plan to configure with options such as `--disable-nls`, `--disable-gdb`, `--disable-gprof`, `--disable-libdecnumber`, and `--disable-gold` to avoid pulling in unsupported libc features.
+GNU binutils 2.45 builds in two configurations. The host tools execute on Linux and generate meniOS objects. The guest tools link against the meniOS SDK and are available to TCC inside the image. A native GCC port still requires separate compiler and runtime work. [Build and validation procedure](../tools.md#host-and-guest-binutils)
 
 **Dependencies for TCC (#190):**
 - ✅ #29 (cross-compiler complete) - COMPLETE
@@ -330,7 +330,7 @@ The GCC milestone on GitHub now tracks 9 issues:
   - #29 (cross-compiler integration) ✅
 - **In Progress**:
   - #190 (TCC port) - native compilation and linking verified in QEMU.
-  - #191 (binutils port) - READY TO START, all dependencies met!
+  - #191 (binutils port) - guest tools have a dedicated native installation.
 
 See [MILESTONES.md](../MILESTONES.md) for detailed milestone tracking across all three major goals (Mosh, GCC, Doom).
 

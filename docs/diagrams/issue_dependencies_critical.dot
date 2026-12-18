@@ -5,8 +5,8 @@ digraph Issues {
     rankdir=LR;
     issue29 [label="#29  closed\nCreate cross-compiler toolchain\nfor userland", fillcolor="#d7eddf"];
     issue189 [label="#189  closed\nFAT32 write support", fillcolor="#d7eddf"];
-    issue190 [label="#190  closed\nPort TCC to meniOS", fillcolor="#d7eddf"];
-    issue191 [label="#191  closed\nNative binutils", fillcolor="#d7eddf"];
+    issue190 [label="#190  closed\nTCC 0.9.27 · x86-64 ELF", fillcolor="#d7eddf"];
+    issue191 [label="#191  closed\nNative GNU binutils 2.45", fillcolor="#d7eddf"];
     issue193 [label="#193  closed\nBuild minimal userland libc", fillcolor="#d7eddf"];
     issue211 [label="#211  closed\nExpose signal syscalls and\nuserspace API", fillcolor="#d7eddf"];
     issue212 [label="#212  closed\nImplement basic signal delivery\npath with user handlers", fillcolor="#d7eddf"];
