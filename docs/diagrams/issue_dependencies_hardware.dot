@@ -1,8 +1,9 @@
 digraph Issues {
-    graph [label="Hardware, network and audio | 2026-12-16", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
+    graph [label="Hardware, network and audio | 2026-12-17", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
     node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, color="#475569"];
     edge [color="#475569", arrowsize=0.65];
     rankdir=LR;
+    issue22 [label="#22  closed\nImplement proper hardware probing\nand driver connection", fillcolor="#d7eddf"];
     issue33 [label="#33  open\nImplement audio subsystem for\nuserspace", fillcolor="#fff0c5"];
     issue67 [label="#67  closed\nImplement network device driver\n(e1000/virtio-net)", fillcolor="#d7eddf"];
     issue68 [label="#68  closed\nImplement Ethernet II dispatch and\nbounded IPv4 ARP", fillcolor="#d7eddf"];
@@ -29,7 +30,9 @@ digraph Issues {
     issue436 [label="#436  closed\nImplement a DHCPv4 client with\nbounded lease management", fillcolor="#d7eddf"];
     issue437 [label="#437  closed\nImplement a libc DNS stub resolver\nwith UDP and TCP fallback", fillcolor="#d7eddf"];
     issue444 [label="#444  closed\nGenerate and apply\n/etc/network.conf during system\nstartup", fillcolor="#d7eddf"];
+    issue477 [label="#477  open\nAdd lsh to list detected hardware\nand driver support", fillcolor="#fff0c5"];
 
+    issue22 -> issue477;
     issue67 -> issue68;
     issue68 -> issue69;
     issue68 -> issue431 [style=dashed, color="#3b76a0"];
