@@ -5,6 +5,7 @@
 #include <menios/resolver.h>
 #include <errno.h>
 #include <signal.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,12 +31,23 @@ int main(int argc, char** argv) {
      curl_easy_setopt(handle,CURLOPT_WRITEFUNCTION,consume) ||
      curl_easy_setopt(handle,CURLOPT_WRITEDATA,&bytes)) { return 1; }
   int ok = 1;
+  size_t first_memory = 0, memory = 0;
+  int first_fd = -1;
   for(int i=0; ok && i<20; ++i) {
     long connects=-1;
     bytes=0;
     ok = curl_easy_perform(handle)==CURLE_OK && bytes==7 &&
          curl_easy_getinfo(handle,CURLINFO_NUM_CONNECTS,&connects)==CURLE_OK && connects==(i==0);
+    menios_malloc_stats_t usage;
+    if(menios_malloc_stats(&usage)) { return 1; }
+    memory = usage.arena_payload_bytes + usage.direct_bytes;
+    int fd = open("/dev/null", O_RDONLY);
+    if(fd < 0) { return 1; }
+    close(fd);
+    if(!i) { first_memory = memory; first_fd = fd; }
+    else if(memory > first_memory || fd != first_fd) { ok = 0; }
   }
+  printf("CURL_RESOURCES heap_reserved=%lu fd=%d transfers=20\n", (unsigned long)memory, first_fd);
   if(curl_easy_setopt(handle,CURLOPT_URL,"http://missing.test/") ||
      curl_easy_perform(handle)!=CURLE_COULDNT_RESOLVE_HOST) { ok=0; }
   curl_easy_cleanup(handle);

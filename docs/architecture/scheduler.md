@@ -26,7 +26,7 @@ to init, retaining pending wait statuses. A successful wait consumes a zombie
 once and releases its process slot, mappings and descriptors.
 
 Init drains `waitpid(-1, ..., WNOHANG)` while supervising the shell and network
-service. Adopted children need no service-specific restart action. The kernel
+service. At boot it also starts crond if a system or root crontab exists. Adopted children need no service-specific restart action. The kernel
 rejects external signals with default disposition sent to init and halts if init
 itself exits.
 

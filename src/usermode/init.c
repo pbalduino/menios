@@ -172,6 +172,26 @@ static void run_shell(void) {
 #endif
 }
 
+static void start_configured_cron(void) {
+  const char* const tables[] = {"/etc/crontab", "/var/spool/cron/crontabs/root"};
+  for(size_t i = 0; i < sizeof(tables) / sizeof(tables[0]); ++i) {
+    long fd = __menios_syscall3(SYS_OPEN, (long)tables[i], O_RDONLY, 0);
+    if(fd < 0) { continue; }
+    __menios_syscall1(SYS_CLOSE, fd);
+    long pid = __menios_syscall0(SYS_FORK);
+    if(pid == 0) {
+      static char path[] = "/usr/sbin/crond";
+      char* argv[] = {path, "-n", NULL};
+      if(serial_log >= 0) { __menios_syscall2(SYS_DUP2, serial_log, STDERR_FILENO); }
+      long rc = exec_program(path, argv);
+      write_log_num("[init] cron exec failed rc=", rc);
+      __menios_syscall1(SYS_EXIT, 1);
+    }
+    write_log_num("[init] configured cron fork rc=", pid);
+    return;
+  }
+}
+
 // Network policy is read by /bin/netctl from /etc/network.conf. Init only
 // supervises this child; shell respawns never reapply network configuration.
 static void supervise_network(long* pid, unsigned* retry_ticks, unsigned* attempts) {
@@ -225,6 +245,7 @@ void _start(void) {
 #else
   long network_pid=-1; unsigned network_retry=0, network_attempts=0;
   supervise_network(&network_pid,&network_retry,&network_attempts);
+  start_configured_cron();
   for(;;) {
     write_log("[init] calling fork\n");
     long pid = __menios_syscall0(SYS_FORK);

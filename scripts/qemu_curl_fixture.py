@@ -5,6 +5,8 @@ import time
 from pathlib import Path
 import socket
 import struct
+import subprocess
+from qemu_vm_validation import fat_data_disk
 from socketserver import UDPServer, BaseRequestHandler
 from qemu_dns_validation import question
 
@@ -113,14 +115,40 @@ def start(image, out):
         f'/bin/curl_check {dns.server_address[1]} http://curl.test:{server.server_port}/chunk {base}/slow',
         '/bin/echo CURL_easy status=$? > /dev/ttyS0',
     ]
+    script += ['/bin/mount -t fat32 /dev/sata1p1 /opt',
+               f'/bin/curl -fsS -o /opt/reboot.txt {base}/chunk',
+               '/bin/umount /opt && /bin/echo CURL_unmount status=0 > /dev/ttyS0']
+    fat_data_disk(out/'http-fat.hdd', out/'network.conf')
     return (server, dns), '\n'.join(script)+'\n', cases
 
 
 def verify(image, out, serial, cases):
-    for name, _, status in [*cases, ('stdin','',0), ('easy','',0)]:
+    assert '\nProtocols: http\n' in serial, 'unexpected protocol advertised by curl --version'
+    for name, _, status in [*cases, ('stdin','',0), ('easy','',0), ('unmount','',0)]:
         assert f'\nCURL_{name} status={status}\n' in serial, f'curl {name}, expected {status}'
     for name in ('chunk', 'close'):
         assert f'\nCURL_{name}_BODY\n' in serial
     target = out/'download.bin'
     edit(image, '/home/download.bin', str(target), 'read')
     assert target.read_bytes() == PAYLOAD
+
+def verify_restart(image, out, command, timeout):
+    startup = out/'curl-restart.mosh'
+    startup.write_text('/bin/mount -r -t fat32 /dev/sata1p1 /opt\n'
+                       '/bin/shell_check file /opt/reboot.txt menios && /bin/echo FAT_CURL_OK > /dev/ttyS0\n')
+    edit(image, '/home/.moshrc', str(startup))
+    serial = out/'restart.log'
+    command = command.copy()
+    command[command.index('-serial')+1] = f'file:{serial}'
+    with (out/'restart.stderr').open('w') as errors:
+        proc = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors)
+        try:
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline and proc.poll() is None:
+                if serial.exists() and b'\nFAT_CURL_OK\n' in serial.read_bytes().replace(b'\r', b''):
+                    return
+                time.sleep(.1)
+            raise AssertionError(f'download missing after reboot; inspect {serial}')
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)

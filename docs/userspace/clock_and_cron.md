@@ -8,7 +8,7 @@ The image builder verifies the bundled IANA 2026f source archive and runs the ho
 
 `crontab FILE` checks and installs the current single-user table. Use `crontab -` to read from stdin, `crontab -l` to list it, `crontab -e` to edit it in moe and `crontab -r` to remove it. The utility validates a replacement before renaming it over the previous table. Persistent changes require writable storage.
 
-Run `crond -n &` in Mosh to start the service. Run one scheduler pass and wait for its children with `crond --once`. The daemon reads `/etc/crontab` (with a user field of `root`) and `/var/spool/cron/crontabs/root` (without a user field). Jobs start with a small environment and stdin connected to `/dev/null`. Starts, nonzero wait statuses and invalid rows go to stderr.
+Init starts one daemon at boot if either crontab exists. If the first table is installed after boot, start the daemon with `crond -n &` in Mosh. Run one scheduler pass and wait for its children with `crond --once`. The daemon reads `/etc/crontab` (with a user field of `root`) and `/var/spool/cron/crontabs/root` (without a user field). Jobs start with a small environment and stdin connected to `/dev/null`. Starts, nonzero wait statuses and invalid rows go to stderr.
 
 ```text
 # minute hour day-of-month month weekday command

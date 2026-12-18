@@ -19,9 +19,9 @@ cd "$work/curl-target"
   --disable-shared --enable-static --without-ssl --disable-ipv6 --disable-threaded-resolver \
   --disable-docs --disable-websockets --disable-ipfs --disable-ldap --disable-ldaps --disable-ftp --disable-file --disable-rtsp --disable-dict \
   --disable-telnet --disable-tftp --disable-pop3 --disable-imap --disable-smtp --disable-gopher \
-  --disable-mqtt --disable-smb --disable-unix-sockets --disable-manual --without-zlib \
+  --disable-mqtt --disable-unix-sockets --disable-manual --without-zlib \
   --without-brotli --without-zstd --without-libidn2 --without-libpsl --without-libssh2 \
-  --without-nghttp2 --without-nghttp3 --without-ngtcp2 --without-libgsasl --without-librtmp \
+  --without-nghttp2 --without-nghttp3 --without-ngtcp2 --without-libgsasl \
   --prefix="$MENIOS_SDK_ROOT"
 make -C lib -j4 libcurl.la
 make -C src -j4 curl

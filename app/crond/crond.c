@@ -9,6 +9,7 @@
 static void run_table(const char* path,bool system,bool startup,const struct tm* local) {
   FILE* f=fopen(path,"r");
   if(!f) { if(errno!=ENOENT) { perror(path); } return; }
+  if(fcntl(fileno(f),F_SETFD,FD_CLOEXEC)<0) { perror("crond: table descriptor"); fclose(f); return; }
   char line[512]; unsigned row=0;
   while(fgets(line,sizeof(line),f)) {
     ++row;
@@ -22,7 +23,7 @@ static void run_table(const char* path,bool system,bool startup,const struct tm*
     pid_t pid=fork();
     if(pid==0) {
       int input=open("/dev/null",O_RDONLY);
-      if(input<0 || dup2(input,0)<0) { _exit(126); }
+      if(chdir("/") || input<0 || dup2(input,0)<0) { _exit(126); }
       if(input) { close(input); }
       char* args[]={"mosh","-c",command,NULL};
       char* env[]={"PATH=/bin:/usr/bin:/sbin:/usr/sbin","HOME=/root","PWD=/",NULL};

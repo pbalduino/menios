@@ -25,6 +25,9 @@ def utility_fixture(image, out, native_ld=False):
     crontab = out / 'crontab'
     crontab.write_text('@reboot /bin/echo cron-ok > /home/cron-result\n')
     edit(image, '/home/fixture.cron', str(crontab))
+    system_table = out / 'system.cron'
+    system_table.write_text('@reboot root /bin/echo init-cron-ok > /home/cron-started\n')
+    edit(image, '/etc/crontab', str(system_table))
     sample = out / 'native.c'
     sample.write_text('void _start(void) { double n=1.25; long ok=(n*4.0==5.0); '
                       '__asm__ volatile("syscall" : : "a"(60L), "D"(!ok)); }\n')
@@ -64,6 +67,7 @@ def utility_fixture(image, out, native_ld=False):
         '/bin/uptime > /tmp/uptime\n'
         '/bin/shell_check contains /tmp/uptime average && /bin/echo UTIL_UPTIME > /dev/ttyS0\n'
         '/bin/shell_check timezone && /bin/echo UTIL_ZONE > /dev/ttyS0\n'
+        '/bin/shell_check file /home/cron-started init-cron-ok && /bin/echo UTIL_INIT_CRON > /dev/ttyS0\n'
         '/bin/crontab /home/fixture.cron && /usr/sbin/crond --once\n'
         '/bin/shell_check file /home/cron-result cron-ok && /bin/echo UTIL_CRON > /dev/ttyS0\n'
         'unalias match\n'
@@ -108,6 +112,9 @@ def main():
                '-device', 'ide-hd,drive=hd0,bus=ahci.0',
                '-drive', f'file={args.iso.resolve()},format=raw,media=cdrom,readonly=on,if=none,id=cd0',
                '-device', 'ide-cd,drive=cd0,bus=ahci.1,bootindex=1', '-boot', 'strict=on']
+    if args.http:
+        command.extend(['-drive', f'file={out/"http-fat.hdd"},format=raw,if=none,id=curlstore',
+                        '-device', 'ide-hd,drive=curlstore,bus=ahci.2'])
     if args.http and not args.hardware:
         command.extend(['-netdev', 'user,id=intel', '-device', 'e1000,netdev=intel,addr=05.0'])
     if args.hardware:
@@ -127,13 +134,16 @@ def main():
                     assert f'init: mounted {root_type} root' in text
                     assert '[mosh] main entry' in text
                     if args.http:
+                        process.terminate()
+                        process.wait(timeout=10)
                         qemu_curl_fixture.verify(image, out, text, cases)
+                        qemu_curl_fixture.verify_restart(image, out, command, args.timeout)
                         print('PASS native curl HTTP/1.1 transfers and error statuses')
                     if args.hardware:
                         assert '\nLSH_OK\n' in text, 'guest lsh inventory check failed'
                         print('PASS lsh PCI/ACPI inventory, SATA disk and unclaimed Ethernet card')
                     if args.utilities:
-                        for marker in ('UTIL_MATCH','UTIL_TAR','UTIL_MOTD','UTIL_HUSH','UTIL_STDERR','UTIL_ROOT','UTIL_STDIO','UTIL_TCC','UTIL_PS','UTIL_UPTIME','UTIL_ZONE','UTIL_CRON'):
+                        for marker in ('UTIL_MATCH','UTIL_TAR','UTIL_MOTD','UTIL_HUSH','UTIL_STDERR','UTIL_ROOT','UTIL_STDIO','UTIL_TCC','UTIL_PS','UTIL_UPTIME','UTIL_ZONE','UTIL_CRON','UTIL_INIT_CRON'):
                             assert f'\n{marker}\n' in text, f'missing {marker}; see {serial}'
                         if args.native_ld:
                             assert '\nNATIVE_LINK_OK\n' in text, 'native GNU ld check failed'

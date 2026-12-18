@@ -433,7 +433,7 @@ digraph Issues {
     issue454 [label="#454  closed\nInclude the missing Terminus font\nlicense", fillcolor="#d7eddf"];
     issue455 [label="#455  closed\nAdd alias and unalias built-ins to\nMosh", fillcolor="#d7eddf"];
     issue456 [label="#456  closed\nInclude limine.conf in the\ngenerated boot ISO", fillcolor="#d7eddf"];
-    issue457 [label="#457  open\nIPv4 HTTP delivered; extended validation pending", fillcolor="#fff0c5"];
+    issue457 [label="#457  closed\nNative HTTP/1.1 curl and static libcurl", fillcolor="#d7eddf"];
     issue458 [label="#458  closed\nAdd select() compatibility over\ndescriptor readiness", fillcolor="#d7eddf"];
     issue459 [label="#459  closed\nAdd pselect() and ppoll() with\natomic signal-mask waits", fillcolor="#d7eddf"];
     issue460 [label="#460  closed\nAdd targeted readiness\nsubscriptions for descriptor\nwaiters", fillcolor="#d7eddf"];
@@ -454,6 +454,7 @@ digraph Issues {
     issue475 [label="#475  closed\nList existing regular files\nwith ls", fillcolor="#d7eddf"];
     issue476 [label="#476  closed\nMake /boot and its FAT32 boot\npartition read-only", fillcolor="#d7eddf"];
     issue477 [label="#477  closed\nAdd lsh to list detected hardware\nand driver support", fillcolor="#d7eddf"];
+    issue478 [label="#478  open\nAuthenticated HTTPS in curl", fillcolor="#fff0c5"];
 
     issue6 -> issue99;
     issue12 -> issue101;
@@ -975,4 +976,6 @@ digraph Issues {
     issue471 -> issue474;
     issue472 -> issue474;
     issue473 -> issue474;
+    issue441 -> issue478;
+    issue457 -> issue478;
 }
