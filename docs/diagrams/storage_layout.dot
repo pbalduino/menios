@@ -6,8 +6,8 @@ digraph storage {
   bios [label="p1 · BIOS boot\nLimine BIOS stage"];
   esp [label="/dev/sata0p2 · FAT32 ESP\nEFI loader, Limine, kernel"];
   root [label="/dev/sata0p3 · ext2 (menios-root)\n/bin, /etc, /home, /usr"];
-  bootpath [label="/boot", fillcolor="#d7eddf"];
-  rootpath [label="/", fillcolor="#d7eddf"];
+  bootpath [label="/boot (read-only)", fillcolor="#d7eddf"];
+  rootpath [label="/ (read/write)", fillcolor="#d7eddf"];
   virtual [label="devfs at /dev\nprocfs at /proc\ntmpfs at /tmp", fillcolor="#d7eddf"];
   disk -> {bios esp root};
   esp -> bootpath [label="mount"];

@@ -33,6 +33,10 @@ struct block_device_t {
   uint64_t             first_sector;
   uint64_t             writeback_errors;
   unsigned             partition_kind;
+  unsigned             partition_slot;
+  uint32_t             mbr_signature;
+  uint8_t              partition_uuid[16];
+  uint64_t             protected_start, protected_count; /* physical sectors */
   kmutex_t             queue_lock;
   kcondvar_t           queue_cv;
   struct block_io_request_t* queue_up;
@@ -48,6 +52,16 @@ struct block_device_t {
 static inline block_device_t* block_device_origin(block_device_t* device) {
   return device->parent ? device->parent : device;
 }
+// Discovery sets this extent before mounting filesystems or starting userspace.
+static inline bool block_device_protected(block_device_t* device, uint64_t lba, uint64_t count) {
+  if(!device || !count) { return false; }
+  block_device_t* disk = block_device_origin(device);
+  if(!disk->protected_count) { return false; }
+  if(device->parent) { lba += device->first_sector; }
+  uint64_t start = disk->protected_start;
+  return lba < start ? count > start - lba : lba - start < disk->protected_count;
+}
+
 static inline uint64_t block_device_error_seq(block_device_t* device) {
   return __atomic_load_n(&block_device_origin(device)->writeback_errors, __ATOMIC_ACQUIRE);
 }

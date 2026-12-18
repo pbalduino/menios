@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Run the VM regression payload on a disposable QEMU image."""
 import argparse
+import hashlib
+import struct
 import json
 import os
 from pathlib import Path
@@ -11,7 +13,36 @@ import subprocess
 import tempfile
 import time
 from qemu_network_image import network_image
-from qemu_root_image import edit, make_storage_fixture, root_slice, verify_storage_fixture
+from qemu_root_image import edit, make_storage_fixture, partitions, root_slice, verify_storage_fixture
+
+
+def boot_digest(disk):
+    _, _, first, last = next(p for p in partitions(disk) if p[1] == 'esp')
+    digest = hashlib.sha256()
+    with open(disk, 'rb') as stream:
+        stream.seek(first * 512)
+        remaining = (last - first + 1) * 512
+        while remaining:
+            chunk = stream.read(min(remaining, 1 << 20))
+            if not chunk:
+                raise EOFError('truncated boot partition')
+            digest.update(chunk)
+            remaining -= len(chunk)
+    return digest.digest()
+
+
+def fat_data_disk(path, seed):
+    sectors = 262144
+    mbr = bytearray(512)
+    mbr[450] = 0x0c
+    struct.pack_into('<II', mbr, 454, 2048, sectors)
+    mbr[510:] = bytes.fromhex('55aa')
+    with path.open('wb') as out:
+        out.write(mbr)
+        out.truncate((2048 + sectors) * 512)
+    volume = f'{path}@@1M'
+    subprocess.run(['mformat', '-F', '-T', str(sectors), '-i', volume], check=True)
+    subprocess.run(['mcopy', '-i', volume, seed, '::fsseed.bin'], check=True)
 
 
 def record_benchmark(args, disk, serial):
@@ -75,15 +106,22 @@ def run_guest(args, scratch=None, storage_mode=None):
         if args.fs_bench:
             seed = Path(temporary) / 'seed'
             seed.write_bytes(b''.join(bytes([i]) * 4096 for i in range(64)))
-            edit(disk, '/home/fsseed.bin', str(seed))
+            legacy_bench = root_slice(disk) is None
+            if legacy_bench:
+                scratch = Path(temporary) / 'fat-data.hdd'
+                fat_data_disk(scratch, seed)
+            else:
+                edit(disk, '/home/fsseed.bin', str(seed))
+            initial_boot = boot_digest(disk)
         qmp_path = Path(temporary) / 'qmp'
         command = ['qemu-system-x86_64', '-smp', str(args.cpus), '-M', 'q35,hpet=off' if args.no_hpet else 'q35,hpet=on', '-m', '2G',
                    '-vga', 'std', '-nic', 'none', '-no-reboot', '-snapshot', '-display', 'none', '-monitor', 'none',
                    '-device', 'ahci,id=ahci', '-device', 'ide-hd,drive=hd0,bus=ahci.0',
                    '-drive', f'file={disk},format=raw,if=none,id=hd0', '-serial', f'file:{serial}',
                    '-qmp', f'unix:{qmp_path},server=on,wait=off', '-rtc', 'base=utc,clock=host']
-        if args.storage:
+        if args.fs_bench or args.storage:
             command.remove('-snapshot')
+        if scratch:
             command.extend(['-drive', f'file={scratch},format=raw,if=none,id=scratch',
                             '-device', 'ide-hd,drive=scratch,bus=ahci.1'])
         if args.cpu_protection:
@@ -211,7 +249,7 @@ def run_guest(args, scratch=None, storage_mode=None):
                 keys = {'/': 'slash', '_': 'shift-minus', ' ': 'spc', '>': 'shift-dot'}
                 payload_args = ' ' + storage_mode if args.storage else (' ' + args.rng if args.rng else '')
                 if args.fs_bench:
-                    payload_args = f' fsbench {args.bench_files}'
+                    payload_args = f' fsbench {args.bench_files}' + (' fat' if legacy_bench else '')
                 for char in f'/bin/vm_check{payload_args} > /dev/ttyS0\n':
                     key = 'ret' if char == '\n' else keys.get(char, 'shift-' + char.lower() if char.isupper() else char)
                     qmp('human-monitor-command', {'command-line': 'sendkey ' + key + ' 40'})
@@ -232,6 +270,10 @@ def run_guest(args, scratch=None, storage_mode=None):
                     result = wait_for(r'FS_BENCH (PASS|FAIL)')
                     if 'FS_BENCH PASS' not in result:
                         raise AssertionError(f'Guest benchmark failed; inspect {serial}')
+                    qmp('quit')
+                    process.wait(timeout=10)
+                    if boot_digest(disk) != initial_boot:
+                        raise AssertionError('boot partition changed during guest run')
                     record_benchmark(args, disk, result)
                     return
                 if args.rng:

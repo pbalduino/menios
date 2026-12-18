@@ -4,7 +4,7 @@
 #include <string.h>
 
 #define MAX_PARTS 128
-struct part { uint64_t first, count; unsigned slot; enum partition_kind kind; };
+struct part { uint64_t first, count; unsigned slot; enum partition_kind kind; uint8_t uuid[16]; };
 struct table { struct part parts[MAX_PARTS]; unsigned count; };
 
 static uint32_t le32(const uint8_t* p) { uint32_t x; memcpy(&x,p,sizeof(x)); return x; }
@@ -25,7 +25,7 @@ static bool add(struct table* t, uint64_t first, uint64_t count, unsigned slot, 
     struct part* p = &t->parts[i];
     if(first < p->first + p->count && p->first < first + count) { return false; }
   }
-  t->parts[t->count++] = (struct part){first,count,slot,kind};
+  t->parts[t->count++] = (struct part){first,count,slot,kind,{0}};
   return true;
 }
 
@@ -55,6 +55,7 @@ static bool gpt(block_device_t* d, uint64_t lba, uint8_t* buf, struct table* t) 
     uint64_t first = le64(p+32), last = le64(p+40);
     enum partition_kind kind = !memcmp(p,efi,16) ? PART_EFI : !memcmp(p,linux_fs,16) ? PART_LINUX : PART_OTHER;
     ok = first >= low && first <= last && last <= high && add(t,first,last-first+1,i+1,kind);
+    if(ok) { memcpy(t->parts[t->count-1].uuid,p+16,16); }
   }
   kfree(records);
   return ok;
@@ -62,6 +63,7 @@ static bool gpt(block_device_t* d, uint64_t lba, uint8_t* buf, struct table* t) 
 
 static bool parse(block_device_t* d, uint8_t* b, struct table* t) {
   if(!block_device_read(d,0,b,1) || b[510] != 0x55 || b[511] != 0xaa) { return false; }
+  d->mbr_signature = le32(b+440);
   for(unsigned i = 0; i < 4; ++i) {
     if(b[446+16*i+4] == 0xee) { return gpt(d,1,b,t) || gpt(d,d->block_count-1,b,t); }
   }
@@ -105,6 +107,8 @@ bool partition_scan(block_device_t* d) {
     s->parent = d;
     s->first_sector = p->first;
     s->partition_kind = p->kind;
+    s->partition_slot = p->slot;
+    memcpy(s->partition_uuid,p->uuid,sizeof(p->uuid));
     s->ops = &slice_ops;
     if(strlen(d->name) > sizeof(s->name)-6) { kfree(s); ok = false; break; }
     vprintk(s->name,"%sp%u",d->name,p->slot);

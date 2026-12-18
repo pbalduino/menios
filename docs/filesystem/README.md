@@ -1,6 +1,6 @@
 # Filesystem operations and diagnostics
 
-The default GPT disk uses partition 2 for the FAT32 EFI System Partition and partition 3 for the ext2 root. The kernel mounts these at `/boot` and `/`. The legacy image uses partition 2 as a FAT32 root. The same Mosh commands work on both layouts. [Disk layout](../architecture/filesystem.md) · [Mosh mount examples](../userspace/mosh.md#mounted-filesystems)
+The default GPT disk uses partition 2 for the FAT32 EFI System Partition and partition 3 for the ext2 root. The kernel mounts the ESP read-only at `/boot` and the ext2 root read/write at `/`. The legacy FAT32 root is read-only. Use `/tmp` for temporary writes or mount a separate data partition for persistence. Replacing a boot file requires an offline update. Shut down the VM, back up the image, and rebuild from the updated kernel and Limine assets. [Disk layout](../architecture/filesystem.md) · [Mosh mount examples](../userspace/mosh.md#mounted-filesystems)
 
 ## Create, inspect and restore a disk
 
@@ -51,9 +51,9 @@ python3 scripts/fs_benchmark_compare.py test/filesystem/ext2-baseline.json ext2.
 python3 scripts/fs_benchmark_compare.py test/filesystem/fat32-baseline.json fat32.json
 ```
 
-Use the reference disk sizes above (288 and 144 MiB), two vCPUs and the default directory workload when comparing results. Each row records operations, guest monotonic time, cache traffic, total pool bytes and the change in system heap usage between snapshots. Heap figures include other kernel activity. The first read starts with a fresh guest after boot. The write measurement ends at close and excludes an explicit durability barrier. Use the restart test for that guarantee.
+Use the reference disk sizes above (288 and 144 MiB), two vCPUs and the default directory workload when comparing results. Each row records operations, guest monotonic time, cache traffic, total pool bytes and the change in system heap usage between snapshots. Heap figures include other kernel activity. The first read starts with a fresh guest after boot. On the legacy disk the runner mounts a disposable writable FAT32 partition at `/home`. It checks the boot partition digest after both benchmarks. The write measurement ends at close and excludes an explicit durability barrier. Use the restart test for that guarantee.
 
-The checked-in reference measurements observed 756 block-cache misses on the repeated ext2 read and 99,644 on FAT32, with zero block-cache hits on both runs. The current cache chooses an idle victim before allocating another slot. Timing varies with QEMU and the host. CI compares writebacks, misses and static pool size, allowing 25% growth plus 8 writes or 32 misses for background activity. The tool also reports elapsed time and throughput. Use `--max-time-ratio` with a baseline collected on the same stable runner to enforce a timing limit. [Ext2 reference](../../test/filesystem/ext2-baseline.json) · [FAT32 reference](../../test/filesystem/fat32-baseline.json)
+The checked-in reference measurements observed 756 block-cache misses on the repeated ext2 read and 99,596 on the separate FAT32 data volume, with zero block-cache hits on both runs. The current cache chooses an idle victim before allocating another slot. Timing varies with QEMU and the host. CI compares writebacks, misses and static pool size, allowing 25% growth plus 8 writes or 32 misses for background activity. The tool also reports elapsed time and throughput. Use `--max-time-ratio` with a baseline collected on the same stable runner to enforce a timing limit. [Ext2 reference](../../test/filesystem/ext2-baseline.json) · [FAT32 reference](../../test/filesystem/fat32-baseline.json)
 
 ## Regression coverage
 

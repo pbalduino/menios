@@ -114,7 +114,7 @@ static bool bcache_flush_locked(buffer_head_t* bh) {
     return true;
   }
   block_device_t* dev = bh->device;
-  if(dev->ops == NULL || dev->ops->write_blocks == NULL) {
+  if(block_device_protected(dev,bh->lba,1) || dev->ops == NULL || dev->ops->write_blocks == NULL) {
     counters.write_errors++;
     block_device_writeback_failed(dev);
     return false;
@@ -363,6 +363,7 @@ buffer_head_t* bread(block_device_t* device, uint64_t lba) {
 }
 
 buffer_head_t* bget(block_device_t* device, uint64_t lba) {
+  if(block_device_protected(device,lba,1)) { return NULL; }
   if(device == NULL || device->block_size == 0 || device->block_size > BCACHE_MAX_BLOCK_BYTES) {
     return NULL;
   }

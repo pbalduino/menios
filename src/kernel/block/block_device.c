@@ -369,6 +369,7 @@ bool block_device_write(block_device_t* device, uint64_t lba, const void* buffer
   if(lba >= device->block_count || block_count > device->block_count - lba) {
     return false;
   }
+  if(block_device_protected(device,lba,block_count)) { return false; }
   if(device->parent) { return block_device_write(device->parent, device->first_sector+lba, buffer, block_count); }
   const uint8_t* src = (const uint8_t*)buffer;
   size_t block_size = device->block_size;

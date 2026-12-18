@@ -87,8 +87,18 @@ static void test_bad_array(void) {
   TEST_ASSERT_FALSE(partition_scan(&disk));
   TEST_ASSERT_EQUAL_UINT(0,registered);
 }
+static void test_boot_range(void) {
+  block_device_t root = {.protected_start=10,.protected_count=5};
+  block_device_t slice = {.parent=&root,.first_sector=10};
+  TEST_ASSERT_FALSE(block_device_protected(&root,8,2));
+  TEST_ASSERT_TRUE(block_device_protected(&root,8,3));
+  TEST_ASSERT_TRUE(block_device_protected(&root,14,3));
+  TEST_ASSERT_FALSE(block_device_protected(&root,15,3));
+  TEST_ASSERT_TRUE(block_device_protected(&slice,0,1));
+  TEST_ASSERT_FALSE(block_device_protected(&root,UINT64_MAX,1));
+}
 int main(void) {
   UNITY_BEGIN();
-  RUN_TEST(test_mbr_bounds); RUN_TEST(test_overlap); RUN_TEST(test_gpt_backup); RUN_TEST(test_bad_array);
+  RUN_TEST(test_boot_range); RUN_TEST(test_mbr_bounds); RUN_TEST(test_overlap); RUN_TEST(test_gpt_backup); RUN_TEST(test_bad_array);
   return UNITY_END();
 }

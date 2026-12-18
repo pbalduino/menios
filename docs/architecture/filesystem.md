@@ -1,12 +1,12 @@
 # Filesystems and mounts
 
-The default disk boots from a FAT32 EFI System Partition and runs userspace from an ext2 root. On the standard QEMU disk, the kernel mounts `/dev/sata0p3` at `/` and `/dev/sata0p2` at `/boot`. Partition 1 is reserved for BIOS boot. A FAT-only build mounts the ESP at `/`. The kernel, Limine files and EFI loader stay on the ESP in both layouts.
+The default disk boots from a FAT32 EFI System Partition and runs userspace from an ext2 root. On the standard QEMU disk, the kernel mounts `/dev/sata0p3` at `/` and `/dev/sata0p2` at `/boot`. Partition 1 is reserved for BIOS boot. A FAT-only build mounts the read-only ESP at `/`. The kernel, Limine files and EFI loader stay on the ESP in both layouts.
 
 Build the default layout with `make build`. Use `make build DISK_LAYOUT=fat32` for the legacy single-filesystem layout. Booting the ISO still needs the HDD for userspace. In Mosh, `cat /proc/mounts` shows which root init selected. [Default disk and mount diagram](../diagrams/storage_layout.png)
 
 ## Boot and mount lifetime
 
-`src/kernel/user/init.c` discovers SATA partitions before launching userspace. It prefers the boot disk named `sata0`, tries Linux partition candidates for the root, and selects the FAT volume when no ext2 candidate mounts. devfs, procfs and tmpfs appear at `/dev`, `/proc` and `/tmp`. The mount table reports the source, target, filesystem and flags in `/proc/mounts`.
+`src/kernel/user/init.c` discovers SATA partitions before launching userspace. It matches the Limine kernel file to the GPT partition UUID or MBR disk signature and partition number. For optical boot or missing identifiers it prefers the partitioned disk named `sata0` and its EFI partition. The selected boot volume is read-only at every mount point. Linux partition candidates supply the writable ext2 root. devfs, procfs and tmpfs appear at `/dev`, `/proc` and `/tmp`. The mount table reports the source, target, filesystem and flags in `/proc/mounts`.
 
 The VFS selects the longest matching mount path at a component boundary. Lookups and open files take references under the mount-table lock. The root, a filesystem with active references or child mounts, and the filesystem containing a process's current directory return `EBUSY` on unmount. A read-only mount rejects mutations. A noexec mount rejects execution and executable mappings.
 

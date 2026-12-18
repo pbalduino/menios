@@ -601,7 +601,29 @@ int main(int argc, char** argv) {
     return !(strcmp(argv[0], "/bin/vm_check") == 0 && argv[2][0] == '\0' && argv[3] == NULL &&
              value && strcmp(value, "page-end") == 0);
   }
-  if(argc == 3 && !strcmp(argv[1], "fsbench")) {
+  if((argc == 3 || argc == 4) && !strcmp(argv[1], "fsbench")) {
+    bool legacy = argc == 4 && !strcmp(argv[3],"fat");
+    const char* config = legacy ? "/limine.conf" : "/boot/limine.conf";
+    char mounts[2048];
+    int fd = open("/proc/mounts",O_RDONLY);
+    ssize_t n = fd < 0 ? -1 : read(fd,mounts,sizeof(mounts)-1);
+    if(fd >= 0) { close(fd); }
+    if(n > 0) { mounts[n] = 0; }
+    int readable = open(config,O_RDONLY);
+    char ch;
+    int ok = readable >= 0 && read(readable,&ch,1) == 1;
+    if(readable >= 0) { close(readable); }
+    ok = ok && n > 0 && strstr(mounts,legacy ? "/ fat32 ro" : "/boot fat32 ro") &&
+         open(config,O_WRONLY | O_TRUNC) < 0 && errno == EROFS &&
+         chmod(config,0600) < 0 && errno == EROFS && unlink(config) < 0 && errno == EROFS;
+    if(!legacy) {
+      ok = ok && !umount("/boot") && !mkdir("/home/alternate",0755) &&
+           !mount("/dev/sata0p2","/home/alternate","fat32",0,NULL) &&
+           mkdir("/home/alternate/new",0755) < 0 && errno == EROFS;
+    } else {
+      ok = ok && !mount("/dev/sata1p1","/home","fat32",0,NULL);
+    }
+    if(!ok) { puts("FS_BENCH FAIL (boot protection)"); return 1; }
     return user_fs_bench(atoi(argv[2]));
   }
   if(argc == 2 && !strcmp(argv[1], "syncseed")) {

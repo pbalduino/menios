@@ -1890,6 +1890,7 @@ bool vfs_mount_fat32_root(block_device_t* device) {
 
 int vfs_mount_fat32_slice(block_device_t* device, const char* target, unsigned long flags) {
   fs_mount_t* mount;
+  if(device && block_device_protected(device,0,device->block_count)) { flags |= MS_RDONLY; }
   if(!fs_mount_fat32_slice(device,&mount)) { return -ENODEV; }
   char source[40];
   strcpy(source,"/dev/");

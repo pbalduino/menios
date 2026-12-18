@@ -8,7 +8,7 @@
 
 - Limine-based boot, SMP-ready kernel, and uACPI hardware discovery.
 - Preemptive scheduler with fork/exec/wait, signals, shared memory, and fast syscalls.
-- Writable ext2 root (`/`) for programs, configuration and home directories. The FAT32 EFI System Partition is mounted at `/boot`. [Disk layout and filesystem support](docs/architecture/filesystem.md)
+- Writable ext2 root (`/`) for programs, configuration and home directories. The FAT32 EFI System Partition is mounted read-only at `/boot`. [Disk layout and filesystem support](docs/architecture/filesystem.md)
 - Block cache and device nodes under `/dev`, including `null`, `zero`, `tty0` and `fb0`.
 - Mosh interactive shell (history, completion, job control), moe text editor, and core `/bin` utilities.
 - e1000 networking with IPv4/ARP/ICMP, UDP/TCP sockets, DHCP, DNS and persistent boot configuration.
@@ -112,8 +112,8 @@ preserve files created inside a previous guest disk. The optional `make binutils
 target builds guest development tools; it is not a prerequisite for booting.
 
 Inside Mosh, run `cat /proc/mounts`. On the default QEMU disk, `/dev/sata0p3`
-is ext2 at `/`, and `/dev/sata0p2` is FAT32 at `/boot`. To build the legacy
-layout with a FAT32 root, use `make build DISK_LAYOUT=fat32`. Set `DISK_SIZE_MIB`
+is ext2 at `/`, and `/dev/sata0p2` is read-only FAT32 at `/boot`. To build the legacy
+layout with a read-only FAT32 root, use `make build DISK_LAYOUT=fat32`. Set `DISK_SIZE_MIB`
 to choose the disk size. [Image tools, diagnostics and benchmarks](docs/filesystem/README.md)
 
 To point userland at a custom toolchain:

@@ -72,3 +72,5 @@ During boot the kernel scans registered SATA disks for a signed MBR. A protectiv
 Each occupied slot becomes a registered device. For example, `sata0p2` keeps the on-disk slot number even if slot 1 is empty. The slice records its type, starting LBA and block count. Reads and writes check the entire requested range and use the parent disk's cache. Overlapping or out-of-range partitions invalidate the table before any child is exposed. A Linux partition type identifies a candidate volume. The filesystem driver validates its contents at mount time.
 
 The partition checks in `make test-block-cache` exercise sparse MBR numbering, translated and out-of-range I/O, overlapping entries, backup GPT recovery and invalid array checksums.
+
+Boot discovery records the sector range of the selected FAT boot partition in its physical disk. The block layer rejects a whole write request if any sector overlaps that range, before modifying cached data. The protection remains active across unmounts. Other partitions retain their own mount policy.

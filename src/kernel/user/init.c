@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <boot/limine.h>
 #include <kernel/block_device.h>
 #include <kernel/partition.h>
 #include <kernel/fs/ext2.h>
@@ -14,6 +15,19 @@
 extern const uint8_t init_elf_start[];
 extern const uint8_t init_elf_end[];
 
+static volatile struct limine_kernel_file_request boot_file = { .id = LIMINE_KERNEL_FILE_REQUEST };
+
+static bool boot_file_matches(block_device_t* part) {
+  const struct limine_file* file = boot_file.response ? boot_file.response->kernel_file : NULL;
+  if(!file || file->media_type != LIMINE_MEDIA_TYPE_GENERIC) { return false; }
+  static const uint8_t zero[16];
+  if(memcmp(&file->gpt_part_uuid,zero,16)) {
+    return !memcmp(part->partition_uuid,&file->gpt_part_uuid,16);
+  }
+  return file->mbr_disk_id && file->mbr_disk_id == part->parent->mbr_signature &&
+         file->partition_index == part->partition_slot;
+}
+
 static block_device_t* init_find_root_device(void) {
   block_device_t* boot = NULL;
   for(block_device_t* disk = block_device_first(); disk; disk = block_device_next(disk)) {
@@ -23,6 +37,9 @@ static block_device_t* init_find_root_device(void) {
       continue;
     }
     if(!boot || !strcmp(disk->name, "sata0")) { boot = disk; }
+  }
+  for(block_device_t* part = block_device_first(); part; part = block_device_next(part)) {
+    if(part->parent && boot_file_matches(part)) { return part->parent; }
   }
   return boot;
 }
@@ -37,8 +54,17 @@ static void init_mount_root(void) {
   block_device_t* root = NULL;
   for(block_device_t* part = block_device_first(); part; part = block_device_next(part)) {
     if(part->parent != device) { continue; }
-    if(part->partition_kind == PART_EFI || part->partition_kind == PART_FAT) { fat = part; }
+    if(part->partition_kind == PART_EFI || part->partition_kind == PART_FAT) {
+      if(!fat || boot_file_matches(part) ||
+         (!boot_file_matches(fat) && part->partition_kind == PART_EFI && fat->partition_kind != PART_EFI)) {
+        fat = part;
+      }
+    }
     if(!root && part->partition_kind == PART_LINUX && !ext2_mount_at(part,"/",0)) { root = part; }
+  }
+  if(fat) {
+    device->protected_start = fat->first_sector;
+    device->protected_count = fat->block_count;
   }
   if(root) {
     serial_printf("init: mounted ext2 root on %s\n",root->name);
