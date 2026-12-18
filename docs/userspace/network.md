@@ -314,7 +314,7 @@ metrics win among equally specific routes; connected routes beat default routes.
 
 ## HTTP transfers
 
-Use `curl` to transfer files over IPv4 HTTP/1.1, follow redirects and upload binary request bodies. The native tests use local HTTP and DNS servers, compare 1 MiB transfers and check cancellation, timeouts and downloads across a reboot. [curl and libcurl](native_tools.md#curl-and-libcurl)
+Use `curl` for IPv4 HTTP/1.1 transfers, including authenticated HTTPS, redirects and binary uploads. The native tests use local HTTP and DNS servers, compare 1 MiB transfers and check cancellation, timeouts and downloads across a reboot. [curl and libcurl](native_tools.md#curl-and-libcurl)
 
 ## Troubleshooting and limits
 

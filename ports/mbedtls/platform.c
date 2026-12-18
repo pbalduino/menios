@@ -2,6 +2,7 @@
 #include <mbedtls/entropy.h>
 #include <mbedtls/platform_time.h>
 #include <mbedtls/platform_util.h>
+#include <psa/crypto.h>
 #include "platform.h"
 #include <stdio.h>
 #include <string.h>
@@ -94,4 +95,10 @@ int mbedtls_hardware_poll(void *ctx, unsigned char *out, size_t len, size_t *wri
         *written += (size_t)n;
     }
     return 0;
+}
+
+psa_status_t mbedtls_psa_external_get_random(mbedtls_psa_external_random_context_t *ctx,
+                                             uint8_t *out, size_t len, size_t *written) {
+    return mbedtls_hardware_poll(ctx, out, len, written) == 0 ?
+           PSA_SUCCESS : PSA_ERROR_INSUFFICIENT_ENTROPY;
 }

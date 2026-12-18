@@ -190,7 +190,7 @@ On the ext2 image, UID 0 owns `/root` with mode `0700`. Multiuser support must r
 
 ### Networking
 
-- **curl** — HTTP/1.1 transfers over IPv4. The SDK provides static libcurl and its headers after building the image. [Native tools](docs/userspace/native_tools.md)
+- **curl** — HTTP and authenticated HTTPS over IPv4 using HTTP/1.1. The SDK provides static libcurl and its headers after building the image. [Native tools](docs/userspace/native_tools.md)
 - **[netctl](docs/userspace/network.md)** — Inspect interfaces/routes/ARP, manage DHCP and network policy, resolve DNS names, ping an address or hostname, run UDP/TCP echo clients/servers, transfer TCP streams, and inspect TCP connections
 - **`/etc/network.conf`** — Persistent per-interface DHCP/static/disabled configuration and DNS servers, applied by an init-supervised service
 - **[poll()](docs/architecture/poll.md)** — Wait for socket, pipe and file readiness with timeouts and signal interruption
@@ -283,7 +283,7 @@ for static configuration, multiple NICs, manual DHCP and troubleshooting.
 
 The SDK provides IPv4 UDP/TCP sockets, A/PTR DNS resolution and authenticated
 TLS 1.2 client connections. TLS requires a seeded kernel RNG, operator-confirmed
-UTC and a provisioned CA bundle. The current curl build supports HTTP/1.1.
+UTC and a provisioned CA bundle. The native curl and SDK libcurl use that backend for HTTPS over HTTP/1.1.
 QEMU covers the networking tests. Physical hardware validation, IPv6, fragmentation
 and forwarding remain open. [TLS setup](docs/userspace/tls.md) · [Networking roadmap](https://github.com/pbalduino/menios/issues/431)
 

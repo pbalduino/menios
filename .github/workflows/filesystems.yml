@@ -43,6 +43,8 @@ jobs:
           python3 scripts/qemu_iso_validation.py --hardware --utilities --native-ld --http --timeout 180
           python3 scripts/qemu_iso_validation.py --tls seeded --timeout 180
           python3 scripts/qemu_iso_validation.py --tls unseeded --timeout 180
+          python3 scripts/qemu_iso_validation.py --https seeded --timeout 180
+          python3 scripts/qemu_iso_validation.py --https unseeded --timeout 180
           python3 scripts/qemu_vm_validation.py --storage
           python3 scripts/qemu_shell_validation.py --listings-only
       - name: Measure both filesystems

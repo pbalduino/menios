@@ -14,16 +14,51 @@ The driver accepts one source file, attached `-Ipath` and `-Dname` options, and 
 
 ## curl and libcurl
 
-The image build cross-compiles the pinned curl 8.24.0 source with the meniOS SDK. It installs the static CLI in `/bin/curl`, the library in `build/sdk/lib/libcurl.a`, and public headers in `build/sdk/include/curl`. The build checks the vendored archive's SHA-256. The port uses the IPv4 resolver, TCP sockets and polling. It supports HTTP/1.1. The SDK provides authenticated TLS 1.2. Enabling HTTPS in curl requires integrating that backend. [SDK TLS client](tls.md) · [curl HTTPS integration](https://github.com/pbalduino/menios/issues/478). [curl source releases](https://curl.se/download/)
+The image installs curl 8.24.0 in `/bin/curl`. The SDK installs the static libcurl archive and public headers. Both use the IPv4 resolver, TCP sockets and HTTP/1.1, with Mbed TLS 3.6.8 for HTTPS. The client checks the certificate chain, dates and original hostname by default. It sends SNI and checks the destination of each HTTPS redirect. [curl certificate verification](https://curl.se/docs/sslcerts.html)
 
-With a configured interface, use a local HTTP server reachable from the guest. With QEMU user networking, the host is reachable at `10.0.2.2`.
+### Run an HTTPS transfer
+
+1. Provision the service's PEM trust anchors at build time with `make build TLS_CA_BUNDLE=config/service-roots.pem`. The image installs them in `/etc/tls-ca.pem`. Each new TLS connection reads the file. To rotate the anchors, replace the file through a trusted channel and reconnect. A single transfer can select a different trusted PEM file with `--cacert`.
+2. Use a seeded kernel RNG. QEMU's standard `make run` supplies virtio-rng. On physical hardware a supported trusted entropy source must seed the kernel. With TLS compiled in, upstream libcurl also needs random bytes for its hash tables at global initialization. Without them the CLI exits with status 2 even for HTTP, and `curl_global_init` returns `CURLE_FAILED_INIT`.
+3. Confirm the guest clock with `/sbin/tlsclock VERIFIED_UTC_UNIX_SECONDS` using the current time from a trusted external clock. This confirmation expires after 24 hours and must be repeated after boot or restore. HTTP transfers require neither a CA bundle nor clock confirmation. [Entropy, time, trust anchors and VM snapshots](tls.md)
+
+Use the DNS name from the server certificate in the URL. For a service on a QEMU host, `--resolve` can map that name to the host's IP while retaining SNI and hostname verification.
 
 ```sh
 curl --version
-curl -fL --max-time 15 -o /home/data.bin http://10.0.2.2:8000/data
+curl -fL --max-time 15 --resolve service.test:8443:10.0.2.2 -o /home/data.bin https://service.test:8443/data
 curl -f --data-binary @/home/data.bin http://10.0.2.2:8000/upload
 ```
 
-Run `python3 scripts/qemu_iso_validation.py --http` after `make build curl-check-payload` to exercise a controlled HTTP server. It checks redirects, response framing, binary transfers and error statuses. The test creates a disposable disk.
+The CLI reports status 60 for a failed certificate or unconfirmed time, 77 for an unreadable or invalid CA file and 28 for a timeout. TLS session resumption is disabled so that a new connection checks the current trust store and certificate dates. A live HTTP connection can serve multiple requests.
 
-The x86-64 Linux SDK build produced an 890,000-byte unstripped CLI and a 1,229,504-byte static library. In QEMU, twenty transfers on one easy handle reused a single TCP connection. The first free descriptor stayed at 6 and the allocator's arena payload plus direct allocation reservations held at 128 MiB. That figure measures reserved allocator space, not resident or live payload bytes. The native checks also cover an interrupted CLI, a controlled DNS name and NXDOMAIN, POST from a pipe, 1 MiB uploads/downloads, and reading a saved response after restarting QEMU with the same secondary FAT32 volume.
+### Link a client with the SDK
+
+```sh
+MENIOS_ENABLE_SSE=1 build/sdk/bin/menios-gcc example.c -Lbuild/sdk/lib \
+  -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -o example.elf
+```
+
+The easy interface uses the same trust defaults as the CLI. `CURLOPT_CAINFO` selects a PEM file. `CURLOPT_TIMEOUT` bounds a transfer and `CURLOPT_XFERINFOFUNCTION` can cancel it. The guest test exercises the easy interface, including a verification failure before the write callback receives any bytes. [Native libcurl exercise](../../test/user_curl_check.c)
+
+### Sources and verification
+
+| Component | Pinned source | SHA-256 | License |
+| --- | --- | --- | --- |
+| curl 8.24.0 | [Release archive](https://curl.se/download/curl-8.24.0.tar.xz) | `fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174` | [curl](../../vendor/curl-dist/COPYING) |
+| Mbed TLS 3.6.8 | [Release](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.8) | `bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b` | [Apache-2.0 option](../../vendor/mbedtls-dist/LICENSE) |
+
+For an upgrade, verify the upstream release and digest, replace the vendored archive and license, update the version and digest in the port script and Makefile, then rebase the target patch. Check the Mbed TLS profile and rerun the HTTP, TLS and HTTPS fixtures. The curl patch keeps upstream's nonblocking handshake and transfer loop and connects it to the SDK's kernel randomness, trusted time and bounded CA-file loader.
+
+```sh
+make build curl-check-payload tls-check-payload
+python3 scripts/qemu_iso_validation.py --http --timeout 180
+python3 scripts/qemu_iso_validation.py --tls seeded --timeout 180
+python3 scripts/qemu_iso_validation.py --tls unseeded --timeout 180
+python3 scripts/qemu_iso_validation.py --https seeded --timeout 180
+python3 scripts/qemu_iso_validation.py --https unseeded --timeout 180
+```
+
+The HTTP fixture also checks DNS, NXDOMAIN, cancellation by signal, uploads from a pipe and a saved download after reboot. Twenty transfers on one easy handle reused a single connection in QEMU. The first free descriptor stayed at 6 and the allocator reserved 128 MiB throughout.
+
+The HTTPS fixture generates its own CA, requires SNI, follows redirects, compares a 1 MiB binary download byte-for-byte and verifies its upload. It checks rejected chains, hostname and validity dates, progress-callback cancellation, timeouts, truncated responses and TLS closure. The x86-64 Linux SDK produced a 1,250,184-byte unstripped CLI and a 1,375,226-byte libcurl archive. The default image includes zero bytes of CA certificates. The disposable single-root PEM in the reference run occupied 518 bytes. The operator's bundle is copied verbatim up to 256 KiB.

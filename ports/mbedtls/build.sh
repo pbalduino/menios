@@ -12,10 +12,11 @@ cp ports/mbedtls/mbedtls_config.h "$src/include/mbedtls/mbedtls_config.h"
 cc="$MENIOS_SDK_ROOT/bin/menios-gcc"
 make -C "$src/library" -j4 CC="$cc" CFLAGS="-Os -nostdinc -U__linux__ -ffunction-sections -fdata-sections" \
   libmbedcrypto.a libmbedx509.a libmbedtls.a
-for part in platform client; do
+for part in platform client trust; do
   "$cc" -Os -nostdinc -I"$src/include" -c "ports/mbedtls/$part.c" -o "$work/menios_$part.o"
 done
 ar rcs "$src/library/libmbedcrypto.a" "$work/menios_platform.o"
+ar rcs "$src/library/libmbedx509.a" "$work/menios_trust.o"
 ar rcs "$work/libmeniostls.a" "$work/menios_client.o"
 cp -R "$src/include/mbedtls" "$src/include/psa" "$MENIOS_SDK_ROOT/include/"
 cp "$src"/library/libmbed*.a "$MENIOS_SDK_ROOT/lib/"

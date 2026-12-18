@@ -240,7 +240,7 @@ directory, then reboot and check the contents and filesystem offline.
 #### **WiFi Drivers** ⛳ **TODO** (No existing issue)
 - **Scope**:
   - Intel WiFi (iwlwifi-style) for Dell
-  - Broadcom WiFi (b43/brcmsmac) for MacBook
+  - Broadcom WiFi for MacBook, starting with the exact PCI ID and PHY revision
   - Intel 3945ABG for ACER Extensa
   - WPA2 supplicant
 - **Compatibility**:
@@ -250,6 +250,8 @@ directory, then reboot and check the contents and filesystem offline.
 - **Impact**: Wireless network access
 - **Estimated effort**: 12-16 weeks (very complex, requires firmware)
 - **Priority**: **Low** - Long-term goal, wired ethernet sufficient
+
+For the A1181 with BCM4321 (`14e4:4328`), Linux b43 reports partial support for the N-PHY revision 2 and uses separate firmware. Confirm the PCI and radio revision on the test machine before selecting firmware. A planning estimate for one engineer with regular hardware access is 3–6 months for one revision in 2.4 GHz station mode with WPA2-Personal. The first milestone is firmware startup and scanning. The rest includes DMA receive/transmit, association, key installation, reconnection and sustained traffic. The estimate excludes roaming, power saving and full 802.11n throughput. [Linux Wireless b43 hardware and firmware table](https://wireless.docs.kernel.org/en/latest/en/users/drivers/b43.html)
 
 ### **Phase 6: Power Management**
 

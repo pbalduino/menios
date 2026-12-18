@@ -79,6 +79,10 @@ def build(image, out, config, layout, legacy_bin=None, size_mib=None, tls_ca_bun
             notices = root/'usr/share/doc/mbedtls'
             notices.mkdir()
             shutil.copy('vendor/mbedtls-dist/LICENSE', notices)
+        if (root/'bin/curl').exists():
+            notices = root/'usr/share/doc/curl'
+            notices.mkdir()
+            shutil.copy('vendor/curl-dist/COPYING', notices)
         if tls_ca_bundle:
             if not 0 < tls_ca_bundle.stat().st_size <= 256 * 1024:
                 raise ValueError('TLS CA bundle must contain at most 256 KiB of PEM data')

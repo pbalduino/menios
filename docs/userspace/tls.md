@@ -39,7 +39,7 @@ Each handshake, read, write and shutdown uses nonblocking socket operations and 
 | `ETIMEDOUT`, `EINTR` | Deadline elapsed or a system call was interrupted |
 | `EPROTO` or socket errno | TLS protocol failure, truncated stream or transport error |
 
-The profile supports ECDHE with ECDSA or RSA authentication and ChaCha20-Poly1305. Supported curves are P-256 and P-384. Certificates use the Mbed TLS default verification profile within that build. The interface supports DNS names and server authentication. TLS 1.3, server mode, mutual TLS, online revocation checking and session resumption are outside this port. The image's curl still supports HTTP/1.1 only. [curl HTTPS integration](https://github.com/pbalduino/menios/issues/478)
+The profile supports ECDHE with ECDSA or RSA authentication and ChaCha20-Poly1305. Supported curves are P-256 and P-384. Certificates use the Mbed TLS default verification profile within that build. The interface supports DNS names and server authentication. TLS 1.3, server mode, mutual TLS, online revocation checking and session resumption are outside this port. The native curl and SDK libcurl provide HTTPS with this TLS profile and the same time, entropy and CA-file adapters. [curl and libcurl setup](native_tools.md#curl-and-libcurl)
 
 ## Reproduce the guest checks
 

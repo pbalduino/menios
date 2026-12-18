@@ -101,7 +101,6 @@ def start(image, out):
         ('truncated', f'{base}/short', 18), ('error', f'-f {base}/missing', 22),
         ('timeout', f'--max-time 1 {base}/slow', 28),
         ('refused', '--connect-timeout 2 http://127.0.0.1:1/', 7),
-        ('tls', 'https://127.0.0.1/', 1),
     ]
     script = ['netctl config 0 10.0.2.15 255.255.255.0']
     for name, args, _ in cases:
@@ -123,7 +122,7 @@ def start(image, out):
 
 
 def verify(image, out, serial, cases):
-    assert '\nProtocols: http\n' in serial, 'unexpected protocol advertised by curl --version'
+    assert '\nProtocols: http https\n' in serial, 'unexpected protocol advertised by curl --version'
     for name, _, status in [*cases, ('stdin','',0), ('easy','',0), ('unmount','',0)]:
         assert f'\nCURL_{name} status={status}\n' in serial, f'curl {name}, expected {status}'
     for name in ('chunk', 'close'):

@@ -19,7 +19,45 @@ static size_t consume(char* data, size_t size, size_t count, void* arg) {
   return bytes;
 }
 
+/* Abort only after the server has begun delivering application data. */
+static int cancel_download(void *arg, curl_off_t total, curl_off_t received,
+                           curl_off_t upload_total, curl_off_t uploaded) {
+  (void)arg; (void)total; (void)upload_total; (void)uploaded;
+  return received > 0;
+}
+
+static int check_https(const char *mapping, const char *url, int expected) {
+  if(curl_global_init(CURL_GLOBAL_DEFAULT)) return 1;
+  CURL *easy = curl_easy_init();
+  struct curl_slist *hosts = curl_slist_append(NULL, mapping);
+  size_t bytes = 0;
+  int ok = easy && hosts &&
+           !curl_easy_setopt(easy, CURLOPT_RESOLVE, hosts) &&
+           !curl_easy_setopt(easy, CURLOPT_URL, url) &&
+           !curl_easy_setopt(easy, CURLOPT_TIMEOUT, 12L) &&
+           !curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, consume) &&
+           !curl_easy_setopt(easy, CURLOPT_WRITEDATA, &bytes);
+  if(ok && expected == CURLE_ABORTED_BY_CALLBACK)
+    ok = !curl_easy_setopt(easy, CURLOPT_NOPROGRESS, 0L) &&
+         !curl_easy_setopt(easy, CURLOPT_XFERINFOFUNCTION, cancel_download);
+  if(ok) {
+    CURLcode result = curl_easy_perform(easy);
+    ok = (int)result == expected;
+    if(expected == CURLE_OK) ok = ok && bytes == 7;
+    if(expected == CURLE_PEER_FAILED_VERIFICATION) ok = ok && !bytes;
+    printf("HTTPS easy expected=%d actual=%d bytes=%lu\n", expected, (int)result, (unsigned long)bytes);
+  }
+  curl_easy_cleanup(easy);
+  curl_slist_free_all(hosts);
+  curl_global_cleanup();
+  return !ok;
+}
+
 int main(int argc, char** argv) {
+  if(argc == 2 && !strcmp(argv[1], "unseeded"))
+    return curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_FAILED_INIT ? 0 : 1;
+  if(argc == 5 && !strcmp(argv[1], "https"))
+    return check_https(argv[2], argv[3], atoi(argv[4]));
   if(argc != 4) { return 1; }
   struct sockaddr_in resolver = {.sin_family=AF_INET, .sin_port=htons(atoi(argv[1]))};
   if(inet_pton(AF_INET,"10.0.2.2",&resolver.sin_addr)!=1 ||

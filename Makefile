@@ -738,7 +738,7 @@ ifeq ($(OS_NAME),linux)
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --platform=linux/amd64 --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
 endif
-$(OBJDIR)/usermode/curl.elf: vendor/curl-dist/curl-8.24.0.tar.xz ports/curl/build.sh $(SDK_LIB) $(SDK_DIR)/.headers-stamp | sdk
+$(OBJDIR)/usermode/curl.elf: vendor/curl-dist/curl-8.24.0.tar.xz ports/curl/build.sh ports/curl/menios.patch $(SDK_LIB_DIR)/libmeniostls.a $(SDK_LIB) $(SDK_DIR)/.headers-stamp | sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(dir $@)
 	ports/curl/build.sh
@@ -1420,7 +1420,7 @@ endif
 curl-check-payload: $(OBJDIR)/usermode/curl.elf
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(BUILD_DIR)/test
-	MENIOS_ENABLE_SSE=1 $(SDK_BIN_DIR)/menios-gcc test/user_curl_check.c $(SDK_LIB_DIR)/libcurl.a -o $(BUILD_DIR)/test/curl_check.elf
+	MENIOS_ENABLE_SSE=1 $(SDK_BIN_DIR)/menios-gcc test/user_curl_check.c -L$(SDK_LIB_DIR) -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -o $(BUILD_DIR)/test/curl_check.elf
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
 endif

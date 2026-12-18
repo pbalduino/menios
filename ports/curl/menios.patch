@@ -1,0 +1,223 @@
+--- a/lib/vtls/mbedtls.c
++++ b/lib/vtls/mbedtls.c
+@@ -38,15 +38,11 @@
+ #if MBEDTLS_VERSION_NUMBER < 0x03020000
+ #error "mbedTLS 3.2.0 or greater required"
+ #endif
+-#include <psa/crypto_config.h>
++#include <menios/tls_trust.h>
+ #include <mbedtls/net_sockets.h>
+ #include <mbedtls/ssl.h>
+ #include <mbedtls/x509.h>
+ #include <mbedtls/psa_util.h>
+-
+-#if MBEDTLS_VERSION_NUMBER < 0x04000000 && !defined(MBEDTLS_CTR_DRBG_C)
+-#error "MBEDTLS_CTR_DRBG_C is required for mbedTLS 3.x."
+-#endif
+
+ #include <mbedtls/error.h>
+ #if MBEDTLS_VERSION_NUMBER < 0x04000000
+@@ -93,17 +89,6 @@
+   BIT(send_blocked);
+ };
+
+-/** A context for random number generation (RNG).
+- */
+-#if MBEDTLS_VERSION_NUMBER < 0x04000000
+-struct rng_context_t {
+-  mbedtls_entropy_context entropy;
+-  mbedtls_ctr_drbg_context drbg;
+-};
+-
+-static struct rng_context_t rng;
+-#endif
+-
+ #ifndef MBEDTLS_ERROR_C
+ #define mbedtls_strerror(a, b, c) b[0] = 0
+ #endif
+@@ -174,6 +159,9 @@
+   backend->last_io_result = result;
+   if(result == CURLE_AGAIN)
+     return MBEDTLS_ERR_SSL_WANT_READ;
++  /* Only a TLS close_notify authenticates the end of a close-delimited body. */
++  if(!result && !nread)
++    return MBEDTLS_ERR_NET_CONN_RESET;
+   /* nread is never larger than int here */
+   return result ? -1 : (int)nread;
+ }
+@@ -503,6 +491,8 @@
+   mbedtls_x509_crt_init(&backend->cacert);
+
+   if(ca_info_blob && verifypeer) {
++    if(!ca_info_blob->len || ca_info_blob->len > 256 * 1024)
++      return CURLE_SSL_CACERT_BADFILE;
+ #ifdef MBEDTLS_PEM_PARSE_C
+     /* if DER or a null-terminated PEM process using
+        mbedtls_x509_crt_parse(). */
+@@ -535,7 +525,7 @@
+                                      ca_info_blob->len);
+ #endif
+
+-    if(ret < 0) {
++    if(ret != 0) {
+       mbedtls_strerror(ret, errorbuf, sizeof(errorbuf));
+       failf(data, "mbedTLS: error importing CA cert blob: (-0x%04X) %s",
+             (unsigned int)-ret, errorbuf);
+@@ -544,19 +534,10 @@
+   }
+
+   if(ssl_cafile && verifypeer) {
+-#ifdef MBEDTLS_FS_IO
+-    ret = mbedtls_x509_crt_parse_file(&backend->cacert, ssl_cafile);
+-
+-    if(ret < 0) {
+-      mbedtls_strerror(ret, errorbuf, sizeof(errorbuf));
+-      failf(data, "mbedTLS: error reading CA cert file %s: (-0x%04X) %s",
+-            ssl_cafile, (unsigned int)-ret, errorbuf);
++    if(menios_tls_load_ca_file(&backend->cacert, ssl_cafile)) {
++      failf(data, "cannot read trusted PEM certificates from %s", ssl_cafile);
+       return CURLE_SSL_CACERT_BADFILE;
+     }
+-#else
+-    failf(data, "mbedTLS: functions that use the file system not built in");
+-    return CURLE_NOT_BUILT_IN;
+-#endif
+   }
+
+   if(ssl_capath) {
+@@ -688,8 +669,7 @@
+ #else
+       ret = mbedtls_pk_parse_keyfile(&backend->pk, conn_config->key,
+                                      conn_config->key_passwd,
+-                                     mbedtls_ctr_drbg_random,
+-                                     &rng.drbg);
++                                     mbedtls_psa_get_random, NULL);
+       if(ret == 0 && !(mbedtls_pk_can_do(&backend->pk, MBEDTLS_PK_RSA) ||
+                        mbedtls_pk_can_do(&backend->pk, MBEDTLS_PK_ECKEY)))
+         ret = MBEDTLS_ERR_PK_TYPE_MISMATCH;
+@@ -740,8 +720,7 @@
+       ret = mbedtls_pk_parse_key(&backend->pk, newblob, keylen,
+                                  (const unsigned char *)passwd,
+                                  passwd ? strlen(passwd) : 0,
+-                                 mbedtls_ctr_drbg_random,
+-                                 &rng.drbg);
++                                 mbedtls_psa_get_random, NULL);
+       if(ret == 0 && !(mbedtls_pk_can_do(&backend->pk, MBEDTLS_PK_RSA) ||
+                        mbedtls_pk_can_do(&backend->pk, MBEDTLS_PK_ECKEY)))
+         ret = MBEDTLS_ERR_PK_TYPE_MISMATCH;
+@@ -898,8 +877,7 @@
+     return result;
+
+ #if MBEDTLS_VERSION_NUMBER < 0x04000000
+-  mbedtls_ssl_conf_rng(&backend->config, mbedtls_ctr_drbg_random,
+-                       &rng.drbg);
++  mbedtls_ssl_conf_rng(&backend->config, mbedtls_psa_get_random, NULL);
+ #endif
+
+   ret = mbedtls_ssl_setup(&backend->ssl,
+@@ -1053,6 +1031,17 @@
+     return CURLE_NOT_BUILT_IN;
+   }
+
++  if(menios_tls_time(NULL) < 0) {
++    failf(data, "trusted UTC unavailable; confirm guest time with tlsclock");
++    return CURLE_PEER_FAILED_VERIFICATION;
++  }
++  unsigned char probe;
++  if(psa_generate_random(&probe, 1) != PSA_SUCCESS) {
++    failf(data, "kernel entropy unavailable for HTTPS");
++    return CURLE_SSL_CONNECT_ERROR;
++  }
++  /* Revalidate the current trust store and dates on every new connection. */
++  conn_config->cache_session = FALSE;
+   result = mbed_load_cacert(cf, data);
+   if(!result)
+     result = mbed_load_clicert(cf, data);
+@@ -1097,7 +1086,10 @@
+     return CURLE_OK;
+   }
+   else if(ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
+-    failf(data, "peer certificate could not be verified");
++    char details[192];
++    uint32_t flags = mbedtls_ssl_get_verify_result(&backend->ssl);
++    mbedtls_x509_crt_verify_info(details, sizeof(details), "", flags);
++    failf(data, "peer certificate could not be verified: %s", details);
+     return CURLE_PEER_FAILED_VERIFICATION;
+   }
+   else if(ret) {
+@@ -1600,45 +1592,13 @@
+  */
+ static int mbedtls_init(void)
+ {
+-#if MBEDTLS_VERSION_NUMBER < 0x04000000
+-  int ret = 0;
+-#endif
+-  psa_status_t status;
+-  status = psa_crypto_init();
+-
+-  if(status != PSA_SUCCESS)
+-    return 0;
+-
+-#if MBEDTLS_VERSION_NUMBER < 0x04000000
+-  mbedtls_ctr_drbg_init(&rng.drbg);
+-  mbedtls_entropy_init(&rng.entropy);
+-
+-  ret = mbedtls_ctr_drbg_seed(&rng.drbg, mbedtls_entropy_func, &rng.entropy,
+-                              NULL, 0);
+-
+-  if(ret)
+-    /* mbedtls_ctr_drbg_seed returned error */
+-    return 0;
+-
+-  /* To prevent an adversary from reading your random data,
+-     you can enable prediction resistance.
+-
+-     Entropy is gathered before each mbedtls_ctr_drbg_random() call.
+-     Only use this if you have ample supply of good entropy.*/
+-  mbedtls_ctr_drbg_set_prediction_resistance(&rng.drbg,
+-                                             MBEDTLS_CTR_DRBG_PR_ON);
+-#endif
+-  return 1;
++  /* The SDK's PSA external RNG draws directly from the kernel on demand. */
++  return psa_crypto_init() == PSA_SUCCESS;
+ }
+
+ static void mbedtls_cleanup(void)
+ {
+   mbedtls_psa_crypto_free();
+-
+-#if MBEDTLS_VERSION_NUMBER < 0x04000000
+-  mbedtls_ctr_drbg_free(&rng.drbg);
+-  mbedtls_entropy_free(&rng.entropy);
+-#endif
+ }
+
+ static bool mbedtls_data_pending(struct Curl_cfilter *cf,
+@@ -1666,7 +1626,6 @@
+ const struct Curl_ssl Curl_ssl_mbedtls = {
+   { CURLSSLBACKEND_MBEDTLS, "mbedtls" }, /* info */
+
+-  SSLSUPP_CA_PATH |
+   SSLSUPP_CAINFO_BLOB |
+   SSLSUPP_CERTINFO |
+ #ifdef HAVE_PINNED_PUBKEY
+--- a/lib/curl_md5.h
++++ b/lib/curl_md5.h
+@@ -63,7 +63,6 @@
+ #if MBEDTLS_VERSION_NUMBER < 0x03020000
+ #error "mbedTLS 3.2.0 or greater required"
+ #endif
+-#include <psa/crypto_config.h>
+ #if defined(PSA_WANT_ALG_MD5) && PSA_WANT_ALG_MD5
+ #define USE_MBEDTLS_MD5
+ #define CURL_HAVE_MD5
+--- a/lib/curl_sha256.h
++++ b/lib/curl_sha256.h
+@@ -63,7 +63,6 @@
+ #if MBEDTLS_VERSION_NUMBER < 0x03020000
+ #error "mbedTLS 3.2.0 or greater required"
+ #endif
+-#include <psa/crypto_config.h>
+ #if defined(PSA_WANT_ALG_SHA_256) && PSA_WANT_ALG_SHA_256
+ #define USE_MBEDTLS_SHA256
+ #define CURL_HAVE_SHA256
