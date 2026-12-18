@@ -10,6 +10,8 @@ participate in sorting.
 points. That order depends on the filesystem; it is not necessarily creation
 order. `--` ends options, allowing a directory name beginning with `-`.
 
+`ls -l` includes octal permissions, numeric UID and GID, byte size and the modification time in the configured local timezone.
+
 The command accepts one path. Directory listings have a 4 KiB limit. A listing that does not fit reports failure rather than partial output.
 
 Validation: `make test-ls` checks directory ordering, regular files, symlinks, missing paths and write failures.

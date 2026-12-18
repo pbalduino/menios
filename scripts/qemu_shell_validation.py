@@ -181,7 +181,7 @@ def main():
                     if listing("/tmp/", "tmp") != ["listing-fixture"]:
                         raise AssertionError("tmpfs listing contains unrelated entries")
                     proc = listing("/proc", "proc")
-                    if set(proc) != {"hardware", "blockcache", "meminfo", "heapinfo", "heap_profile", "devices", "netdev", "cpus", "mounts"}:
+                    if set(proc) != {"loadavg", "processes", "hardware", "blockcache", "meminfo", "heapinfo", "heap_profile", "devices", "netdev", "cpus", "mounts"}:
                         raise AssertionError(f"Unexpected procfs entries: {proc}")
                     dev = listing("/dev", "dev")
                     if not {"zero", "null", "tty0", "eth0"}.issubset(dev) or {"tmp/", "dev/", "proc/"}.intersection(dev):

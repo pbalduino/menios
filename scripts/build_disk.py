@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from build_zoneinfo import install as install_zoneinfo
 
 
 def run(*args):
@@ -36,8 +37,10 @@ def build(image, out, config, layout, legacy_bin=None, size_mib=None):
         run('mcopy', '-i', esp, out/'EFI/BOOT/BOOTX64.EFI', '::/EFI/BOOT/')
         root = work/'root'
         root.mkdir()
-        for directory in ('etc', 'home', 'doom'):
-            (root/directory).mkdir()
+        for directory in ('etc', 'home', 'root', 'doom', 'sbin', 'lib', 'usr/bin', 'usr/sbin', 'usr/lib',
+                          'usr/local/bin', 'usr/local/sbin', 'usr/share/doc', 'usr/share/man',
+                          'usr/share/zoneinfo', 'var/log', 'var/spool/cron/crontabs', 'var/tmp', 'run', 'opt'):
+            (root/directory).mkdir(parents=True, exist_ok=True)
         if legacy_bin:
             if not dual:
                 raise ValueError('--from-fat32 requires the ext2 layout')
@@ -46,21 +49,53 @@ def build(image, out, config, layout, legacy_bin=None, size_mib=None):
         shutil.copytree(out/'bin', root/'bin', dirs_exist_ok=True)
         for binary in (root/'bin').iterdir():
             binary.chmod(0o755)
+        for directory, names in [('usr/bin', ('grep', 'xargs', 'mem', 'tcc')), ('usr/sbin', ('crond',)), ('sbin', ('mount', 'umount', 'shutdown'))]:
+            for name in names:
+                source = root/'bin'/name
+                if not source.exists():
+                    continue
+                destination = root/directory/name
+                source.replace(destination)
+                if dual:
+                    source.symlink_to('../'+directory+'/'+name)
+                else:
+                    shutil.copyfile(destination, source)
+        if (root/'usr/bin/tcc').exists():
+            sdk = out.parent/'sdk'
+            compiler = out.parent/'ports/tcc-0.9.27'
+            lib = root/'usr/lib/tcc'
+            lib.mkdir()
+            shutil.copytree(compiler/'include', lib/'include', ignore=shutil.ignore_patterns('stddef.h'))
+            shutil.copy(compiler/'tcc',lib/'tcc-compiler')
+            (lib/'tcc-compiler').chmod(0o755)
+            shutil.copy(compiler/'libtcc1.a',lib)
+            for artifact in ('crt0.o','libmeniosc.a','user_elf.ld'):
+                shutil.copy(sdk/'lib'/artifact,root/'usr/lib')
+            shutil.copytree(sdk/'include',root/'usr/include')
         shutil.copyfile(config, root/'etc/network.conf')
-        (root/'home/.moshrc').write_text('echo Welcome to meniOS 0.1.666\n')
+        shutil.copyfile('config/motd', root/'etc/motd')
+        install_zoneinfo(root/'usr/share/zoneinfo')
+        (root/'etc/timezone').write_text('UTC\n')
+        (root/'home/.moshrc').write_text('/bin/motd\n')
         for src in ('samples/hello.s', 'scripts/shell_validation.mosh'):
             shutil.copy(src, root/'home')
         for wad in ('doom.wad', 'doom2.wad'):
             if (out/wad).exists():
                 shutil.copy(out/wad, root/'doom')
         if dual:
+            (root/'bin/gunzip').symlink_to('gzip')
             for directory in ('boot', 'dev', 'proc', 'root', 'tmp', 'usr', 'usr/bin', 'var'):
-                (root/directory).mkdir()
+                (root/directory).mkdir(parents=True, exist_ok=True)
             for alias, target in (('sh', 'mosh'), ('printenv', 'env')):
                 link = root/'bin'/alias
                 link.unlink(missing_ok=True)
                 link.symlink_to(target)
-            (root/'etc/environment').write_text('PATH=/bin:/usr/bin\n')
+            (root/'var/spool/cron/crontabs').chmod(0o700)
+            (root/'root').chmod(0o700)
+            (root/'boot').chmod(0o700)
+            (root/'var/tmp').chmod(0o1777)
+            (root/'tmp').chmod(0o1777)
+            (root/'etc/environment').write_text('PATH=/bin:/usr/bin:/usr/local/bin:/sbin:/usr/sbin:/usr/local/sbin\n')
             run('sgdisk', '-n', '3:200704:0', '-t', '3:8300', disk)
             root_blocks = (total_sectors - 33 - 200704) // 8
             volume = work/'root.ext2'
@@ -79,6 +114,7 @@ def build(image, out, config, layout, legacy_bin=None, size_mib=None):
                 dest.seek(200704 * 512)
                 shutil.copyfileobj(src, dest)
         else:
+            shutil.copyfile(root/'bin/gzip',root/'bin/gunzip')
             for directory in root.iterdir():
                 run('mcopy', '-s', '-i', esp, directory, '::/')
         run(out/'limine', 'bios-install', disk, '1')

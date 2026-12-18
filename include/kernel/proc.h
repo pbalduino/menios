@@ -290,6 +290,7 @@ static inline uint64_t proc_kernel_stack_top(proc_info_p proc) {
 }
 
 extern proc_info_t kernel_process_info;
+extern unsigned proc_load_q16[3];
 extern proc_info_p procs[PROC_MAX];
 extern proc_info_p current;
 #if defined(MENIOS_KERNEL) && !defined(MENIOS_HOST_TEST)

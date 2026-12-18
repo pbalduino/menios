@@ -38,6 +38,8 @@ itself exits.
   `last_dispatch_us` for accounting. CPU time is accumulated in
   `exec_time`, while `dispatch_count` records how many times the process has run.
 
+`/proc/loadavg` exports one-, five- and fifteen-minute averages. Every five seconds the scheduler samples runnable tasks and updates three fixed-point exponential averages. Sleeping tasks are excluded. `/bin/uptime` reads this snapshot. `/proc/processes` emits PID, parent PID, state, CPU seconds, allocated user-segment KiB and process name for each process leader. `ps -f` displays those fields in PID order.
+
 ## Priorities & Policies
 
 * `proc_set_priority()` clamps and applies new priorities dynamically.

@@ -47,6 +47,7 @@ struct tm* gmtime(const time_t* timer);
 struct tm* gmtime_r(const time_t* timer, struct tm* result);
 struct tm* localtime(const time_t* timer);
 struct tm* localtime_r(const time_t* timer, struct tm* result);
+time_t timegm(struct tm* tm);
 time_t mktime(struct tm* tm);
 char* asctime(const struct tm* tm);
 char* asctime_r(const struct tm* tm, char* buffer);

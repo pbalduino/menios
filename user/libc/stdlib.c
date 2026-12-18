@@ -1649,7 +1649,7 @@ static MENIOS_FLOAT_PARSER_ATTR strto_parse_result_t parse_floating_number(const
 }
 
 
-long strtol(const char* nptr, char** endptr, int base) {
+static unsigned long long parse_integer(const char* nptr, char** endptr, int base, bool unsig) {
   const char* cursor = nptr;
   bool negative = false;
   bool any = false;
@@ -1696,7 +1696,7 @@ long strtol(const char* nptr, char** endptr, int base) {
     return 0;
   }
 
-  unsigned long long limit = negative ? ((unsigned long long)LONG_MAX + 1ULL) : (unsigned long long)LONG_MAX;
+  unsigned long long limit = unsig ? ULLONG_MAX : negative ? ((unsigned long long)LONG_MAX + 1ULL) : (unsigned long long)LONG_MAX;
   unsigned long long cutoff = limit / (unsigned long long)base;
   unsigned int cutlim = (unsigned int)(limit % (unsigned long long)base);
 
@@ -1732,19 +1732,17 @@ long strtol(const char* nptr, char** endptr, int base) {
 
   if(overflow) {
     errno = ERANGE;
-    return negative ? LONG_MIN : LONG_MAX;
+    return unsig ? ULLONG_MAX : (unsigned long long)(negative ? LONG_MIN : LONG_MAX);
   }
 
   errno = 0;
-  if(negative) {
-    if(acc == ((unsigned long long)LONG_MAX + 1ULL)) {
-      return LONG_MIN;
-    }
-    return -(long)acc;
-  }
-
-  return (long)acc;
+  return negative ? 0ULL-acc : acc;
 }
+
+long strtol(const char* text,char** end,int base) { return (long)parse_integer(text,end,base,false); }
+long long strtoll(const char* text,char** end,int base) { return (long long)parse_integer(text,end,base,false); }
+unsigned long strtoul(const char* text,char** end,int base) { return (unsigned long)parse_integer(text,end,base,true); }
+unsigned long long strtoull(const char* text,char** end,int base) { return parse_integer(text,end,base,true); }
 
 int atoi(const char* nptr) {
   return (int)strtol(nptr, NULL, 10);
@@ -1925,17 +1923,42 @@ int mkstemp(char* templ) {
     return -1;
   }
 
-  if(mktemp(templ) == NULL || templ[0] == '\0') {
-    return -1;
+  size_t length = strlen(templ);
+  for(unsigned attempt = 0; attempt < 256; ++attempt) {
+    if(!mktemp(templ) || !templ[0]) { return -1; }
+    int fd = open(templ, O_RDWR | O_CREAT | O_EXCL, 0600);
+    if(fd >= 0) { return fd; }
+    if(errno != EEXIST) { break; }
+    memcpy(templ + length - 6, "XXXXXX", 6);
   }
+  templ[0] = 0;
+  return -1;
+}
 
-  int fd = open(templ, O_RDWR | O_CREAT | O_EXCL, 0600);
-  if(fd < 0) {
-    templ[0] = '\0';
-    return -1;
+char* tempnam(const char* directory,const char* prefix) {
+  if(!directory) { directory="/tmp"; }
+  if(!prefix) { prefix="tmp"; }
+  if(strchr(prefix,'/')) { errno=EINVAL; return NULL; }
+  size_t n=strlen(directory)+strlen(prefix)+9;
+  char* path=malloc(n);
+  if(!path) { return NULL; }
+  for(unsigned i=0;i<100;++i) {
+    snprintf(path,n,"%s/%sXXXXXX",directory,prefix);
+    if(!mktemp(path)) { break; }
+    if(access(path,F_OK)<0 && errno==ENOENT) { return path; }
   }
+  free(path);
+  return NULL;
+}
 
-  return fd;
+char* tmpnam(char* buffer) {
+  static char storage[L_tmpnam];
+  char* name=tempnam("/tmp","tmp");
+  if(!name) { return NULL; }
+  if(!buffer) { buffer=storage; }
+  strcpy(buffer,name);
+  free(name);
+  return buffer;
 }
 
 FILE* tmpfile(void) {
@@ -1945,7 +1968,9 @@ FILE* tmpfile(void) {
     return NULL;
   }
 
-  (void)unlink(templ);
+  if(unlink(templ)) {
+    int err=errno; close(fd); errno=err; return NULL;
+  }
 
   FILE* stream = fdopen(fd, "w+b");
   if(stream == NULL) {

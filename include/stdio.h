@@ -56,6 +56,20 @@ void funlockfile(FILE* stream);
 FILE* fopen(const char *filename, const char *mode);
 FILE* fdopen(int fd, const char* mode);
 FILE* tmpfile(void);
+#define L_tmpnam 32
+#define BUFSIZ 4096
+#define _IOFBF 0
+#define _IOLBF 1
+#define _IONBF 2
+FILE* popen(const char* command,const char* mode);
+int pclose(FILE* stream);
+char* tmpnam(char* buffer);
+char* tempnam(const char* directory,const char* prefix);
+int setvbuf(FILE* stream,char* buffer,int mode,size_t size);
+void setbuf(FILE* stream,char* buffer);
+void setbuffer(FILE* stream,char* buffer,size_t size);
+int dprintf(int fd,const char* format,...);
+int vdprintf(int fd,const char* format,va_list args);
 int   fclose(FILE *stream);
 int   fprintf(FILE *stream, const char *format, ...);
 int   fputs(const char *text, FILE* file);
@@ -64,6 +78,8 @@ int   putc(int ch, FILE* file);
 int   fgetc(FILE* file);
 int   getc(FILE* file);
 char* fgets(char* str, int size, FILE* file);
+ssize_t getdelim(char** line, size_t* capacity, int delimiter, FILE* stream);
+ssize_t getline(char** line, size_t* capacity, FILE* stream);
 int   ungetc(int ch, FILE* file);
 int fvprintf(FILE *stream, const char *format, va_list arg);
 size_t fread(void* ptr, size_t size, size_t nmemb, FILE* stream);

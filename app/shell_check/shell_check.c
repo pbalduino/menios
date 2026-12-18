@@ -9,6 +9,7 @@
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <time.h>
 
 static const char* fixtures[] = { "state", "out", "err", "input", "append", "empty", "child.mosh" };
 static unsigned passed, failed, finished;
@@ -227,7 +228,41 @@ static int run_suite(int negative) {
   return result;
 }
 
+static int stdio_check(void) {
+  FILE* tmp=tmpfile();
+  if(!tmp) { return 1; }
+  char storage[64];
+  if(setvbuf(tmp,storage,_IOLBF,sizeof(storage)) || fputs("abc\n",tmp) || ftell(tmp)!=4 ||
+     dprintf(fileno(tmp),"def")!=3 || fseek(tmp,0,SEEK_SET)) { return 1; }
+  char* line=NULL; size_t size=0;
+  int ok=getline(&line,&size,tmp)==4 && !strcmp(line,"abc\n") &&
+         getline(&line,&size,tmp)==3 && !strcmp(line,"def");
+  free(line); fclose(tmp);
+  FILE* child=popen("/bin/echo child","r");
+  if(!child) { return 1; }
+  ok=ok && fgets(storage,sizeof(storage),child) && !strcmp(storage,"child\n");
+  int status=pclose(child);
+  return !(ok && WIFEXITED(status) && WEXITSTATUS(status)==0);
+}
+
 int main(int argc, char** argv) {
+  if(argc==2 && !strcmp(argv[1],"timezone")) {
+    time_t before=1710053999,after=before+1;
+    struct tm a,b;
+    if(setenv("TZ","America/New_York",1) || !localtime_r(&before,&a) ||
+       !localtime_r(&after,&b) || a.tm_hour!=1 || a.tm_min!=59 || a.tm_isdst ||
+       b.tm_hour!=3 || !b.tm_isdst || mktime(&a)!=before || mktime(&b)!=after) { return 1; }
+    before=1730611800; after=before+3600;
+    if(!localtime_r(&before,&a) || !localtime_r(&after,&b) || a.tm_hour!=1 || b.tm_hour!=1 ||
+       !a.tm_isdst || b.tm_isdst || mktime(&a)!=before || mktime(&b)!=after) { return 1; }
+    if(setenv("TZ","EST5EDT,M3.2.0,M11.1.0",1) || !localtime_r(&before,&a) || !a.tm_isdst) { return 1; }
+    return 0;
+  }
+  if(argc==2 && !strcmp(argv[1],"stdio")) { return stdio_check(); }
+  if(argc==2 && !strcmp(argv[1],"root-mode")) {
+    struct stat st;
+    return stat("/root",&st) || !S_ISDIR(st.st_mode) || (st.st_mode&0777)!=0700 || st.st_uid!=0;
+  }
   if(argc < 2 || !strcmp(argv[1], "run")) { return run_suite(argc > 2 && !strcmp(argv[2], "--negative")); }
   if(!strcmp(argv[1], "record") && argc == 4) {
     if(state_io(0)) { return 1; }

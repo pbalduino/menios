@@ -178,6 +178,12 @@ Older issue examples and file paths are design history, not implementation speci
 
 ---
 
-**Last Updated:** 2026-12-10
+**Last Updated:** 2026-12-17
 **Status:** Deferred, nice to have. This update corrects the roadmap; it implements no credentials, authentication, permissions, or session features.
 **Timeline:** No target date. Implementation requires explicit reprioritization.
+
+## Root home and boot file visibility
+
+On the ext2 image, `/root` belongs to UID 0 with mode 0700. When process credentials and VFS permission checks land, only root may list, traverse or open its contents. The same root-only access applies to boot files (kernel, Limine configuration and EFI loaders). Mount policy must enforce this on the FAT32 volume, including alternate mounts and the legacy FAT-only layout, where ordinary users still need access to userland files. Access to a parent disk or partition device must require appropriate privilege. Read-only sector protection applies to root as well.
+
+Validate with two distinct credentials. UID 0 can read boot files and traverse `/root`; a non-root user gets `EACCES` for listing, lookup, open and direct access by known name. Include alternate mount paths, raw disk reads and the legacy boot layout. Until the kernel enforces credentials, directory mode bits record the intended policy.

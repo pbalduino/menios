@@ -259,10 +259,10 @@ NET_CHECK_ELF = $(OBJDIR)/usermode/net_check.elf
 NETCTL_ELF = $(OBJDIR)/usermode/netctl.elf
 NET_STACK_CHECK_ELF = $(OBJDIR)/usermode/net_stack_check.elf
 
-SIMPLE_UTILS = mount umount ln readlink lsh less
+SIMPLE_UTILS = mount umount ln readlink lsh less grep xargs motd gzip tar uptime crond crontab date tzselect tcc
 SIMPLE_UTIL_ELFS = $(addprefix $(OBJDIR)/usermode/,$(addsuffix .elf,$(SIMPLE_UTILS)))
 USER_PROGRAM_ELFS = $(SIMPLE_UTIL_ELFS) $(MOE_ELF) $(NETCTL_ELF) $(NET_STACK_CHECK_ELF) $(NET_CHECK_ELF) $(SHELL_CHECK_ELF) $(MOSH_ELF) $(ECHO_ELF) $(CAT_ELF) $(ENV_ELF) $(TRUE_ELF) $(FALSE_ELF) $(LS_ELF) $(KILL_ELF) $(PS_ELF) $(STAT_ELF) $(REALPATH_ELF) $(MALLOC_STRESS_ELF) $(MEM_ELF) $(ALARM_DEMO_ELF) $(TOUCH_ELF) $(MKNOD_ELF) $(SHUTDOWN_ELF)
-USERLAND_BINS = $(SIMPLE_UTILS) moe netctl net_stack_check net_check shell_check mosh echo cat env true false ls kill ps stat realpath malloc_stress mem alarm_demo touch mknod shutdown
+USERLAND_BINS = curl $(SIMPLE_UTILS) moe netctl net_stack_check net_check shell_check mosh echo cat env true false ls kill ps stat realpath malloc_stress mem alarm_demo touch mknod shutdown
 
 
 BINUTILS_TOOLS = as ld objdump nm ar ranlib readelf objcopy strip strings size addr2line
@@ -305,7 +305,7 @@ SDK_OBJ_DIR     = $(SDK_DIR)/obj
 PTHREAD_SOURCES = user/libc/pthread.c user/libc/pthread_keys.c user/libc/pthread_attr.c \
 	user/libc/pthread_syncattr.c user/libc/pthread_sync.c
 
-USERLIBC_SOURCES = user/libc/symlink.c src/libc/qsort.c user/libc/mount.c user/libc/getrandom.c \
+USERLIBC_SOURCES = src/libc/zoneinfo.c user/libc/symlink.c src/libc/qsort.c user/libc/mount.c user/libc/getrandom.c \
 	user/libc/threads.c \
 	$(PTHREAD_SOURCES) \
 	user/libc/init.c \
@@ -465,7 +465,7 @@ define assert_tools
 	done
 endef
 
-BUILD_REQUIRED_TOOLS := sgdisk mformat mmd mcopy xorriso $(if $(filter ext2,$(DISK_LAYOUT)),mke2fs debugfs)
+BUILD_REQUIRED_TOOLS := zic sgdisk mformat mmd mcopy xorriso $(if $(filter ext2,$(DISK_LAYOUT)),mke2fs debugfs)
 
 
 LIMINE_PATH ?= $(shell command -v limine 2>/dev/null)
@@ -543,6 +543,24 @@ else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --platform=linux/amd64 --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' $@"
 endif
 
+ZLIB_DIR = $(BINUTILS_SRC_DIR)/zlib
+ZLIB_OBJECTS = $(addprefix $(SDK_OBJ_DIR)/zlib/,$(addsuffix .o,inflate inftrees inffast zutil adler32 crc32))
+ifeq ($(OS_NAME),linux)
+$(SDK_OBJ_DIR)/zlib/%.o: $(ZLIB_DIR)/%.c
+	@mkdir -p $(dir $@)
+	$(USER_CC) $(USERLIBC_CFLAGS) -DZ_SOLO -DZLIB_CONST -c $< -o $@
+
+$(SDK_LIB_DIR)/libzinflate.a: $(ZLIB_OBJECTS)
+	@mkdir -p $(dir $@)
+	$(USER_AR) rcs $@ $^
+
+else
+$(SDK_LIB_DIR)/libzinflate.a:
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --platform=linux/amd64 --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
+endif
+
+$(OBJDIR)/usermode/gzip.elf: $(SDK_LIB_DIR)/libzinflate.a
+$(OBJDIR)/usermode/gzip.elf: private EXTRA_CFLAGS += -DZ_SOLO -DZLIB_CONST -I$(ZLIB_DIR)
 $(SDK_LIB_DIR)/libpthread.a: $(patsubst %.c,$(SDK_OBJ_DIR)/%.o,$(PTHREAD_SOURCES))
 $(SDK_LIB): $(USERLIBC_OBJS)
 $(SDK_LIB_DIR)/libpthread.a $(SDK_LIB):
@@ -574,6 +592,7 @@ ifeq ($(OS_NAME),linux)
 	@rm -rf $(SDK_INCLUDE_DIR)
 	@mkdir -p $(SDK_INCLUDE_DIR)
 	cp -R include/. $(SDK_INCLUDE_DIR)/
+	cp $(ZLIB_DIR)/zlib.h $(ZLIB_DIR)/zconf.h $(SDK_INCLUDE_DIR)/
 	@touch $@
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --platform=linux/amd64 --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' $@"
@@ -596,7 +615,7 @@ else
 endif
 
 .PHONY: sdk
-sdk: docker $(SDK_LIB) $(SDK_LIB_DIR)/libpthread.a $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp
+sdk: docker $(SDK_LIB) $(SDK_LIB_DIR)/libzinflate.a $(SDK_LIB_DIR)/libpthread.a $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp
 
 .PHONY: timer-selftest-config
 $(BUILD_DIR)/.timer-selftest-config: timer-selftest-config
@@ -702,10 +721,26 @@ else
 endif
 
 $(foreach p,$(SIMPLE_UTILS),$(eval $(OBJDIR)/usermode/$(p).elf: app/$(p)/$(p).c))
+$(BUILD_DIR)/ports/tcc-0.9.27/tcc: vendor/tcc-dist/tcc-0.9.27.tar.bz2 ports/tcc/build.sh ports/tcc/menios.patch $(SDK_LIB) | sdk
+ifeq ($(OS_NAME),linux)
+	ports/tcc/build.sh
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --platform=linux/amd64 --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
+endif
+$(OBJDIR)/usermode/curl.elf: vendor/curl-dist/curl-8.24.0.tar.xz ports/curl/build.sh $(SDK_LIB) $(SDK_DIR)/.headers-stamp | sdk
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(dir $@)
+	ports/curl/build.sh
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
+endif
+
+$(OBJDIR)/usermode/tcc.elf: $(BUILD_DIR)/ports/tcc-0.9.27/tcc
+$(OBJDIR)/usermode/crond.elf $(OBJDIR)/usermode/crontab.elf: app/cron/schedule.c app/cron/schedule.h
 $(SIMPLE_UTIL_ELFS): | sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(dir $@)
-	$(SDK_BIN_DIR)/menios-gcc $(EXTRA_CFLAGS) $(filter %.c,$^) -o $@
+	$(SDK_BIN_DIR)/menios-gcc $(EXTRA_CFLAGS) $(filter %.c,$^) $(filter %/libzinflate.a,$^) -o $@
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
 endif
@@ -880,7 +915,7 @@ $(OBJDIR)/kernel:
 
 
 .PHONY: userland
-userland: $(USERLAND_DEPS) doom
+userland: $(USERLAND_DEPS) doom $(OBJDIR)/usermode/curl.elf
 ifeq ($(OS_NAME),linux)
 	@$(MAKE) sdk $(USER_ELF) $(USER_PROGRAM_ELFS)
 	@rm -rf $(OUTPUT_DIR)/bin
@@ -991,7 +1026,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-ext2 test-random test-vm-region test-ahci-dma test-scheduler test-percpu test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl
+	$(MAKE) test-ext2 test-random test-vm-region test-ahci-dma test-scheduler test-percpu test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl test-cron
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -1360,6 +1395,15 @@ check-random: build vm-check-payload
 		python3 scripts/qemu_vm_validation.py --rng $$mode --image $(IMAGE_NAME).hdd --payload $(OUTPUT_DIR)/vm_check.elf || exit 1; \
 	done
 	python3 scripts/qemu_random_snapshot.py --image $(IMAGE_NAME).hdd --payload $(OUTPUT_DIR)/vm_check.elf
+
+.PHONY: curl-check-payload
+curl-check-payload: $(OBJDIR)/usermode/curl.elf
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	MENIOS_ENABLE_SSE=1 $(SDK_BIN_DIR)/menios-gcc test/user_curl_check.c $(SDK_LIB_DIR)/libcurl.a -o $(BUILD_DIR)/test/curl_check.elf
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
+endif
 
 .PHONY: vm-check-payload
 vm-check-payload: sdk
@@ -1827,6 +1871,12 @@ ifeq ($(OS_NAME),linux)
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-dns"
 endif
+
+.PHONY: test-cron
+test-cron:
+	@mkdir -p $(BUILD_DIR)/test
+	$(CC) -std=c11 -Wall -Wextra test/test_cron_schedule.c app/cron/schedule.c -o $(BUILD_DIR)/test/test_cron_schedule
+	$(BUILD_DIR)/test/test_cron_schedule
 
 .PHONY: test-ls
 test-ls:

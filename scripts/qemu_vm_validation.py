@@ -269,7 +269,7 @@ def run_guest(args, scratch=None, storage_mode=None):
                 if args.fs_bench:
                     result = wait_for(r'FS_BENCH (PASS|FAIL)')
                     if 'FS_BENCH PASS' not in result:
-                        raise AssertionError(f'Guest benchmark failed; inspect {serial}')
+                        raise AssertionError(f'Guest benchmark failed in {serial}:\n{result[-6000:]}')
                     qmp('quit')
                     process.wait(timeout=10)
                     if boot_digest(disk) != initial_boot:

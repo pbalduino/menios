@@ -13,7 +13,7 @@
 - Mosh interactive shell (history, completion, job control), moe text editor, and core `/bin` utilities.
 - e1000 networking with IPv4/ARP/ICMP, UDP/TCP sockets, DHCP, DNS and persistent boot configuration.
 - doomgeneric port bundled as a userland game target.
-- Vendored [Tiny C Compiler (TCC) 0.9.24](https://bellard.org/tcc/) under `vendor/tcc-0.9.24/`.
+- Native x86-64 Tiny C Compiler 0.9.27. [Building and running C programs](docs/userspace/native_tools.md)
 - Vendored [GNU binutils 2.45](https://www.gnu.org/software/binutils/) under `vendor/binutils-2.45/` for native assembler/linker work.
 
 ## Goals
@@ -167,7 +167,7 @@ exec messages; the restart message alone does not identify the cause.
 
 ## Userland Tools
 
-MeniOS ships with a growing collection of userland utilities in `/bin`:
+MeniOS ships with a growing collection of userland utilities under `/bin`, `/usr/bin` and `/sbin`.
 
 ### Shell & Core Utilities
 - **[mosh](docs/userspace/mosh.md)** — Interactive shell with history, tab completion, and job control
@@ -175,14 +175,23 @@ MeniOS ships with a growing collection of userland utilities in `/bin`:
 - **[ls](docs/userspace/ls.md)** — Sort names by default; `ls -U` preserves directory enumeration order
 - **[lsh](docs/userspace/lsh.md)** — List detected hardware, driver names and identifiers. Use `lsh | less` to page through the inventory.
 - **cat**, **echo**, **env**, **true**, **false** — Standard POSIX utilities
+- **grep** — Search files or stdin for a literal byte string. Supports `-i`, `-v`, `-n` and `-c`. Status 0 means a match, 1 means no match and 2 indicates an error.
+- **xargs** — Batch whitespace-separated input into command arguments. Use `-n N` to bound each batch. Quotes and backslashes preserve spaces in an argument.
+- **gzip**, **gunzip**, **tar** — Run `gzip -dc archive.tar.gz | tar -t` to list a ustar archive, or pipe into `tar -x` in a writable directory to extract directories and regular files. Extraction rejects parent traversal and existing output files.
+- **uptime**, **ps** — Show elapsed uptime, runnable-task load averages or the process table. `uptime -s` shows boot time and `uptime -p` prints elapsed time in words. `ps -p PID` filters a process and `ps -f` includes CPU seconds and allocated user memory in KiB. The system currently has zero authenticated login sessions.
+- **motd** — Show a message from `/etc/motd` at shell startup. [Mosh startup and aliases](docs/userspace/mosh.md#command-aliases)
+- **date**, **tzselect**, **crontab**, **crond** — Display local time, change the IANA timezone or schedule commands. [Time and cron](docs/userspace/clock_and_cron.md)
 - **touch** — Create files and update timestamps
 - **realpath** — Canonicalize file paths
 - **head** — Display first lines of files
 - **stat** — Display detailed file metadata (validated)
 - **shutdown** — Clean ACPI power-off (#372)
 
+On the ext2 image, UID 0 owns `/root` with mode `0700`. Multiuser support must restrict both its contents and the boot files to root, including access through device nodes. [Root home and boot visibility](docs/road/road_to_multiuser.md#root-home-and-boot-file-visibility)
+
 ### Networking
 
+- **curl** — HTTP/1.1 transfers over IPv4. The SDK provides static libcurl and its headers after building the image. [Native tools](docs/userspace/native_tools.md)
 - **[netctl](docs/userspace/network.md)** — Inspect interfaces/routes/ARP, manage DHCP and network policy, resolve DNS names, ping an address or hostname, run UDP/TCP echo clients/servers, transfer TCP streams, and inspect TCP connections
 - **`/etc/network.conf`** — Persistent per-interface DHCP/static/disabled configuration and DNS servers, applied by an init-supervised service
 - **[poll()](docs/architecture/poll.md)** — Wait for socket, pipe and file readiness with timeouts and signal interruption

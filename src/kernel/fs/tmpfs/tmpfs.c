@@ -61,7 +61,7 @@ static struct timespec tmpfs_current_time(void) {
 static tmpfs_node_t* tmpfs_find_node(tmpfs_ctx_t* ctx, const char* name) {
   tmpfs_node_t* node = ctx->head;
   while(node != NULL) {
-    if(strcmp(node->name, name) == 0) {
+    if(!node->deleted && strcmp(node->name, name) == 0) {
       return node;
     }
     node = node->next;
@@ -476,14 +476,10 @@ static int tmpfs_stat_impl(file_t* file, struct stat* out_stat) {
   tmpfs_ctx_t* ctx = state->ctx;
   kmutex_lock(&ctx->lock);
   tmpfs_node_t* node = state->node;
-  if(node->deleted) {
-    kmutex_unlock(&ctx->lock);
-    return -ENOENT;
-  }
 
   memset(out_stat, 0, sizeof(*out_stat));
   out_stat->st_mode = node->mode;
-  out_stat->st_nlink = 1;
+  out_stat->st_nlink = node->deleted ? 0 : 1;
   out_stat->st_size = (off_t)node->size;
   out_stat->st_blksize = 4096;
   out_stat->st_blocks = (blkcnt_t)((node->size + 511ull) / 512ull);
@@ -516,10 +512,6 @@ static int tmpfs_file_chmod_impl(file_t* file, mode_t mode) {
   tmpfs_ctx_t* ctx = state->ctx;
   kmutex_lock(&ctx->lock);
   tmpfs_node_t* node = state->node;
-  if(node->deleted) {
-    kmutex_unlock(&ctx->lock);
-    return -ENOENT;
-  }
 
   mode_t preserved_type = node->mode & S_IFMT;
   node->mode = preserved_type | (mode & ~S_IFMT);
@@ -552,10 +544,6 @@ static int tmpfs_file_utimens_impl(file_t* file, const struct timespec times[2])
   tmpfs_ctx_t* ctx = state->ctx;
   kmutex_lock(&ctx->lock);
   tmpfs_node_t* node = state->node;
-  if(node->deleted) {
-    kmutex_unlock(&ctx->lock);
-    return -ENOENT;
-  }
 
   node->atime = new_atime;
   node->mtime = new_mtime;
@@ -577,10 +565,6 @@ static int64_t tmpfs_read_impl(file_t* file, void* buffer, size_t length) {
   tmpfs_ctx_t* ctx = state->ctx;
   kmutex_lock(&ctx->lock);
   tmpfs_node_t* node = state->node;
-  if(node->deleted) {
-    kmutex_unlock(&ctx->lock);
-    return -ENOENT;
-  }
   if(node->is_char_device) {
     kmutex_unlock(&ctx->lock);
     return -ENOTTY;
@@ -626,10 +610,6 @@ static int64_t tmpfs_write_impl(file_t* file, const void* buffer, size_t length)
   tmpfs_ctx_t* ctx = state->ctx;
   kmutex_lock(&ctx->lock);
   tmpfs_node_t* node = state->node;
-  if(node->deleted) {
-    kmutex_unlock(&ctx->lock);
-    return -ENOENT;
-  }
   if(node->is_char_device) {
     kmutex_unlock(&ctx->lock);
     return -ENOTTY;
@@ -793,7 +773,7 @@ static int tmpfs_open(void* fs_ctx, const char* path, int flags, mode_t create_m
       kmutex_unlock(&ctx->lock);
       return -ENOENT;
     }
-    node = tmpfs_create_node(ctx, name, S_IFREG | 0644);
+    node = tmpfs_create_node(ctx, name, S_IFREG | (create_mode & 0777));
     if(node == NULL) {
       serial_printf("tmpfs_open: '%s' allocation failed\n", name);
       kmutex_unlock(&ctx->lock);

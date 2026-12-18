@@ -1,6 +1,8 @@
 #ifndef MENIOS_INCLUDE_SYS_TYPES_H
 #define MENIOS_INCLUDE_SYS_TYPES_H
 
+#include <stddef.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif

@@ -24,7 +24,7 @@ digraph Issues {
     issue337 [label="#337  closed\nlibc signal handling", fillcolor="#d7eddf"];
     issue338 [label="#338  closed\nFloating-point parsing and math\nhelpers", fillcolor="#d7eddf"];
     issue339 [label="#339  closed\nImplement thread-safe libc with\nproper locking", fillcolor="#d7eddf"];
-    issue340 [label="#340  open\nImplement extended stdio functions\n(popen, tmpfile, setvbuf)", fillcolor="#fff0c5"];
+    issue340 [label="#340  closed\nImplement extended stdio functions\n(popen, tmpfile, setvbuf)", fillcolor="#d7eddf"];
     issue341 [label="#341  closed\nSocket API tracker (duplicate of\n#71)", fillcolor="#d7eddf"];
     issue342 [label="#342  closed\nImplement locale and\ninternationalization support", fillcolor="#d7eddf"];
     issue343 [label="#343  open\nImplement wide-character and\nmultibyte string support", fillcolor="#fff0c5"];
@@ -33,7 +33,7 @@ digraph Issues {
     issue346 [label="#346  open\nImplement dynamic loader (dlopen,\ndlsym, dlclose)", fillcolor="#fff0c5"];
     issue347 [label="#347  closed\nImplement TTY helper functions\n(ttyname, isatty, ctermid)", fillcolor="#d7eddf"];
     issue348 [label="#348  closed\nImplement poll() and bounded\ndescriptor readiness", fillcolor="#d7eddf"];
-    issue363 [label="#363  open\nSeparate debug messages from\nstderr using serial port file\ndescriptor", fillcolor="#fff0c5"];
+    issue363 [label="#363  closed\nSeparate debug messages from\nstderr using serial port file\ndescriptor", fillcolor="#d7eddf"];
     issue364 [label="#364  closed\nImplement stubbed libc functions", fillcolor="#d7eddf"];
     issue365 [label="#365  closed\nImplement chmod/fchmod syscalls\nfor file permission modification", fillcolor="#d7eddf"];
     issue366 [label="#366  closed\nAdd .stat support to pseudo-\nfilesystems (tmpfs, procfs, devfs,\npipes)", fillcolor="#d7eddf"];

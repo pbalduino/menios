@@ -37,8 +37,9 @@
 
 typedef struct line_state_t line_state_t;
 
+static int serial_log = -1;
 static char** process_envp = NULL;
-static char fallback_path[] = "PATH=/bin:/usr/bin";
+static char fallback_path[] = "PATH=/bin:/usr/bin:/usr/local/bin:/sbin:/usr/sbin:/usr/local/sbin";
 static char fallback_home[] = "HOME=/";
 static char fallback_pwd[]  = "PWD=/";
 static char*  fallback_envp[] = { fallback_path, fallback_home, fallback_pwd, NULL };
@@ -1231,29 +1232,29 @@ static bool shell_expand_dollar(const char** cursor,
   }
 
   const char* dollar = *cursor;
-  write_str(STDERR_FILENO, "[mosh] dollar enter ptr=");
-  debug_write_ptr(STDERR_FILENO, dollar);
-  write_str(STDERR_FILENO, " next=");
+  write_str(serial_log, "[mosh] dollar enter ptr=");
+  debug_write_ptr(serial_log, dollar);
+  write_str(serial_log, " next=");
   if(debug_ptr_readable(dollar)) {
     char ch = *dollar;
     char buf[4] = { ch, '\0', '\0', '\0' };
     if(ch == '\n') {
-      write_str(STDERR_FILENO, "\\n");
+      write_str(serial_log, "\\n");
     } else if(ch == '\r') {
-      write_str(STDERR_FILENO, "\\r");
+      write_str(serial_log, "\\r");
     } else {
-      write_str(STDERR_FILENO, buf);
+      write_str(serial_log, buf);
     }
   } else {
-    write_str(STDERR_FILENO, "<invalid>");
+    write_str(serial_log, "<invalid>");
   }
-  write_str(STDERR_FILENO, "\n");
+  write_str(serial_log, "\n");
   if(output == NULL || out_index == NULL) {
     return false;
   }
 
   if(!debug_ptr_readable(dollar) || !debug_ptr_readable(dollar + 1)) {
-    write_str(STDERR_FILENO, "[mosh] dollar fallback invalid cursor\n");
+    write_str(serial_log, "[mosh] dollar fallback invalid cursor\n");
     return shell_expand_emit_dollar_literal(cursor, output, capacity, out_index);
   }
 
@@ -1372,68 +1373,68 @@ static bool shell_expand_variables(const char* input, char* output, size_t capac
   const char* cursor = input;
   while(true) {
     if(!debug_ptr_readable(cursor)) {
-      write_str(STDERR_FILENO, "[mosh] expand invalid cursor=");
-      debug_write_ptr(STDERR_FILENO, cursor);
-      write_str(STDERR_FILENO, "\n");
+      write_str(serial_log, "[mosh] expand invalid cursor=");
+      debug_write_ptr(serial_log, cursor);
+      write_str(serial_log, "\n");
       return false;
     }
     char ch = *cursor;
-    write_str(STDERR_FILENO, "[mosh] expand char ptr=");
-    debug_write_ptr(STDERR_FILENO, cursor);
-    write_str(STDERR_FILENO, " ch=");
+    write_str(serial_log, "[mosh] expand char ptr=");
+    debug_write_ptr(serial_log, cursor);
+    write_str(serial_log, " ch=");
     char display[5];
     display[0] = ch;
     display[1] = '\0';
     if(ch == '\n') {
-      write_str(STDERR_FILENO, "\\n");
+      write_str(serial_log, "\\n");
     } else if(ch == '\r') {
-      write_str(STDERR_FILENO, "\\r");
+      write_str(serial_log, "\\r");
     } else {
-      write_str(STDERR_FILENO, display);
+      write_str(serial_log, display);
     }
-    write_str(STDERR_FILENO, "\n");
+    write_str(serial_log, "\n");
     if(ch == '\0') {
       break;
     }
 
     if(ch == '$') {
-      write_str(STDERR_FILENO, "[mosh] dollar guard cursor=");
-      debug_write_ptr(STDERR_FILENO, cursor);
-      write_str(STDERR_FILENO, " next=");
+      write_str(serial_log, "[mosh] dollar guard cursor=");
+      debug_write_ptr(serial_log, cursor);
+      write_str(serial_log, " next=");
       const char* next_ptr = cursor + 1;
-      debug_write_ptr(STDERR_FILENO, next_ptr);
-      write_str(STDERR_FILENO, " ch=");
+      debug_write_ptr(serial_log, next_ptr);
+      write_str(serial_log, " ch=");
       if(debug_ptr_readable(cursor)) {
         char current = *cursor;
         if(current == '\n') {
-          write_str(STDERR_FILENO, "\\n");
+          write_str(serial_log, "\\n");
         } else if(current == '\r') {
-          write_str(STDERR_FILENO, "\\r");
+          write_str(serial_log, "\\r");
         } else {
           char buf[2] = { current, '\0' };
-          write_str(STDERR_FILENO, buf);
+          write_str(serial_log, buf);
         }
       } else {
-        write_str(STDERR_FILENO, "<invalid>");
+        write_str(serial_log, "<invalid>");
       }
-      write_str(STDERR_FILENO, " next_ch=");
+      write_str(serial_log, " next_ch=");
       if(debug_ptr_readable(next_ptr)) {
         char next_ch = *next_ptr;
         if(next_ch == '\n') {
-          write_str(STDERR_FILENO, "\\n");
+          write_str(serial_log, "\\n");
         } else if(next_ch == '\r') {
-          write_str(STDERR_FILENO, "\\r");
+          write_str(serial_log, "\\r");
         } else {
           char buf[2] = { next_ch, '\0' };
-          write_str(STDERR_FILENO, buf);
+          write_str(serial_log, buf);
         }
       } else {
-        write_str(STDERR_FILENO, "<invalid>");
+        write_str(serial_log, "<invalid>");
       }
-      write_str(STDERR_FILENO, "\n");
+      write_str(serial_log, "\n");
 
       if(!debug_ptr_readable(cursor) || !debug_ptr_readable(next_ptr)) {
-        write_str(STDERR_FILENO, "[mosh] dollar guard treating literal due to invalid pointer\n");
+        write_str(serial_log, "[mosh] dollar guard treating literal due to invalid pointer\n");
         if(out_index + 1 >= capacity) {
           return false;
         }
@@ -3257,14 +3258,14 @@ static int execute_pipeline(const char* command,
 void mosh_test_write_bytes(int fd, const char* data, size_t length);
 
 static void write_bytes(int fd, const char* data, size_t length) {
-  if(data == NULL || length == 0) {
+  if(fd < 0 || data == NULL || length == 0) {
     return;
   }
   mosh_test_write_bytes(fd, data, length);
 }
 #else
 static void write_bytes(int fd, const char* data, size_t length) {
-  if(data == NULL || length == 0) {
+  if(fd < 0 || data == NULL || length == 0) {
     return;
   }
   (void)write(fd, data, length);
@@ -3283,7 +3284,7 @@ static void write_str(int fd, const char* text) {
   size_t len = str_len(text);
   write_bytes(fd, text, len);
   if(fd == STDOUT_FILENO) {
-    write_bytes(STDERR_FILENO, text, len);
+    write_bytes(serial_log, text, len);
   }
 }
 
@@ -3962,20 +3963,8 @@ static bool line_attempt_completion(line_state_t* state) {
 static int read_stdin_char(void) {
   char ch = 0;
   long rc = read(STDIN_FILENO, &ch, 1);
-#ifdef MENIOS_HOST_TEST
-  if(rc <= 0) {
-    return -1;
-  }
-  return (unsigned char)ch;
-#else
-  if(rc <= 0) {
-    fprintf(stderr, "mosh: read rc=%ld errno=%d\n", rc, errno);
-    return -1;
-  }
-  fprintf(stderr, "mosh: read char=0x%02x (%c)\n", (unsigned char)ch,
-          (ch >= 32 && ch < 127) ? ch : '.');
-  return (unsigned char)ch;
-#endif
+  return rc > 0 ? (unsigned char)ch : -1;
+
 }
 
 static char history_entries[MOSH_HISTORY_LIMIT][MOSH_MAX_LINE_LENGTH];
@@ -4535,6 +4524,83 @@ static size_t read_line(const char* prompt, char* buffer, size_t capacity) {
   }
 }
 
+// Alias values are command words, not nested shell programs.
+struct alias { char name[32], value[128]; };
+static struct alias aliases[32];
+
+static int alias_slot(const char* name, size_t length) {
+  for(unsigned i=0;i<32;++i) {
+    if(aliases[i].name[0] && strlen(aliases[i].name)==length &&
+       !memcmp(name,aliases[i].name,length)) { return (int)i; }
+  }
+  return -1;
+}
+
+static void alias_print(const struct alias* a) {
+  write_str(STDOUT_FILENO,"alias ");
+  write_str(STDOUT_FILENO,a->name);
+  write_str(STDOUT_FILENO,"='");
+  write_str(STDOUT_FILENO,a->value);
+  write_str(STDOUT_FILENO,"'\n");
+}
+
+static int alias_command(const char* arg, bool remove) {
+  if(!*arg && !remove) {
+    for(size_t i=0;i<32;++i) { if(aliases[i].name[0]) { alias_print(&aliases[i]); } }
+    return 0;
+  }
+  const char* end=arg;
+  while(shell_is_ident_char(*end)) { ++end; }
+  size_t len=(size_t)(end-arg);
+  if(!shell_is_ident_start(*arg) || len>=sizeof(aliases[0].name)) { return 1; }
+  int slot=alias_slot(arg,len);
+  if(!*end) {
+    if(slot<0) { return 1; }
+    if(remove) { aliases[slot].name[0]=0; }
+    else { alias_print(&aliases[slot]); }
+    return 0;
+  }
+  if(remove || *end++!='=') { return 1; }
+  size_t n=strlen(end);
+  if(*end=='\'' || *end=='"') {
+    if(n<2 || end[n-1]!=*end) { return 1; }
+    ++end; n-=2;
+  } else if(strpbrk(end," \t")) { return 1; }
+  if(!n || n>=sizeof(aliases[0].value) || end[0]==' ' || end[0]=='\t') { return 1; }
+  for(size_t i=0;i<n;++i) {
+    if(strchr("'\";&|<>\\",end[i])) { return 1; }
+  }
+  if(slot<0) {
+    for(slot=0;slot<32 && aliases[slot].name[0];++slot) {}
+    if(slot==32) { return 1; }
+  }
+  memcpy(aliases[slot].name,arg,len); aliases[slot].name[len]=0;
+  memcpy(aliases[slot].value,end,n); aliases[slot].value[n]=0;
+  return 0;
+}
+
+static bool expand_aliases(char* line, size_t capacity) {
+  char* command=ltrim(line);
+  while(*command) {
+    uint32_t seen=0;
+    for(;;) {
+      size_t n=strcspn(command," \t|<>&");
+      int slot=alias_slot(command,n);
+      if(slot<0) { break; }
+      uint32_t bit=1u<<slot;
+      size_t value=strlen(aliases[slot].value);
+      if((seen&bit) || strlen(line)-n+value>=capacity) { return false; }
+      seen|=bit;
+      memmove(command+value,command+n,strlen(command+n)+1);
+      memcpy(command,aliases[slot].value,value);
+    }
+    char* pipe=strchr(command,'|');
+    if(!pipe) { break; }
+    command=ltrim(pipe+1);
+  }
+  return true;
+}
+
 static bool handle_builtin(const char* raw_line, char* line, int* out_status) {
   if(raw_line == NULL || line == NULL) {
     return false;
@@ -4574,6 +4640,13 @@ static bool handle_builtin(const char* raw_line, char* line, int* out_status) {
   }
   const char* raw_arguments = raw_cursor;
 
+  if((command_len==5 && !strncmp(command_start,"alias",5)) ||
+     (command_len==7 && !strncmp(command_start,"unalias",7))) {
+    int rc=alias_command(raw_arguments,command_len==7);
+    if(rc) { write_str(STDERR_FILENO,"mosh: invalid alias, unknown name or alias table full\n"); }
+    shell_finish_builtin_code(rc,out_status);
+    return true;
+  }
   if(command_len == 0) {
     shell_finish_builtin_code(0, out_status);
     return true;
@@ -4976,80 +5049,80 @@ static void debug_log_exec_attempt(const char* stage,
                                    const char* path,
                                    char* const* argv,
                                    char* const* envp) {
-  write_str(STDERR_FILENO, "[mosh] exec attempt stage=");
-  write_str(STDERR_FILENO, (stage != NULL) ? stage : "?");
-  write_str(STDERR_FILENO, " path_ptr=");
-  debug_write_ptr(STDERR_FILENO, path);
-  write_str(STDERR_FILENO, " argv=");
-  debug_write_ptr(STDERR_FILENO, argv);
-  write_str(STDERR_FILENO, " argv0=");
-  debug_write_ptr(STDERR_FILENO, (argv != NULL) ? argv[0] : NULL);
-  write_str(STDERR_FILENO, " envp=");
-  debug_write_ptr(STDERR_FILENO, envp);
-  write_str(STDERR_FILENO, " env0=");
-  debug_write_ptr(STDERR_FILENO, (envp != NULL && envp[0] != NULL) ? envp[0] : NULL);
-  write_str(STDERR_FILENO, "\n");
+  write_str(serial_log, "[mosh] exec attempt stage=");
+  write_str(serial_log, (stage != NULL) ? stage : "?");
+  write_str(serial_log, " path_ptr=");
+  debug_write_ptr(serial_log, path);
+  write_str(serial_log, " argv=");
+  debug_write_ptr(serial_log, argv);
+  write_str(serial_log, " argv0=");
+  debug_write_ptr(serial_log, (argv != NULL) ? argv[0] : NULL);
+  write_str(serial_log, " envp=");
+  debug_write_ptr(serial_log, envp);
+  write_str(serial_log, " env0=");
+  debug_write_ptr(serial_log, (envp != NULL && envp[0] != NULL) ? envp[0] : NULL);
+  write_str(serial_log, "\n");
 }
 
 static void debug_log_exec_result(const char* stage,
                                   const char* path,
                                   long rc) {
-  write_str(STDERR_FILENO, "[mosh] exec result stage=");
-  write_str(STDERR_FILENO, (stage != NULL) ? stage : "?");
-  write_str(STDERR_FILENO, " path_ptr=");
-  debug_write_ptr(STDERR_FILENO, path);
-  write_str(STDERR_FILENO, " rc=");
-  debug_write_long_field(STDERR_FILENO, NULL, rc);
-  write_str(STDERR_FILENO, " errno=");
-  debug_write_int_field(STDERR_FILENO, NULL, errno);
-  write_str(STDERR_FILENO, "\n");
+  write_str(serial_log, "[mosh] exec result stage=");
+  write_str(serial_log, (stage != NULL) ? stage : "?");
+  write_str(serial_log, " path_ptr=");
+  debug_write_ptr(serial_log, path);
+  write_str(serial_log, " rc=");
+  debug_write_long_field(serial_log, NULL, rc);
+  write_str(serial_log, " errno=");
+  debug_write_int_field(serial_log, NULL, errno);
+  write_str(serial_log, "\n");
 }
 
 static void debug_log_expand_start(const char* input, char* output, size_t capacity) {
-  write_str(STDERR_FILENO, "[mosh] expand start input=");
-  debug_write_ptr(STDERR_FILENO, input);
-  write_str(STDERR_FILENO, " output=");
-  debug_write_ptr(STDERR_FILENO, output);
-  write_str(STDERR_FILENO, " cap=");
+  write_str(serial_log, "[mosh] expand start input=");
+  debug_write_ptr(serial_log, input);
+  write_str(serial_log, " output=");
+  debug_write_ptr(serial_log, output);
+  write_str(serial_log, " cap=");
   char buf[32];
   format_unsigned_value(capacity, buf, sizeof(buf));
-  write_str(STDERR_FILENO, buf);
-  write_str(STDERR_FILENO, " input_text=");
+  write_str(serial_log, buf);
+  write_str(serial_log, " input_text=");
   if(input != NULL) {
     if(debug_ptr_readable(input)) {
-      write_bytes(STDERR_FILENO, input, str_len(input));
+      write_bytes(serial_log, input, str_len(input));
     } else {
-      write_str(STDERR_FILENO, "<invalid>");
+      write_str(serial_log, "<invalid>");
     }
   } else {
-    write_str(STDERR_FILENO, "(null)");
+    write_str(serial_log, "(null)");
   }
-  write_str(STDERR_FILENO, "\n");
+  write_str(serial_log, "\n");
   debug_dump_bytes("[mosh] expand input", input);
 }
 
 static void debug_log_expand_dollar(const char* cursor) {
-  write_str(STDERR_FILENO, "[mosh] expand dollar cursor=");
-  debug_write_ptr(STDERR_FILENO, cursor);
-  write_str(STDERR_FILENO, " values=");
+  write_str(serial_log, "[mosh] expand dollar cursor=");
+  debug_write_ptr(serial_log, cursor);
+  write_str(serial_log, " values=");
   if(cursor != NULL) {
     if(debug_ptr_readable(cursor)) {
-      write_bytes(STDERR_FILENO, cursor, str_len(cursor));
+      write_bytes(serial_log, cursor, str_len(cursor));
     } else {
-      write_str(STDERR_FILENO, "<invalid>");
+      write_str(serial_log, "<invalid>");
     }
   }
-  write_str(STDERR_FILENO, "\n");
+  write_str(serial_log, "\n");
   debug_dump_bytes("[mosh] expand dollar bytes", cursor);
 }
 
 static void debug_dump_bytes(const char* label, const char* data) {
-  write_str(STDERR_FILENO, label);
+  write_str(serial_log, label);
   if(data == NULL) {
-    write_str(STDERR_FILENO, "(null)\n");
+    write_str(serial_log, "(null)\n");
     return;
   }
-  write_str(STDERR_FILENO, " bytes=");
+  write_str(serial_log, " bytes=");
   if(debug_ptr_readable(data)) {
     const unsigned char* bytes = (const unsigned char*)data;
     for(size_t idx = 0; idx < 64 && bytes[idx] != '\0'; idx++) {
@@ -5058,12 +5131,12 @@ static void debug_dump_bytes(const char* label, const char* data) {
       buf[1] = "0123456789abcdef"[bytes[idx] & 0xf];
       buf[2] = ' ';
       buf[3] = '\0';
-      write_str(STDERR_FILENO, buf);
+      write_str(serial_log, buf);
     }
   } else {
-    write_str(STDERR_FILENO, "<invalid>");
+    write_str(serial_log, "<invalid>");
   }
-  write_str(STDERR_FILENO, "\n");
+  write_str(serial_log, "\n");
 }
 
 static void print_exec_error(const char* command, int err, bool not_found) {
@@ -5340,7 +5413,12 @@ static size_t split_sequence(char* line, char* parts[], sequence_op_t ops[], siz
     size_t op_len = 0;
     sequence_op_t op_type = SEQ_NONE;
 
+    char quote=0;
     while(*cursor != '\0') {
+      if(*cursor=='\'' || *cursor=='"') {
+        if(!quote) { quote=*cursor; } else if(quote==*cursor) { quote=0; }
+      }
+      if(quote) { ++cursor; continue; }
       if(cursor[0] == '&' && cursor[1] == '&') {
         op_pos = cursor;
         op_type = SEQ_AND;
@@ -5438,7 +5516,7 @@ static int launch_command(char* line) {
     char working_segment[MOSH_MAX_FUNCTION_BODY];
     if(strchr(trimmed_raw, '$') != NULL) {
       char expanded_segment[MOSH_MAX_FUNCTION_BODY];
-      write_str(STDERR_FILENO, "[mosh] expand ctx=launch_command:trimmed\n");
+      write_str(serial_log, "[mosh] expand ctx=launch_command:trimmed\n");
       if(!shell_expand_variables(trimmed_raw, expanded_segment, sizeof(expanded_segment))) {
         write_str(STDOUT_FILENO, "mosh: expansion too long\n");
         shell_set_status_code(1);
@@ -5473,18 +5551,24 @@ static int launch_command(char* line) {
       return encode_raw_status_from_code(shell_last_status);
     }
 
-    write_str(STDERR_FILENO, "[mosh] segment raw=");
+    write_str(serial_log, "[mosh] segment raw=");
     if(debug_ptr_readable(raw_segment)) {
-      write_bytes(STDERR_FILENO, raw_segment, str_len(raw_segment));
+      write_bytes(serial_log, raw_segment, str_len(raw_segment));
     } else {
-      write_str(STDERR_FILENO, "<invalid>");
+      write_str(serial_log, "<invalid>");
     }
-    write_str(STDERR_FILENO, "\n");
+    write_str(serial_log, "\n");
     debug_dump_bytes("[mosh] segment raw", raw_segment);
 
+    bool definition = shell_starts_with_keyword(raw_segment,"alias") || shell_starts_with_keyword(raw_segment,"unalias");
+    if(!definition && !expand_aliases(raw_segment,MOSH_MAX_LINE_LENGTH)) {
+      write_str(STDERR_FILENO,"mosh: alias cycle or expansion too long\n");
+      shell_set_status_code(1);
+      return encode_raw_status_from_code(1);
+    }
     char working_segment[MOSH_MAX_FUNCTION_BODY];
-    if(strchr(raw_segment, '$') != NULL) {
-      write_str(STDERR_FILENO, "[mosh] expand ctx=launch_command:segment\n");
+    if(!definition && strchr(raw_segment, '$') != NULL) {
+      write_str(serial_log, "[mosh] expand ctx=launch_command:segment\n");
       char expanded_segment[MOSH_MAX_FUNCTION_BODY];
       if(!shell_expand_variables(raw_segment, expanded_segment, sizeof(expanded_segment))) {
         write_str(STDOUT_FILENO, "mosh: expansion too long\n");
@@ -5633,7 +5717,7 @@ static void shell_loop(void) {
 
 #ifndef MOSH_TEST
 int main(int argc, char** argv, char** envp) {
-  (void)argc;
+  serial_log = open("/dev/ttyS0",O_WRONLY | O_CLOEXEC);
   const uintptr_t MIN_USER_PTR = 0x1000u;
   uintptr_t argv_raw = (uintptr_t)argv;
   uintptr_t envp_raw = (uintptr_t)envp;
@@ -5683,13 +5767,13 @@ int main(int argc, char** argv, char** envp) {
     if(pos < sizeof(buffer)) {
       buffer[pos++] = '\n';
     }
-    (void)write(STDERR_FILENO, buffer, pos);
-    write_str(STDERR_FILENO, "[mosh] argv0: ");
-    write_str(STDERR_FILENO, argv0);
-    write_str(STDERR_FILENO, "\n");
-    write_str(STDERR_FILENO, "[mosh] env0: ");
-    write_str(STDERR_FILENO, env0);
-    write_str(STDERR_FILENO, "\n");
+    (void)write(serial_log, buffer, pos);
+    write_str(serial_log, "[mosh] argv0: ");
+    write_str(serial_log, argv0);
+    write_str(serial_log, "\n");
+    write_str(serial_log, "[mosh] env0: ");
+    write_str(serial_log, env0);
+    write_str(serial_log, "\n");
   }
   env_release_heap_entries();
   process_envp = (envp != NULL) ? envp : fallback_envp;

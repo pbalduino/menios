@@ -212,7 +212,7 @@ int execvp(const char* file, char* const argv[]) {
 
   const char* path = getenv("PATH");
   if(path == NULL || *path == '\0') {
-    path = "/bin:/usr/bin";
+    path = "/bin:/usr/bin:/usr/local/bin:/sbin:/usr/sbin:/usr/local/sbin";
   }
 
   size_t file_len = strlen(file);

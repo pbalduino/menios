@@ -39,6 +39,7 @@
 
 proc_info_p current;
 proc_info_t kernel_process_info;
+unsigned proc_load_q16[3];
 proc_info_p procs[PROC_MAX] = { &kernel_process_info };
 
 int test_stub_acpi_shutdown_calls = 0;

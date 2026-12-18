@@ -9,6 +9,11 @@ digraph storage {
   bootpath [label="/boot (read-only)", fillcolor="#d7eddf"];
   rootpath [label="/ (read/write)", fillcolor="#d7eddf"];
   virtual [label="devfs at /dev\nprocfs at /proc\ntmpfs at /tmp", fillcolor="#d7eddf"];
+  home [label="/root · UID 0 · mode 0700"];
+  policy [label="Multiuser requirement\nOnly UID 0 may read boot files or traverse /root", style="rounded,dashed"];
+  rootpath -> home;
+  home -> policy [style=dashed];
+  bootpath -> policy [style=dashed];
   disk -> {bios esp root};
   esp -> bootpath [label="mount"];
   root -> rootpath [label="mount"];

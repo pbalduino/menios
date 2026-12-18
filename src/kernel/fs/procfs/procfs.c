@@ -14,6 +14,8 @@
 #include <kernel/heap.h>
 #include <kernel/hw.h>
 #include <kernel/pmm.h>
+#include <kernel/proc.h>
+#include <kernel/kernel.h>
 #include <kernel/smp.h>
 #include <kernel/netdev.h>
 #include <kernel/tsc.h>
@@ -48,6 +50,39 @@ static bool procfs_generate_heap_profile(char** out_buffer, size_t* out_size);
 
 static bool procfs_generate_blockcache(char** out_buffer, size_t* out_size);
 
+static bool procfs_load(char** out,size_t* length) {
+  char* text = kmalloc(64);
+  if(!text) { return false; }
+  unsigned values[3];
+  uint64_t flags = interrupts_save_disable();
+  for(unsigned i=0;i<3;++i) { values[i]=(proc_load_q16[i]*100u+32768)/65536; }
+  interrupts_restore(flags);
+  *length=vprintk(text,"%u.%02u %u.%02u %u.%02u\n",values[0]/100,values[0]%100,
+                  values[1]/100,values[1]%100,values[2]/100,values[2]%100);
+  *out=text;
+  return true;
+}
+
+static bool procfs_processes(char** out,size_t* length) {
+  char* text=kmalloc(PROC_MAX*128+1);
+  if(!text) { return false; }
+  size_t used=0;
+  static const char states[]="IRRSSZTXR";
+  uint64_t flags=interrupts_save_disable();
+  for(size_t i=0;i<PROC_MAX;++i) {
+    proc_info_p p=procs[i];
+    if(!p || p->group_leader || p->state==PROC_STATE_TERMINATED) { continue; }
+    size_t pages=0;
+    for(size_t j=0;j<p->user_segment_count;++j) { pages+=p->user_segments[j].pages; }
+    char state=p->state<sizeof(states)-1 ? states[p->state] : '?';
+    used+=vprintk(text+used,"%u %u %c %lu %lu %s\n",p->pid,p->parent ? p->parent->pid : 0,
+                  state,(unsigned long)(p->process_cpu_us/1000000),(unsigned long)pages*4,p->name);
+  }
+  interrupts_restore(flags);
+  *out=text; *length=used;
+  return true;
+}
+
 static const procfs_entry_t procfs_entries[] = {
   { "mounts", vfs_mount_table },
   { "meminfo", procfs_generate_meminfo },
@@ -58,6 +93,8 @@ static const procfs_entry_t procfs_entries[] = {
   { "netdev", procfs_generate_netdev },
   { "blockcache", procfs_generate_blockcache },
   { "hardware", hardware_snapshot },
+  { "loadavg", procfs_load },
+  { "processes", procfs_processes },
 };
 
 static size_t procfs_entry_count(void) {

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Boot the ISO with a disposable AHCI root disk that has no Limine configuration."""
 import argparse
+import qemu_curl_fixture
 import json
 from pathlib import Path
 import re
@@ -11,13 +12,77 @@ from qemu_network_image import network_image
 from qemu_root_image import edit, root_slice
 
 
+def utility_fixture(image, out, native_ld=False):
+    import io
+    import tarfile
+    archive = out / 'sample.tar.gz'
+    with tarfile.open(archive, 'w:gz', format=tarfile.USTAR_FORMAT) as tar:
+        content = b'first\nMiXeD-marker\nlast\n'
+        info = tarfile.TarInfo('bundle/data')
+        info.size = len(content)
+        tar.addfile(info, io.BytesIO(content))
+    edit(image, '/home/sample.tar.gz', str(archive))
+    crontab = out / 'crontab'
+    crontab.write_text('@reboot /bin/echo cron-ok > /home/cron-result\n')
+    edit(image, '/home/fixture.cron', str(crontab))
+    sample = out / 'native.c'
+    sample.write_text('void _start(void) { double n=1.25; long ok=(n*4.0==5.0); '
+                      '__asm__ volatile("syscall" : : "a"(60L), "D"(!ok)); }\n')
+    edit(image, '/home/native.c', str(sample))
+    linked = ''
+    if native_ld:
+        sample.write_text('#include <stdio.h>\n#include <signal.h>\n#include <unistd.h>\n'
+                          'static void handler(int sig) { if(sig==SIGSEGV) write(1, \"native-link-ok\\n\", 15); _exit(0); }\n'
+                          'int main(void) { struct sigaction a={0}; a.sa_handler=handler; '
+                          'if(sigaction(SIGSEGV,&a,0)) return 1; '
+                          'kill(getpid(),SIGSEGV); return 1; }\n')
+        edit(image, '/home/hello.c', str(sample))
+        linked = ('/usr/bin/tcc /home/hello.c -o /home/hello\n'
+                  '/home/hello > /tmp/link-test\n'
+                  '/bin/shell_check file /tmp/link-test native-link-ok && /bin/echo NATIVE_LINK_OK > /dev/ttyS0\n')
+    return linked + (
+        '/usr/bin/tcc -nostdlib -static /home/native.c -o /home/native\n'
+        '/home/native && /bin/echo UTIL_TCC > /dev/ttyS0\n'
+        'cd /home\n'
+        '/bin/gunzip /home/sample.tar.gz | /bin/tar -x\n'
+        'alias match="/usr/bin/grep -in"\n'
+        'match mixed /home/bundle/data | /usr/bin/xargs -n 1 /bin/echo > /tmp/matched\n'
+        '/bin/shell_check file /tmp/matched 2:MiXeD-marker && /bin/echo UTIL_MATCH > /dev/ttyS0\n'
+        '/bin/gzip -dc /home/sample.tar.gz | /bin/tar -t > /tmp/archive-list\n'
+        '/bin/shell_check file /tmp/archive-list bundle/data && /bin/echo UTIL_TAR > /dev/ttyS0\n'
+        '/bin/motd > /tmp/greeting\n'
+        '/usr/bin/grep -- meniOS /tmp/greeting && /bin/echo UTIL_MOTD > /dev/ttyS0\n'
+        '/bin/touch /.hushlogin\n'
+        '/bin/motd > /tmp/hushed\n'
+        '/bin/shell_check empty /tmp/hushed && /bin/echo UTIL_HUSH > /dev/ttyS0\n'
+        '/bin/true 2> /tmp/debug-test\n'
+        '/bin/shell_check empty /tmp/debug-test && /bin/echo UTIL_STDERR > /dev/ttyS0\n'
+        '/bin/shell_check root-mode && /bin/echo UTIL_ROOT > /dev/ttyS0\n'
+        '/bin/shell_check stdio && /bin/echo UTIL_STDIO > /dev/ttyS0\n'
+        '/bin/ps -f | /usr/bin/grep mosh > /tmp/ps\n'
+        '/bin/shell_check contains /tmp/ps mosh && /bin/echo UTIL_PS > /dev/ttyS0\n'
+        '/bin/uptime > /tmp/uptime\n'
+        '/bin/shell_check contains /tmp/uptime average && /bin/echo UTIL_UPTIME > /dev/ttyS0\n'
+        '/bin/shell_check timezone && /bin/echo UTIL_ZONE > /dev/ttyS0\n'
+        '/bin/crontab /home/fixture.cron && /usr/sbin/crond --once\n'
+        '/bin/shell_check file /home/cron-result cron-ok && /bin/echo UTIL_CRON > /dev/ttyS0\n'
+        'unalias match\n'
+        'cd /\n'
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', type=Path, default=Path('menios.hdd'))
     parser.add_argument('--iso', type=Path, default=Path('menios.iso'))
     parser.add_argument('--timeout', type=float, default=90)
     parser.add_argument('--hardware', action='store_true', help='also validate lsh with supported and unclaimed PCI NICs')
+    parser.add_argument('--utilities', action='store_true', help='check archives, Mosh aliases and text utilities on ext2')
+    parser.add_argument('--native-ld', action='store_true', help='also exercise an image built with guest GNU ld')
+    parser.add_argument('--http', action='store_true', help='validate native curl against a local HTTP fixture')
     args = parser.parse_args()
+    if args.native_ld and not args.utilities:
+        parser.error('--native-ld requires --utilities')
     out = Path(tempfile.mkdtemp(prefix='menios-iso-')).resolve()
     print(f'Artifacts: {out}', flush=True)
     image = network_image(args.image, out)
@@ -28,6 +93,11 @@ def main():
     if args.hardware:
         report = ('/bin/lsh | /bin/less > /tmp/lsh.txt\n'
                   '/bin/shell_check hardware /tmp/lsh.txt && /bin/echo LSH_OK > /dev/ttyS0\n')
+    if args.http:
+        servers, commands, cases = qemu_curl_fixture.start(image, out)
+        report += commands
+    if args.utilities:
+        report += utility_fixture(image,out,args.native_ld)
     startup.write_text(report + '/bin/echo ISO_BOOT_OK > /dev/ttyS0\n')
     edit(image, '/home/.moshrc', str(startup))
     serial = out / 'serial.log'
@@ -38,6 +108,8 @@ def main():
                '-device', 'ide-hd,drive=hd0,bus=ahci.0',
                '-drive', f'file={args.iso.resolve()},format=raw,media=cdrom,readonly=on,if=none,id=cd0',
                '-device', 'ide-cd,drive=cd0,bus=ahci.1,bootindex=1', '-boot', 'strict=on']
+    if args.http and not args.hardware:
+        command.extend(['-netdev', 'user,id=intel', '-device', 'e1000,netdev=intel,addr=05.0'])
     if args.hardware:
         command.extend(['-netdev', 'user,id=intel', '-device', 'e1000,netdev=intel,addr=05.0',
                         '-netdev', 'user,id=realtek', '-device', 'rtl8139,netdev=realtek,addr=06.0'])
@@ -54,9 +126,18 @@ def main():
                     root_type = 'ext2' if root_slice(image) else 'FAT32'
                     assert f'init: mounted {root_type} root' in text
                     assert '[mosh] main entry' in text
+                    if args.http:
+                        qemu_curl_fixture.verify(image, out, text, cases)
+                        print('PASS native curl HTTP/1.1 transfers and error statuses')
                     if args.hardware:
                         assert '\nLSH_OK\n' in text, 'guest lsh inventory check failed'
                         print('PASS lsh PCI/ACPI inventory, SATA disk and unclaimed Ethernet card')
+                    if args.utilities:
+                        for marker in ('UTIL_MATCH','UTIL_TAR','UTIL_MOTD','UTIL_HUSH','UTIL_STDERR','UTIL_ROOT','UTIL_STDIO','UTIL_TCC','UTIL_PS','UTIL_UPTIME','UTIL_ZONE','UTIL_CRON'):
+                            assert f'\n{marker}\n' in text, f'missing {marker}; see {serial}'
+                        if args.native_ld:
+                            assert '\nNATIVE_LINK_OK\n' in text, 'native GNU ld check failed'
+                        print('PASS archives, aliases, grep/xargs pipeline, motd and stderr isolation')
                     print('PASS ISO configuration/kernel, AHCI root mount, Mosh and external command', flush=True)
                     return
                 if process.poll() is not None:
@@ -64,6 +145,10 @@ def main():
                 time.sleep(.1)
             raise TimeoutError('ISO did not reach the shell; inspect ISO boot configuration and serial.log')
         finally:
+            if args.http:
+                for server in servers:
+                    server.shutdown()
+                    server.server_close()
             process.terminate()
             try:
                 process.wait(timeout=5)

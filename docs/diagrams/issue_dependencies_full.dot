@@ -185,7 +185,7 @@ digraph Issues {
     issue187 [label="#187  closed\nImplement /bin/ps and /bin/kill\nutilities", fillcolor="#d7eddf"];
     issue188 [label="#188  closed\nImplement /bin/env utility", fillcolor="#d7eddf"];
     issue189 [label="#189  closed\nFAT32 write support", fillcolor="#d7eddf"];
-    issue190 [label="#190  open\nPort TCC to meniOS", fillcolor="#fff0c5"];
+    issue190 [label="#190  closed\nPort TCC to meniOS", fillcolor="#d7eddf"];
     issue191 [label="#191  closed\nNative binutils", fillcolor="#d7eddf"];
     issue192 [label="#192  closed\nImplement crt0 runtime startup\ncode for userland", fillcolor="#d7eddf"];
     issue193 [label="#193  closed\nBuild minimal userland libc", fillcolor="#d7eddf"];
@@ -220,7 +220,7 @@ digraph Issues {
     issue222 [label="#222  closed\nMosh: show the current directory\nin the prompt", fillcolor="#d7eddf"];
     issue223 [label="#223  open\nResearch: Userland driver\ninfrastructure and migration path", fillcolor="#fff0c5"];
     issue224 [label="#224  closed\nImplement unset built-in command\nfor mosh shell", fillcolor="#d7eddf"];
-    issue225 [label="#225  open\nImplement cron job scheduling\nsystem", fillcolor="#fff0c5"];
+    issue225 [label="#225  open\nCron runs for root; per-user execution pending", fillcolor="#fff0c5"];
     issue226 [label="#226  closed\nImplement RTC and time management\nsyscalls", fillcolor="#d7eddf"];
     issue227 [label="#227  closed\nImplement ext2 filesystem support", fillcolor="#d7eddf"];
     issue228 [label="#228  closed\nMount FAT32 boot drive as /boot\nand ext2 as root /", fillcolor="#d7eddf"];
@@ -229,8 +229,8 @@ digraph Issues {
     issue231 [label="#231  closed\nImplement mount and umount\nsyscalls", fillcolor="#d7eddf"];
     issue232 [label="#232  closed\nImplement chmod and chown syscalls\nfor file permissions", fillcolor="#d7eddf"];
     issue233 [label="#233  closed\nbug:\ntest_while_loops_until_counter_limit\ncauses infinite loop", fillcolor="#d7eddf"];
-    issue234 [label="#234  open\nPort grep utility to meniOS", fillcolor="#fff0c5"];
-    issue235 [label="#235  open\nPort xargs utility to meniOS", fillcolor="#fff0c5"];
+    issue234 [label="#234  closed\nPort grep utility to meniOS", fillcolor="#d7eddf"];
+    issue235 [label="#235  closed\nPort xargs utility to meniOS", fillcolor="#d7eddf"];
     issue236 [label="#236  closed\nbug: Delete key not working in\nmosh shell", fillcolor="#d7eddf"];
     issue237 [label="#237  closed\nCreate end-to-end shell validation\nscript for meniOS", fillcolor="#d7eddf"];
     issue238 [label="#238  closed\nAdd rand() and time() support to\nmeniOS libc", fillcolor="#d7eddf"];
@@ -276,7 +276,7 @@ digraph Issues {
     issue279 [label="#279  closed\nImplement dynamic IRQ handler\nregistration/unregistration API", fillcolor="#d7eddf"];
     issue280 [label="#280  closed\nImplement PCI configuration space\naccess API", fillcolor="#d7eddf"];
     issue281 [label="#281  closed\nImplement I/O port resource\nmanagement system", fillcolor="#d7eddf"];
-    issue283 [label="#283  open\nImproved ps command to match Linux\nbehavior", fillcolor="#fff0c5"];
+    issue283 [label="#283  closed\nImproved ps command to match Linux\nbehavior", fillcolor="#d7eddf"];
     issue284 [label="#284  closed\nImplement RTC (Real-Time Clock)\nhardware driver", fillcolor="#d7eddf"];
     issue285 [label="#285  closed\nImplement kernel timekeeper and\nsystem time management", fillcolor="#d7eddf"];
     issue286 [label="#286  closed\nImplement clock_gettime(),\nclock_settime(), and\nclock_getres() syscalls", fillcolor="#d7eddf"];
@@ -292,7 +292,7 @@ digraph Issues {
     issue296 [label="#296  closed\nRefactor FAT32 to use block cache\n(bread/bwrite)", fillcolor="#d7eddf"];
     issue297 [label="#297  closed\nVFS streaming read/write\noperations (replace slurp-and-\nflush)", fillcolor="#d7eddf"];
     issue298 [label="#298  closed\nRead-ahead and write-behind\noptimization", fillcolor="#d7eddf"];
-    issue299 [label="#299  open\nTimezone support using IANA tz\ndatabase", fillcolor="#fff0c5"];
+    issue299 [label="#299  closed\nTimezone support using IANA tz\ndatabase", fillcolor="#d7eddf"];
     issue300 [label="#300  closed\nWire up meniOS port layer\n(doomgeneric_menios.c)", fillcolor="#d7eddf"];
     issue301 [label="#301  closed\nExpose pixel-addressable\nframebuffer (/dev/fb0)", fillcolor="#d7eddf"];
     issue302 [label="#302  closed\nDeliver real key events (scan\ncodes, key up/down)", fillcolor="#d7eddf"];
@@ -306,9 +306,9 @@ digraph Issues {
     issue310 [label="#310  closed\nMath library (fabs and clean up\nmath.h)", fillcolor="#d7eddf"];
     issue311 [label="#311  closed\nDoom meniOS-specific build system\n(Makefile.menios)", fillcolor="#d7eddf"];
     issue312 [label="#312  closed\nIntegrate Doom into meniOS build\nand packaging", fillcolor="#d7eddf"];
-    issue313 [label="#313  open\nOrganize filesystem hierarchy\nfollowing Unix FHS conventions", fillcolor="#fff0c5"];
+    issue313 [label="#313  closed\nOrganize filesystem hierarchy\nfollowing Unix FHS conventions", fillcolor="#d7eddf"];
     issue314 [label="#314  closed\nShell startup script support\n(.moshrc)", fillcolor="#d7eddf"];
-    issue315 [label="#315  open\nMessage of the Day (motd) support", fillcolor="#fff0c5"];
+    issue315 [label="#315  closed\nMessage of the Day (motd) support", fillcolor="#d7eddf"];
     issue316 [label="#316  closed\nImplement touch command for file\ncreation and timestamp updates", fillcolor="#d7eddf"];
     issue317 [label="#317  closed\nImplement utime() syscall for file\ntimestamp modification", fillcolor="#d7eddf"];
     issue318 [label="#318  open\nImplement uname command for system\ninformation", fillcolor="#fff0c5"];
@@ -333,7 +333,7 @@ digraph Issues {
     issue337 [label="#337  closed\nlibc signal handling", fillcolor="#d7eddf"];
     issue338 [label="#338  closed\nFloating-point parsing and math\nhelpers", fillcolor="#d7eddf"];
     issue339 [label="#339  closed\nImplement thread-safe libc with\nproper locking", fillcolor="#d7eddf"];
-    issue340 [label="#340  open\nImplement extended stdio functions\n(popen, tmpfile, setvbuf)", fillcolor="#fff0c5"];
+    issue340 [label="#340  closed\nImplement extended stdio functions\n(popen, tmpfile, setvbuf)", fillcolor="#d7eddf"];
     issue341 [label="#341  closed\nSocket API tracker (duplicate of\n#71)", fillcolor="#d7eddf"];
     issue342 [label="#342  closed\nImplement locale and\ninternationalization support", fillcolor="#d7eddf"];
     issue343 [label="#343  open\nImplement wide-character and\nmultibyte string support", fillcolor="#fff0c5"];
@@ -355,7 +355,7 @@ digraph Issues {
     issue360 [label="#360  open\nExtract assets download and\nbundling to mk/assets/doom.mk", fillcolor="#fff0c5"];
     issue361 [label="#361  open\nExtract external toolchain build\nto mk/external/binutils.mk", fillcolor="#fff0c5"];
     issue362 [label="#362  open\nCreate optional\nmk/helpers/macros.mk for reusable\nrecipes", fillcolor="#fff0c5"];
-    issue363 [label="#363  open\nSeparate debug messages from\nstderr using serial port file\ndescriptor", fillcolor="#fff0c5"];
+    issue363 [label="#363  closed\nSeparate debug messages from\nstderr using serial port file\ndescriptor", fillcolor="#d7eddf"];
     issue364 [label="#364  closed\nImplement stubbed libc functions", fillcolor="#d7eddf"];
     issue365 [label="#365  closed\nImplement chmod/fchmod syscalls\nfor file permission modification", fillcolor="#d7eddf"];
     issue366 [label="#366  closed\nAdd .stat support to pseudo-\nfilesystems (tmpfs, procfs, devfs,\npipes)", fillcolor="#d7eddf"];
@@ -367,7 +367,7 @@ digraph Issues {
     issue372 [label="#372  closed\nImplement shutdown command for\nACPI power-off", fillcolor="#d7eddf"];
     issue373 [label="#373  closed\nImplement realpath command for\npath canonicalization", fillcolor="#d7eddf"];
     issue374 [label="#374  closed\nImplement head command - display\nfirst lines of files", fillcolor="#d7eddf"];
-    issue375 [label="#375  open\nImplement uptime command - display\nsystem uptime and load averages", fillcolor="#fff0c5"];
+    issue375 [label="#375  closed\nImplement uptime command - display\nsystem uptime and load averages", fillcolor="#d7eddf"];
     issue376 [label="#376  closed\nprintf: Support dynamic field\nwidth and precision specifiers (*)", fillcolor="#d7eddf"];
     issue382 [label="#382  open\nPCI audio driver (AC'97 or Intel\nHDA)", fillcolor="#fff0c5"];
     issue383 [label="#383  open\nKernel audio core (PCM buffer\nmanager and mixer)", fillcolor="#fff0c5"];
@@ -431,9 +431,9 @@ digraph Issues {
     issue452 [label="#452  closed\nRetain dirty cache victims when\neviction writeback fails", fillcolor="#d7eddf"];
     issue453 [label="#453  closed\nMake ACPI workqueue submission and\nworker wakeup safe in IRQ context", fillcolor="#d7eddf"];
     issue454 [label="#454  closed\nInclude the missing Terminus font\nlicense", fillcolor="#d7eddf"];
-    issue455 [label="#455  open\nAdd alias and unalias built-ins to\nMosh", fillcolor="#fff0c5"];
+    issue455 [label="#455  closed\nAdd alias and unalias built-ins to\nMosh", fillcolor="#d7eddf"];
     issue456 [label="#456  closed\nInclude limine.conf in the\ngenerated boot ISO", fillcolor="#d7eddf"];
-    issue457 [label="#457  open\nPort curl and libcurl with an\ninitial HTTP/1.1 userspace build", fillcolor="#fff0c5"];
+    issue457 [label="#457  open\nIPv4 HTTP delivered; extended validation pending", fillcolor="#fff0c5"];
     issue458 [label="#458  closed\nAdd select() compatibility over\ndescriptor readiness", fillcolor="#d7eddf"];
     issue459 [label="#459  closed\nAdd pselect() and ppoll() with\natomic signal-mask waits", fillcolor="#d7eddf"];
     issue460 [label="#460  closed\nAdd targeted readiness\nsubscriptions for descriptor\nwaiters", fillcolor="#d7eddf"];
@@ -443,7 +443,7 @@ digraph Issues {
     issue464 [label="#464  closed\nRefresh documentation after SMP\nintegration and clarify kernel\npriorities", fillcolor="#d7eddf"];
     issue465 [label="#465  closed\nSecurity audit: ring-0 escalation\nvia sigreturn, kernel R/W via\nread/write, framebuffer frames\nfreed to PMM", fillcolor="#d7eddf"];
     issue466 [label="#466  open\nPort SQLite to meniOS userland", fillcolor="#fff0c5"];
-    issue467 [label="#467  open\nAdd tar and gzip archive support\nto userland", fillcolor="#fff0c5"];
+    issue467 [label="#467  closed\nAdd tar and gzip archive support\nto userland", fillcolor="#d7eddf"];
     issue468 [label="#468  closed\nImplement symlink() and readlink()\nwith symlink-aware path resolution", fillcolor="#d7eddf"];
     issue469 [label="#469  closed\nKeep open ext2 inodes alive after\nunlink and recover orphaned files", fillcolor="#d7eddf"];
     issue470 [label="#470  closed\nImplement fsync() and propagate\ndelayed filesystem writeback errors", fillcolor="#d7eddf"];
@@ -945,7 +945,7 @@ digraph Issues {
     issue439 -> issue73 [style=dashed, color="#3b76a0"];
     issue440 -> issue73 [style=dashed, color="#3b76a0"];
     issue441 -> issue73 [style=dashed, color="#3b76a0"];
-    issue441 -> issue299;
+    issue441 -> issue299 [style=dashed, label="online update"];
     issue442 -> issue73 [style=dashed, color="#3b76a0"];
     issue444 -> issue73 [style=dashed, color="#3b76a0"];
     issue447 -> issue446 [style=dashed, color="#3b76a0"];

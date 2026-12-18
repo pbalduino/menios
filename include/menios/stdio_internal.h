@@ -14,6 +14,8 @@ struct _IO_FILE {
   off_t         offset;
   int           error_number;
   int           last_op;
+  int           buffering;
+  pid_t         child;
   void*         lock_owner;
   unsigned      lock_depth;
 };

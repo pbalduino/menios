@@ -1,0 +1,34 @@
+--- a/tcc.h
++++ b/tcc.h
+@@ -42,7 +42,9 @@
+ # endif
+ /* XXX: need to define this to use them in non ISOC99 context */
+ extern float strtof (const char *__nptr, char **__endptr);
++#ifndef strtold
+ extern long double strtold (const char *__nptr, char **__endptr);
++#endif
+ #endif
+ 
+ #ifdef _WIN32
+@@ -150,7 +152,7 @@
+ #endif
+ 
+ /* only native compiler supports -run */
+-#if defined _WIN32 == defined TCC_TARGET_PE
++#if !defined(__menios__) && (defined _WIN32 == defined TCC_TARGET_PE)
+ # if (defined __i386__ || defined _X86_) && defined TCC_TARGET_I386
+ #  define TCC_IS_NATIVE
+ # elif (defined __x86_64__ || defined _AMD64_) && defined TCC_TARGET_X86_64
+--- a/tccasm.c
++++ b/tccasm.c
+@@ -1118,6 +1118,10 @@
+                 if (!(vtop->type.t & VT_ARRAY))
+                     test_lvalue();
+             } else {
++                /* Inline assembly needs a value register for a pending comparison. */
++                int kind = vtop->r & VT_VALMASK;
++                if (kind == VT_CMP || kind == VT_JMP || kind == VT_JMPI)
++                    gv(RC_INT);
+                 /* we want to avoid LLOCAL case, except when the 'm'
+                    constraint is used. Note that it may come from
+                    register storage, so we need to convert (reg)

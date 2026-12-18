@@ -62,7 +62,7 @@ int main(void) {
   check(2, ordered, enumeration, ".");
   enumeration = "";
   check(1, normal, "", ".");
-  assert(print_entries("a\n", 2, false) == 0);
+  assert(print_entries("a\n", 2, false, NULL) == 0);
   char absolute[256], expected[260];
   snprintf(absolute,sizeof(absolute),"%s/hello.s",tmp);
   snprintf(expected,sizeof(expected),"%s\n",absolute);
@@ -81,7 +81,7 @@ int main(void) {
   assert(unlink("dangling") == 0 && unlink("linked-dir") == 0 && unlink("hello.s") == 0);
   assert(rmdir("dir") == 0 && chdir(cwd) == 0 && rmdir(tmp) == 0);
   write_mode = 2;
-  assert(print_entries("a\n", 2, false) == -1);
+  assert(print_entries("a\n", 2, false, NULL) == -1);
   puts("ls: ordering, paths, suffixes, empty listings and short writes passed");
   return 0;
 }

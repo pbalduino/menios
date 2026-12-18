@@ -128,7 +128,29 @@ static uint64_t scheduling_irq_us;
 struct timer_wait_trace timer_wait_trace;
 #endif
 
+unsigned proc_load_q16[3];
+static uint64_t next_load_sample = 5000000000ull;
+
+static void sample_load(void) {
+  uint64_t now = ns_from_boot();
+  if(now < next_load_sample) { return; }
+  unsigned runnable = 0;
+  for(size_t i = 1; i < PROC_MAX; ++i) {
+    proc_info_p p = procs[i];
+    if(p && (p->state == PROC_STATE_READY || p->state == PROC_STATE_RUNNING ||
+             p->state == PROC_STATE_BSP_SERVICE)) { ++runnable; }
+  }
+  // Five-second exponential decay for one, five and fifteen minutes, in Q16.
+  static const unsigned decay[] = {60296,64453,65173};
+  for(unsigned i=0;i<3;++i) {
+    proc_load_q16[i] = ((uint64_t)proc_load_q16[i]*decay[i]+32768)/65536 +
+                       runnable*(65536-decay[i]);
+  }
+  next_load_sample = now + 5000000000ull;
+}
+
 static void scheduler_timer_callback(void* arg) {
+  sample_load();
 #ifdef MENIOS_TIMER_SELFTEST
   scheduling_irq_us = timer_irq_entry_us;
 #endif

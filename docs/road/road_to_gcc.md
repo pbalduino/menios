@@ -83,11 +83,11 @@ Running compilers natively on meniOS.
 
 | Component | Issue | Status | Complexity | Priority |
 | --- | --- | --- | --- | --- |
-| TCC Port | #190 | 🚀 READY | Medium | Nice to have |
+| TCC Port | #190 | Native x86-64 ELF verified | Medium | Nice to have |
 | binutils Port | #191 | 🚀 READY | High | Nice to have |
 | GCC Port | - | ⛳ TODO | Very High | Future |
 
-The project vendors [Tiny C Compiler (TCC) 0.9.24](https://bellard.org/tcc/) under `vendor/tcc-0.9.24/`; those sources will be the starting point for issue #190.
+The image ships TCC 0.9.27 for x86-64. See the [native compiler workflow](../userspace/native_tools.md).
 
 GNU [binutils 2.45](https://www.gnu.org/software/binutils/) has also been staged under `vendor/binutils-2.45/`. The upstream tree keeps each major component in its own directory (`binutils/` for user-facing tools, `bfd/` for the Binary File Descriptor library, `opcodes/` for disassembler tables, and `ld/` for the linker). Building it requires the usual GNU autotools flow (POSIX shell, `make`, a cross compiler targeting `x86_64-menios`—for now either `x86_64-elf-gcc` or `clang` with `-target x86_64-unknown-elf` paired with `lld`). For meniOS we plan to configure with options such as `--disable-nls`, `--disable-gdb`, `--disable-gprof`, `--disable-libdecnumber`, and `--disable-gold` to avoid pulling in unsupported libc features.
 
@@ -329,7 +329,7 @@ The GCC milestone on GitHub now tracks 9 issues:
   - #195 (build system) ✅
   - #29 (cross-compiler integration) ✅
 - **In Progress**:
-  - #190 (TCC port) - READY TO START, all dependencies met!
+  - #190 (TCC port) - native compilation and linking verified in QEMU.
   - #191 (binutils port) - READY TO START, all dependencies met!
 
 See [MILESTONES.md](../MILESTONES.md) for detailed milestone tracking across all three major goals (Mosh, GCC, Doom).
@@ -339,4 +339,4 @@ See [MILESTONES.md](../MILESTONES.md) for detailed milestone tracking across all
 **Last Updated**: 2025-10-20
 **Status**: 🚀 **Phase 4 Ready - 7/9 issues complete (77.8%)**
 **Current Release**: v0.1.666 "DOOM READY" includes complete cross-compiler toolchain and comprehensive libc
-**Ready to Start**: TCC (#190) and binutils (#191) - all dependencies complete!
+TCC uses the optional native GNU linker for programs that link the SDK libc.

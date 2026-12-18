@@ -1,11 +1,11 @@
 digraph Issues {
-    graph [label="Native compiler prerequisites | 2026-12-16", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
+    graph [label="Native compiler prerequisites | 2026-12-17", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
     node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, color="#475569"];
     edge [color="#475569", arrowsize=0.65];
     rankdir=LR;
     issue29 [label="#29  closed\nCreate cross-compiler toolchain\nfor userland", fillcolor="#d7eddf"];
     issue189 [label="#189  closed\nFAT32 write support", fillcolor="#d7eddf"];
-    issue190 [label="#190  open\nPort TCC to meniOS", fillcolor="#fff0c5"];
+    issue190 [label="#190  closed\nPort TCC to meniOS", fillcolor="#d7eddf"];
     issue191 [label="#191  closed\nNative binutils", fillcolor="#d7eddf"];
     issue193 [label="#193  closed\nBuild minimal userland libc", fillcolor="#d7eddf"];
     issue211 [label="#211  closed\nExpose signal syscalls and\nuserspace API", fillcolor="#d7eddf"];

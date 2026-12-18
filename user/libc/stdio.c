@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/errno.h>
 #include <unistd.h>
+#include <sys/wait.h>
 #include <fcntl.h>
 #include <menios/syscall.h>
 #include <menios/syscall_user.h>
@@ -437,6 +438,8 @@ FILE* fopen(const char* filename, const char* mode) {
 
   stream->lock_owner = NULL;
   stream->lock_depth = 0;
+  stream->buffering = _IOFBF;
+  stream->child = 0;
   stream->fd = fd;
   stream->flags = file_flags | FILE_FLAG_OWN_BUFFER;
   stream->buffer = buffer;
@@ -485,6 +488,8 @@ FILE* fdopen(int fd, const char* mode) {
 
   stream->lock_owner = NULL;
   stream->lock_depth = 0;
+  stream->buffering = _IOFBF;
+  stream->child = 0;
   stream->fd = fd;
   stream->flags = file_flags | FILE_FLAG_OWN_BUFFER;
   stream->buffer = buffer;
@@ -740,7 +745,94 @@ size_t fwrite(const void* ptr, size_t size, size_t nmemb, FILE* stream) {
     bytes_written += to_copy;
   }
 
+  if(stream->buffering==_IOLBF && memchr(in,'\n',bytes_written) && stream_flush_write(stream)<0) { return 0; }
   return bytes_written / size;
+}
+
+int setvbuf(FILE* stream,char* buffer,int mode,size_t size) {
+  STREAM_GUARD(stream);
+  if(!stream || stream->last_op != FILE_LAST_OP_NONE || mode < _IOFBF || mode > _IONBF) {
+    errno=EINVAL; return -1;
+  }
+  if(mode == _IONBF) { size=1; buffer=NULL; }
+  if(!size) { size=BUFSIZ; }
+  bool own=!buffer;
+  if(own && !(buffer=malloc(size))) { errno=ENOMEM; return -1; }
+  if(stream->flags & FILE_FLAG_OWN_BUFFER) { free(stream->buffer); }
+  stream->flags &= ~FILE_FLAG_OWN_BUFFER;
+  if(own) { stream->flags |= FILE_FLAG_OWN_BUFFER; }
+  stream->buffer=(unsigned char*)buffer;
+  stream->buffer_size=size;
+  stream->buffering=mode;
+  stream_reset_buffer(stream);
+  return 0;
+}
+
+void setbuffer(FILE* f,char* buf,size_t size) { (void)setvbuf(f,buf,buf ? _IOFBF : _IONBF,size); }
+void setbuf(FILE* f,char* buf) { setbuffer(f,buf,BUFSIZ); }
+
+int vdprintf(int fd,const char* format,va_list args) {
+  va_list measure;
+  va_copy(measure,args);
+  int length=vsnprintf(NULL,0,format,measure);
+  va_end(measure);
+  if(length<0) { return -1; }
+  char* data=malloc((size_t)length+1);
+  if(!data) { errno=ENOMEM; return -1; }
+  vsnprintf(data,(size_t)length+1,format,args);
+  int done=0;
+  while(done<length) {
+    ssize_t n=write(fd,data+done,(size_t)(length-done));
+    if(n<0 && errno==EINTR) { continue; }
+    if(n<=0) { if(!n) { errno=EIO; } length=-1; break; }
+    done+=(int)n;
+  }
+  free(data);
+  return length;
+}
+
+int dprintf(int fd,const char* fmt,...) {
+  va_list args;
+  va_start(args,fmt);
+  int rc=vdprintf(fd,fmt,args);
+  va_end(args);
+  return rc;
+}
+
+FILE* popen(const char* command,const char* mode) {
+  if(!command || !mode || (strcmp(mode,"r") && strcmp(mode,"w"))) { errno=EINVAL; return NULL; }
+  int fds[2];
+  if(pipe(fds)) { return NULL; }
+  bool reading=mode[0]=='r';
+  int parent=fds[!reading], child=fds[reading];
+  if(fcntl(parent,F_SETFD,FD_CLOEXEC)<0) { close(parent); close(child); return NULL; }
+  FILE* stream=fdopen(parent,mode);
+  if(!stream) { close(parent); close(child); return NULL; }
+  pid_t pid=fork();
+  if(pid==0) {
+    close(parent);
+    int target=reading ? STDOUT_FILENO : STDIN_FILENO;
+    if(dup2(child,target)<0) { _exit(127); }
+    if(child!=target) { close(child); }
+    char* args[]={"mosh","-c",(char*)command,NULL};
+    execv("/bin/mosh",args);
+    _exit(127);
+  }
+  close(child);
+  if(pid<0) { int err=errno; fclose(stream); errno=err; return NULL; }
+  stream->child=pid;
+  return stream;
+}
+
+int pclose(FILE* stream) {
+  if(!stream || !stream->child) { errno=EINVAL; return -1; }
+  pid_t pid=stream->child;
+  int error=fclose(stream) ? errno : 0;
+  int status;
+  pid_t rc;
+  do { rc=waitpid(pid,&status,0); } while(rc<0 && errno==EINTR);
+  if(error) { errno=error; return -1; }
+  return rc==pid ? status : -1;
 }
 
 int feof(FILE* stream) {
@@ -1335,6 +1427,36 @@ int fgetc(FILE* stream) {
   }
 
   return (int)byte;
+}
+
+ssize_t getdelim(char** line, size_t* capacity, int delimiter, FILE* stream) {
+  if(!line || !capacity || !stream) { errno = EINVAL; return -1; }
+  STREAM_GUARD(stream);
+  size_t used = 0;
+  for(;;) {
+    if(!*line || used + 1 >= *capacity) {
+      size_t old = *line ? *capacity : 0;
+      if(old > LONG_MAX / 2) { stream_mark_error(stream,EOVERFLOW); return -1; }
+      size_t size = old > 64 ? old * 2 : 128;
+      char* data = realloc(*line,size);
+      if(!data) { stream_mark_error(stream,ENOMEM); return -1; }
+      *line = data;
+      *capacity = size;
+    }
+    int ch = fgetc(stream);
+    if(ch == EOF) {
+      if(!used || ferror(stream)) { return -1; }
+      break;
+    }
+    (*line)[used++] = (char)ch;
+    if(ch == (unsigned char)delimiter) { break; }
+  }
+  (*line)[used] = 0;
+  return (ssize_t)used;
+}
+
+ssize_t getline(char** line, size_t* capacity, FILE* stream) {
+  return getdelim(line,capacity,'\n',stream);
 }
 
 int fputc(int ch, FILE* stream) {

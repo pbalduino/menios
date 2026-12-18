@@ -20,12 +20,13 @@
 #define O_WRONLY 0x0001
 #define O_RDWR   0x0002
 
-static char env_path[256] = "PATH=/bin:/usr/bin";
+static char env_path[256] = "PATH=/bin:/usr/bin:/usr/local/bin:/sbin:/usr/sbin:/usr/local/sbin";
 static char env_home[256] = "HOME=/";
 static char env_pwd[256] = "PWD=/";
 static char* shell_envp[] = { env_path, env_home, env_pwd, NULL };
 
 static char tty_path_console[] = "/dev/tty0";
+static int serial_log = -1;
 static char tty_path_serial[] = "/dev/ttyS0";
 
 #ifdef RUN_MALLOC_STRESS
@@ -60,7 +61,7 @@ static void write_str(int fd, const char* text) {
 }
 
 static void write_log(const char* text) {
-  write_str(STDERR_FILENO, text);
+  if(serial_log >= 0) { write_str(serial_log, text); }
 }
 
 static void write_log_num(const char* prefix, long value) {
@@ -124,23 +125,7 @@ static void bind_stdio(void) {
   }
   write_log("[init] tty0 dup complete\n");
 
-  long serial_fd = __menios_syscall3(SYS_OPEN, (long)tty_path_serial, O_WRONLY, 0);
-  if(serial_fd >= 0) {
-    write_log("[init] opened /dev/ttyS0\n");
-    long rc = __menios_syscall2(SYS_DUP2, serial_fd, STDERR_FILENO);
-    if(rc < 0) {
-      write_str(STDERR_FILENO, "[init] dup2 serial failed\n");
-      write_log_num("[init] dup2 serial rc=", rc);
-    }
-    write_str(STDERR_FILENO, "[init] stderr -> /dev/ttyS0\n");
-    write_log("[init] stderr duplicated to serial\n");
-    if(serial_fd > STDERR_FILENO) {
-      __menios_syscall1(SYS_CLOSE, serial_fd);
-    }
-  } else {
-    write_str(STDERR_FILENO, "[init] failed to open /dev/ttyS0\n");
-    write_log_num("[init] serial open rc=", serial_fd);
-  }
+  serial_log = __menios_syscall3(SYS_OPEN, (long)tty_path_serial, O_WRONLY | 0x2000 /* O_CLOEXEC */, 0);
   write_log("[init] bind_stdio finished\n");
 }
 
@@ -168,7 +153,6 @@ static void run_shell(void) {
   char* fallback_argv[] = { fallback_path, NULL };
 
   write_log("[init] entering run_shell\n");
-  write_str(STDERR_FILENO, "[init] entering run_shell\n");
   write_str(STDOUT_FILENO, "[init] launching mosh\n");
   write_log("[init] launching mosh\n");
   long rc = exec_program(mosh_path, mosh_argv);
@@ -200,7 +184,7 @@ static void supervise_network(long* pid, unsigned* retry_ticks, unsigned* attemp
   (*attempts)++;
   long child=__menios_syscall0(SYS_FORK);
   if(child==0) {
-    __menios_syscall2(SYS_DUP2,STDERR_FILENO,STDOUT_FILENO);
+    if(serial_log >= 0) { __menios_syscall2(SYS_DUP2,serial_log,STDOUT_FILENO); }
     static char path[]="/bin/netctl", network[]="network", serve[]="serve";
     char* argv[]={path,network,serve,NULL};
     long rc=exec_program(path,argv);
@@ -246,10 +230,8 @@ void _start(void) {
     long pid = __menios_syscall0(SYS_FORK);
     write_log_num("[init] fork rc=", pid);
     if(pid == 0) {
-      write_str(STDERR_FILENO, "[init] child fork branch\n");
       write_log("[init] child fork branch\n");
       run_shell();
-      write_str(STDERR_FILENO, "[init] child after run_shell\n");
       write_log("[init] child after run_shell\n");
       __menios_syscall1(SYS_EXIT, 1);
     }
@@ -263,7 +245,6 @@ void _start(void) {
       continue;
     }
 
-    write_str(STDERR_FILENO, "[init] parent fork branch\n");
     write_log("[init] parent fork branch\n");
 
     int status = 0;

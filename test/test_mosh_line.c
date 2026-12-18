@@ -324,7 +324,7 @@ void test_default_environment_provides_path(void) {
   mosh_test_set_env(NULL);
   TEST_ASSERT_EQUAL_STRING("/", env_get("PWD"));
   TEST_ASSERT_EQUAL_STRING("/", env_get("HOME"));
-  TEST_ASSERT_EQUAL_STRING("/bin:/usr/bin", env_get("PATH"));
+  TEST_ASSERT_EQUAL_STRING("/bin:/usr/bin:/usr/local/bin:/sbin:/usr/sbin:/usr/local/sbin", env_get("PATH"));
 }
 
 static void test_variable_expansion_long_braced_literal(void) {
@@ -446,8 +446,22 @@ void test_path_completion_handles_relative_empty_and_long_components(void) {
   TEST_ASSERT_EQUAL_UINT(2, completion_ctx.match_count);
 }
 
+static void test_alias_lifecycle(void) {
+  char line[256]="short -c 4 | short -n";
+  TEST_ASSERT_EQUAL_INT(0,alias_command("short='netctl ping'",false));
+  TEST_ASSERT_TRUE(expand_aliases(line,sizeof(line)));
+  TEST_ASSERT_EQUAL_STRING("netctl ping -c 4 | netctl ping -n",line);
+  TEST_ASSERT_EQUAL_INT(0,alias_command("short=other",false));
+  TEST_ASSERT_EQUAL_INT(0,alias_command("other=short",false));
+  strcpy(line,"short");
+  TEST_ASSERT_FALSE(expand_aliases(line,sizeof(line)));
+  TEST_ASSERT_EQUAL_INT(1,alias_command("short='broken",false));
+  TEST_ASSERT_EQUAL_INT(0,alias_command("short",true));
+  TEST_ASSERT_EQUAL_INT(0,alias_command("other",true));
+}
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_alias_lifecycle);
   RUN_TEST(test_command_completion_searches_all_path_entries_and_deduplicates);
   RUN_TEST(test_command_completion_after_operators_preserves_prefix);
   RUN_TEST(test_path_completion_keeps_arguments_and_explicit_paths_local);

@@ -29,7 +29,7 @@ and the [address windows](../architecture/per_process_vm.md#address-windows).
 `user/crt/crt0.S` preserves argc, argv and envp across libc initialization.
 The runtime initializes the main pthread and environment, calls main, flushes
 streams, runs registered exit functions and exits with the program's return
-code. The pthread runtime gives each worker its own thread-local objects and
+code. The SDK includes `getdelim`, `getline`, `popen`/​`pclose`, temporary-file functions, stream buffer selection and descriptor formatting with `dprintf`. The inflate-only static library is `libzinflate.a` (use `Z_SOLO` and supply allocation callbacks). The pthread runtime gives each worker its own thread-local objects and
 errno. See the [userspace pthread guide](../userspace/pthreads.md).
 
 `make build` stages the in-tree programs and builds the boot image.
@@ -40,7 +40,7 @@ describes calling conventions and supported operations.
 
 ## System image
 
-`make build` stages the SDK utilities and available native binutils into `/bin` on the ext2 root. The builder sets mode 0755, installs files as root, and creates the relative aliases `/bin/sh -> mosh` and `/bin/printenv -> env`. Init and the shell use `PATH=/bin:/usr/bin`. Limine and the kernel are on the FAT32 ESP mounted at `/boot`.
+`make build` stages essential commands in `/bin`, administrative tools in `/sbin`, and additional utilities in `/usr/bin` on the ext2 root. The builder sets mode 0755, installs files as root, and creates the relative aliases `/bin/sh -> mosh` and `/bin/printenv -> env`. Init and the shell use `PATH=/bin:/usr/bin:/usr/local/bin:/sbin:/usr/sbin:/usr/local/sbin`. Limine and the kernel are on the FAT32 ESP mounted at `/boot`.
 
 The builder requires e2fsprogs, GPT fdisk and mtools. On macOS, `make build` checks the selected Docker image for the e2fsprogs tools and rebuilds a missing or outdated image before compiling. Use `make build DISK_LAYOUT=fat32` for the FAT-only image. Both layouts are built in a temporary file before replacing the output. For native QEMU fixture editing, install debugfs or select a Docker image containing e2fsprogs with `MENIOS_FS_TOOLS_IMAGE`.
 

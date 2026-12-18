@@ -4,6 +4,9 @@
 #include <menios/syscall.h>
 #include <sys/time.h>
 #include <time.h>
+#if !defined(MENIOS_KERNEL) && !defined(MENIOS_HOST_TEST)
+#include "zoneinfo.h"
+#endif
 #include <string.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -55,7 +58,8 @@ static const char* const AM_PM_STRINGS[] = {"AM", "PM"};
 
 typedef struct {
   int  offset_seconds;
-  char name[16];
+  int daylight;
+  char name[32];
 } tzinfo_t;
 
 
@@ -174,14 +178,23 @@ static void tz_parse_env(tzinfo_t* info) {
 #endif
 }
 
-static tzinfo_t tz_get_info(void) {
-  tzinfo_t info;
+static tzinfo_t tz_get_info(time_t epoch) {
+  tzinfo_t info={0};
+#if !defined(MENIOS_KERNEL) && !defined(MENIOS_HOST_TEST)
+  struct zone_offset z;
+  if(zone_lookup(epoch,&z)) {
+    info.offset_seconds=z.seconds; info.daylight=z.daylight;
+    strcpy(info.name,z.name); return info;
+  }
+#endif
   tz_parse_env(&info);
   return info;
 }
 
 void tzset(void) {
-  // Each conversion reads the current TZ setting.
+#if !defined(MENIOS_KERNEL) && !defined(MENIOS_HOST_TEST)
+  zone_reset();
+#endif
 }
 
 #define SECONDS_PER_MINUTE 60
@@ -306,7 +319,7 @@ int gettimeofday(struct timeval* tv, struct timezone* tz) {
 }
 
 static time_t tm_to_seconds(const struct tm* tm) {
-  int64_t year = tm->tm_year + 1900;
+  int64_t year = (int64_t)tm->tm_year + 1900;
   int64_t month = tm->tm_mon;
   int64_t day = tm->tm_mday;
 
@@ -579,11 +592,12 @@ struct tm* localtime_r(const time_t* timer, struct tm* result) {
     return NULL;
   }
 
-  tzinfo_t info = tz_get_info();
+  tzinfo_t info = tz_get_info(*timer);
   int offset = info.offset_seconds;
 
   int64_t base = (int64_t)(*timer);
-  int64_t adjusted = base + (int64_t)offset;
+  int64_t adjusted;
+  if(__builtin_add_overflow(base,(int64_t)offset,&adjusted)) { return NULL; }
 
   if((offset > 0 && adjusted < base) || (offset < 0 && adjusted > base)) {
     return NULL;
@@ -595,7 +609,7 @@ struct tm* localtime_r(const time_t* timer, struct tm* result) {
   }
 
   seconds_to_tm(local, result);
-  result->tm_isdst = 0;
+  result->tm_isdst = info.daylight;
   return result;
 }
 
@@ -606,7 +620,7 @@ struct tm* localtime(const time_t* timer) {
   return &static_tm;
 }
 
-time_t mktime(struct tm* tm) {
+time_t timegm(struct tm* tm) {
   if(tm == NULL) {
 #ifndef MENIOS_KERNEL
     errno = EINVAL;
@@ -622,6 +636,25 @@ time_t mktime(struct tm* tm) {
   }
   seconds_to_tm(seconds, tm);
   return seconds;
+}
+
+time_t mktime(struct tm* tm) {
+  if(!tm) { return (time_t)-1; }
+  time_t wall=tm_to_seconds(tm);
+  int requested=tm->tm_isdst;
+  time_t candidate=wall;
+  // Try both sides of a transition; prefer the explicit DST hint in a fold.
+  for(int day=-1;day<=1;day+=2) {
+    time_t probe;
+    if(__builtin_add_overflow(wall,(time_t)day*86400,&probe)) { continue; }
+    tzinfo_t zone=tz_get_info(probe);
+    time_t utc;
+    if(__builtin_sub_overflow(wall,(time_t)zone.offset_seconds,&utc)) { continue; }
+    candidate=utc;
+    tzinfo_t actual=tz_get_info(utc);
+    if(actual.offset_seconds==zone.offset_seconds && (requested<0 || requested==actual.daylight)) { break; }
+  }
+  return localtime_r(&candidate,tm) ? candidate : (time_t)-1;
 }
 
 char* asctime_r(const struct tm* tm, char* buf) {
@@ -876,7 +909,8 @@ size_t strftime(char* restrict dest,
         break;
       case 'z':
       {
-        tzinfo_t info = tz_get_info();
+        struct tm local=*tm;
+        tzinfo_t info = tz_get_info(mktime(&local));
         int offset = info.offset_seconds;
         int sign = (offset >= 0) ? '+' : '-';
         int abs_offset = (offset >= 0) ? offset : -offset;
@@ -896,7 +930,8 @@ size_t strftime(char* restrict dest,
       }
       case 'Z':
       {
-        tzinfo_t info = tz_get_info();
+        struct tm local=*tm;
+        tzinfo_t info = tz_get_info(mktime(&local));
         if(!append_buffer(dest, max, &pos, info.name, (size_t)-1)) {
           dest[0] = '\0';
           return 0;
