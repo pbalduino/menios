@@ -1,28 +1,21 @@
-#ifndef MENIOS_INCLUDE_KERNEL_HPET_H
-#define MENIOS_INCLUDE_KERNEL_HPET_H
+#ifndef MENIOS_INCLUDE_KERNEL_HW_H
+#define MENIOS_INCLUDE_KERNEL_HW_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+#include <stdbool.h>
+#include <stddef.h>
 
-#include <kernel/driver.h>
-
-typedef struct hardware_device_t hardware_device_t;
-typedef hardware_device_t* hardware_device_p;
-
-struct hardware_device_t {
-  char path[128];
-  char hid[16];
-  driver_p driver;
-  hardware_device_p next;
-};
+// Names in a binding have static lifetime. An empty binding denotes an unclaimed device.
+typedef struct {
+  const char* name;
+  const char* driver;
+  int probe_error; // zero for a successful match, negative errno on probe failure
+} hardware_binding_t;
 
 void hardware_initialize(void);
-hardware_device_p hardware_devices(void);
-void hardware_log_devices(void);
+// Boot enumerators publish before userspace starts. Source names have static lifetime. Addresses and details are copied.
+void hardware_publish(const char* source, const char* address, hardware_binding_t binding,
+                      const char* details, ...);
+bool hardware_lookup(const char* source, const char* address, hardware_binding_t* binding);
+bool hardware_snapshot(char** out, size_t* size);
 
-#ifdef __cplusplus
-}
 #endif
-
-#endif // MENIOS_INCLUDE_KERNEL_HPET_H

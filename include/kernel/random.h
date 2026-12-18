@@ -6,7 +6,7 @@
 #include <kernel/syscall.h>
 
 #define RANDOM_SEED_BYTES 80
-void virtio_rng_probe(const pci_device_location_t* loc, uint32_t vendor_device);
+int virtio_rng_probe(const pci_device_location_t* loc, uint32_t vendor_device);
 void random_initialize(void);
 void random_bind_generation(const volatile uint64_t* id);
 uint64_t random_generation(void);

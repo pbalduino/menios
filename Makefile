@@ -138,6 +138,7 @@ KERNEL_SRC = src/libc/qsort.c src/kernel/fs/ext2/ext2.c $(EXT2_SOURCES) $(TINYCR
 	src/kernel/fs/tmpfs/tmpfs.c \
 	src/kernel/fs/vfs/vfs.c \
 	src/kernel/hw/hw.c \
+	src/kernel/hw/inventory.c \
 	src/kernel/hw/ioport.c \
 	src/kernel/input/keyboard.c \
 	src/kernel/ipc/shm.c \
@@ -258,10 +259,10 @@ NET_CHECK_ELF = $(OBJDIR)/usermode/net_check.elf
 NETCTL_ELF = $(OBJDIR)/usermode/netctl.elf
 NET_STACK_CHECK_ELF = $(OBJDIR)/usermode/net_stack_check.elf
 
-FS_UTILS = mount umount ln readlink
-FS_UTIL_ELFS = $(addprefix $(OBJDIR)/usermode/,$(addsuffix .elf,$(FS_UTILS)))
-USER_PROGRAM_ELFS = $(FS_UTIL_ELFS) $(MOE_ELF) $(NETCTL_ELF) $(NET_STACK_CHECK_ELF) $(NET_CHECK_ELF) $(SHELL_CHECK_ELF) $(MOSH_ELF) $(ECHO_ELF) $(CAT_ELF) $(ENV_ELF) $(TRUE_ELF) $(FALSE_ELF) $(LS_ELF) $(KILL_ELF) $(PS_ELF) $(STAT_ELF) $(REALPATH_ELF) $(MALLOC_STRESS_ELF) $(MEM_ELF) $(ALARM_DEMO_ELF) $(TOUCH_ELF) $(MKNOD_ELF) $(SHUTDOWN_ELF)
-USERLAND_BINS = $(FS_UTILS) moe netctl net_stack_check net_check shell_check mosh echo cat env true false ls kill ps stat realpath malloc_stress mem alarm_demo touch mknod shutdown
+SIMPLE_UTILS = mount umount ln readlink lsh less
+SIMPLE_UTIL_ELFS = $(addprefix $(OBJDIR)/usermode/,$(addsuffix .elf,$(SIMPLE_UTILS)))
+USER_PROGRAM_ELFS = $(SIMPLE_UTIL_ELFS) $(MOE_ELF) $(NETCTL_ELF) $(NET_STACK_CHECK_ELF) $(NET_CHECK_ELF) $(SHELL_CHECK_ELF) $(MOSH_ELF) $(ECHO_ELF) $(CAT_ELF) $(ENV_ELF) $(TRUE_ELF) $(FALSE_ELF) $(LS_ELF) $(KILL_ELF) $(PS_ELF) $(STAT_ELF) $(REALPATH_ELF) $(MALLOC_STRESS_ELF) $(MEM_ELF) $(ALARM_DEMO_ELF) $(TOUCH_ELF) $(MKNOD_ELF) $(SHUTDOWN_ELF)
+USERLAND_BINS = $(SIMPLE_UTILS) moe netctl net_stack_check net_check shell_check mosh echo cat env true false ls kill ps stat realpath malloc_stress mem alarm_demo touch mknod shutdown
 
 
 BINUTILS_TOOLS = as ld objdump nm ar ranlib readelf objcopy strip strings size addr2line
@@ -700,8 +701,8 @@ else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' $@"
 endif
 
-$(foreach p,$(FS_UTILS),$(eval $(OBJDIR)/usermode/$(p).elf: app/$(p)/$(p).c))
-$(FS_UTIL_ELFS): | sdk
+$(foreach p,$(SIMPLE_UTILS),$(eval $(OBJDIR)/usermode/$(p).elf: app/$(p)/$(p).c))
+$(SIMPLE_UTIL_ELFS): | sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(dir $@)
 	$(SDK_BIN_DIR)/menios-gcc $(EXTRA_CFLAGS) $(filter %.c,$^) -o $@
@@ -1002,7 +1003,7 @@ endif
 		src/kernel/fs/vfs/vfs.c \
 		src/kernel/fs/core/pipe.c \
 		src/kernel/fs/tmpfs/tmpfs.c \
-		src/kernel/fs/procfs/procfs.c \
+		src/kernel/fs/procfs/procfs.c src/kernel/hw/inventory.c \
 		src/kernel/drivers/net/netdev.c \
 		src/kernel/fs/devfs/devfs.c \
 		src/kernel/ipc/futex.c \

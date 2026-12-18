@@ -32,7 +32,7 @@ jobs:
           python3 test/filesystem/check_image.py build/test/fat.hdd fat32 144
       - name: Boot and test filesystem operations
         run: |
-          python3 scripts/qemu_iso_validation.py
+          python3 scripts/qemu_iso_validation.py --hardware
           python3 scripts/qemu_vm_validation.py --storage
           python3 scripts/qemu_shell_validation.py --listings-only
       - name: Measure both filesystems

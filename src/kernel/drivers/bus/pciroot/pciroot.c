@@ -4,6 +4,7 @@
 #include <kernel/ahci.h>
 #include <kernel/console.h>
 #include <kernel/driver.h>
+#include <kernel/hw.h>
 #include <kernel/acpi.h>
 #include <kernel/pci.h>
 #include <kernel/netdev.h>
@@ -13,21 +14,6 @@
 #include <uacpi/uacpi.h>
 #include <uacpi/acpi.h>
 #include <uacpi/tables.h>
-
-static bool pciroot_device_has_driver(uint32_t vendor_device, uint32_t class_reg) {
-  if(e1000_supported(vendor_device)) {
-    return true;
-  }
-
-  uint8_t base_class = (uint8_t)((class_reg >> 24) & 0xffu);
-  uint8_t subclass = (uint8_t)((class_reg >> 16) & 0xffu);
-
-  if(base_class == 0x01 && subclass == 0x06) {
-    return true;  // AHCI SATA controller
-  }
-
-  return false;
-}
 
 static const char* pciroot_class_name(uint8_t base_class, uint8_t subclass, uint8_t prog_if) {
   switch(base_class) {
@@ -205,41 +191,25 @@ static void pciroot_visit_device(const pci_device_location_t* location,
   uint8_t prog_if = (uint8_t)((class_reg >> 8) & 0xffu);
 
   const char* class_name = pciroot_class_name(base_class, subclass, prog_if);
-  bool has_driver = pciroot_device_has_driver(vendor_device, class_reg);
-
-  if(has_driver) {
-    logk("PCI %02x:%02x.%x (%04x:%04x) class %02x/%02x/%02x - %s\n",
-         location->bus,
-         location->device,
-         location->function,
-         vendor,
-         device,
-         base_class,
-         subclass,
-         prog_if,
-         class_name);
-  } else {
-    errk("PCI %02x:%02x.%x (%04x:%04x) class %02x/%02x/%02x - %s\n",
-         location->bus,
-         location->device,
-         location->function,
-         vendor,
-         device,
-         base_class,
-         subclass,
-         prog_if,
-         class_name);
+  hardware_binding_t binding = {0};
+  const char* interface = NULL;
+  int rng = virtio_rng_probe(location, vendor_device);
+  if(rng != -ENODEV) {
+    binding = (hardware_binding_t){"VirtIO entropy device", "virtio-rng", rng};
   }
-
-  virtio_rng_probe(location, vendor_device);
-  ahci_pci_probe(location, vendor_device, class_reg);
+  int ahci = ahci_pci_probe(location, vendor_device, class_reg);
+  if(ahci != -ENODEV) {
+    binding = (hardware_binding_t){"SATA AHCI controller", "ahci", ahci};
+  }
   if(base_class == 0x02) {
     if(e1000_supported(vendor_device)) {
       int result = e1000_pci_probe(location, vendor_device);
+      binding = (hardware_binding_t){"Intel 82540EM Ethernet controller", "e1000", result};
       if(result != 0) {
         serial_printf("net: e1000 PCI %04x:%02x:%02x.%u initialization failed (%d)\n",
                       location->segment, location->bus, location->device, location->function, result);
       } else {
+        interface = netdev_get(netdev_count() - 1)->name;
         logk("Network interface initialized: Intel e1000\n");
       }
     } else {
@@ -247,9 +217,22 @@ static void pciroot_visit_device(const pci_device_location_t* location,
                     location->segment, location->bus, location->device, location->function, vendor, device);
     }
   }
+  char address[16];
+  vprintk(address, "%04x:%02x:%02x.%x", location->segment, location->bus, location->device, location->function);
+  hardware_publish("PCI", address, binding, "id=%04x:%04x class=%02x/%02x/%02x (%s) rev=%02x%s%s",
+                   vendor, device, base_class, subclass, prog_if, class_name, class_reg & 0xff,
+                   interface ? " interface=" : "", interface ? interface : "");
+  void (*print)(const char*, ...) = binding.driver && !binding.probe_error ? logk : errk;
+  print("PCI %02x:%02x.%x (%04x:%04x) class %02x/%02x/%02x - %s\n",
+        location->bus, location->device, location->function, vendor, device,
+        base_class, subclass, prog_if, class_name);
 }
 
 void pciroot_start(void) {
+  // MCFG describes all segments. Several ACPI roots can invoke this driver.
+  static bool scanned;
+  if(scanned) { return; }
+  scanned = true;
   pci_mmconfig_reset();
 
   uacpi_table tbl;
@@ -315,6 +298,7 @@ void pciroot_shutdown(void) {
 
 static struct driver_t pciroot_driver = {
   .hid = "PNP0A08",
+  .module = "pciroot",
   .name = "PCIe root bridge",
   .start = &pciroot_start,
   .read = &pciroot_read,
@@ -325,4 +309,9 @@ static struct driver_t pciroot_driver = {
 
 void pciroot_register_driver(void) {
   driver_register(&pciroot_driver);
+  static driver_t legacy_root = {
+    .hid = "PNP0A03", .module = "pciroot", .name = "PCI root bridge",
+    .start = pciroot_start,
+  };
+  driver_register(&legacy_root);
 }

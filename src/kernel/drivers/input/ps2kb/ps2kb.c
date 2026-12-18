@@ -576,6 +576,7 @@ int ps2kb_ioctl(void* device, unsigned long request, void* argp) {
 
 static struct driver_t ps2kb_driver = {
   .hid = "PNP0303",
+  .module = "ps2kb",
   .ioctl = ps2kb_ioctl,
   .name = "Standard PS/2 keyboard",
   .read = ps2kb_read,

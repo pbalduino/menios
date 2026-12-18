@@ -30,7 +30,7 @@ digraph Issues {
     issue436 [label="#436  closed\nImplement a DHCPv4 client with\nbounded lease management", fillcolor="#d7eddf"];
     issue437 [label="#437  closed\nImplement a libc DNS stub resolver\nwith UDP and TCP fallback", fillcolor="#d7eddf"];
     issue444 [label="#444  closed\nGenerate and apply\n/etc/network.conf during system\nstartup", fillcolor="#d7eddf"];
-    issue477 [label="#477  open\nAdd lsh to list detected hardware\nand driver support", fillcolor="#fff0c5"];
+    issue477 [label="#477  closed\nAdd lsh to list detected hardware\nand driver support", fillcolor="#d7eddf"];
 
     issue22 -> issue477;
     issue67 -> issue68;

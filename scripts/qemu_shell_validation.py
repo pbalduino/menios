@@ -129,6 +129,21 @@ def main():
                     print("PASS SCI IRQ deferred power-button shutdown", flush=True)
                     return
                 if args.listings_only:
+                    start = len(log())
+                    line("lsh | less")
+                    first_page = wait_for(lambda t: re.search(r"less 1-(\d+)  Space/Enter", t[start:]),
+                                          "first hardware page")
+                    height = int(re.search(r"less 1-(\d+)  Space/Enter", first_page[start:])[1])
+                    start = len(log())
+                    key("spc")
+                    wait_for(lambda t: f"less {height + 1}-" in t[start:], "second hardware page")
+                    start = len(log())
+                    key("b")
+                    wait_for(lambda t: f"less 1-{height}" in t[start:], "previous hardware page")
+                    start = len(log())
+                    key("q")
+                    wait_for(lambda t: re.search(r"mosh:[^>\n]*>", t[start:]), "prompt after less")
+                    print("PASS lsh | less forward/back/quit", flush=True)
                     def listing(path, label):
                         start = len(log())
                         begin, end = f"listing-{label}-begin", f"listing-{label}-end"
@@ -166,7 +181,7 @@ def main():
                     if listing("/tmp/", "tmp") != ["listing-fixture"]:
                         raise AssertionError("tmpfs listing contains unrelated entries")
                     proc = listing("/proc", "proc")
-                    if set(proc) != {"blockcache", "meminfo", "heapinfo", "heap_profile", "devices", "netdev", "cpus", "mounts"}:
+                    if set(proc) != {"hardware", "blockcache", "meminfo", "heapinfo", "heap_profile", "devices", "netdev", "cpus", "mounts"}:
                         raise AssertionError(f"Unexpected procfs entries: {proc}")
                     dev = listing("/dev", "dev")
                     if not {"zero", "null", "tty0", "eth0"}.issubset(dev) or {"tmp/", "dev/", "proc/"}.intersection(dev):

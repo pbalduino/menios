@@ -12,6 +12,7 @@
 #include <kernel/fs/core.h>
 #include <kernel/fs/devfs/devfs.h>
 #include <kernel/heap.h>
+#include <kernel/hw.h>
 #include <kernel/pmm.h>
 #include <kernel/smp.h>
 #include <kernel/netdev.h>
@@ -56,6 +57,7 @@ static const procfs_entry_t procfs_entries[] = {
   { "cpus", procfs_generate_cpus },
   { "netdev", procfs_generate_netdev },
   { "blockcache", procfs_generate_blockcache },
+  { "hardware", hardware_snapshot },
 };
 
 static size_t procfs_entry_count(void) {

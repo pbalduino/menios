@@ -1,13 +1,13 @@
 # Hardware Probing & Driver Registry
 
-Issue #22 tracks hardware discovery in meniOS. The registry now works as follows:
+Boot enumerators publish devices into a common inventory before userspace starts. Each open of `/proc/hardware` returns a read-only snapshot. `/bin/lsh` streams it to standard output. [User guide and sample output](../userspace/lsh.md)
 
-* `driver_registry_init()` seeds the driver list (PS/2 keyboard, PCI root bridge, etc.), and `driver_register()` keeps a copy in kernel memory.
-* ACPI enumeration (`hardware_initialize() -> acpi_enumerate()`) walks the namespace, logging every device with a Hardware ID (HID) and calling `driver_load()`.
-* `driver_load()` now returns the matched driver descriptor and invokes its `start()` hook.
-* `hardware_device_register()` records every detected device, storing its ACPI path, HID, and matched driver. `hardware_log_devices()` prints a summary for diagnostics at the end of hardware discovery.
+- ACPI walks device objects and checks firmware presence or functioning status when available. Entries retain their namespace path, HID, UID, compatible IDs, class and address when supplied. A missing HID still permits an inventory entry. The registry matches a driver by HID or compatible ID.
+- The PCI root driver scans the configured segments once. Each detected function has a segment/bus/device/function address, vendor/device IDs, class tuple and revision. Controllers with a matching driver include its name and any reported probe error. Unclaimed functions retain their identifiers and display `Unknown`. A registered e1000 interface adds its network interface name. AHCI registers attached SATA disks with their parent PCI address, port, sector count and logical sector size.
+- For a direct ACPI child of a PCI root bridge, the kernel combines the bridge's segment and base bus with the child's `_ADR`. It reports the association when that function exists in the PCI inventory. Other ACPI entries retain their firmware identity.
+- A future boot enumerator can call `hardware_publish()` with a source, address, optional binding and source-specific details. The kernel copies the address and details. Source and binding names must remain valid for the life of the kernel. Discovery finishes before userspace reads the inventory. [Kernel interface](../../include/kernel/hw.h)
 
-This lays the groundwork for plugging in PCI and other bus enumerators while keeping all detected devices visible from the kernel side.
+The ISO runner's `--hardware` check exercises two Ethernet controllers of the same class, one supported and one unclaimed, as well as ACPI devices and a SATA disk. The Mosh runner's `--listings-only` check drives the keyboard through `lsh | less` and verifies forward paging, backward paging and return to the shell.
 
 ## VirtIO entropy device
 
@@ -47,4 +47,4 @@ handoffs and completion waits. `python3 scripts/qemu_shell_validation.py
 --powerdown-only` boots a disposable snapshot, checks disk/network access and
 uses QMP to inject a real ACPI power-button event.
 
-_Last updated: 2026-12-09_
+_Last updated: 2026-12-17_

@@ -173,6 +173,7 @@ MeniOS ships with a growing collection of userland utilities in `/bin`:
 - **[mosh](docs/userspace/mosh.md)** — Interactive shell with history, tab completion, and job control
 - **[moe](docs/userspace/moe.md)** — meniOS editor: multiline editing, scrolling, undo and verified saves with backups
 - **[ls](docs/userspace/ls.md)** — Sort names by default; `ls -U` preserves directory enumeration order
+- **[lsh](docs/userspace/lsh.md)** — List detected hardware, driver names and identifiers. Use `lsh | less` to page through the inventory.
 - **cat**, **echo**, **env**, **true**, **false** — Standard POSIX utilities
 - **touch** — Create files and update timestamps
 - **realpath** — Canonicalize file paths

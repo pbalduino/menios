@@ -453,7 +453,7 @@ digraph Issues {
     issue474 [label="#474  closed\nTest full volumes and interrupted\next2 metadata updates", fillcolor="#d7eddf"];
     issue475 [label="#475  closed\nList existing regular files\nwith ls", fillcolor="#d7eddf"];
     issue476 [label="#476  open\nMake /boot and its FAT32 boot\npartition read-only", fillcolor="#fff0c5"];
-    issue477 [label="#477  open\nAdd lsh to list detected hardware\nand driver support", fillcolor="#fff0c5"];
+    issue477 [label="#477  closed\nAdd lsh to list detected hardware\nand driver support", fillcolor="#d7eddf"];
 
     issue6 -> issue99;
     issue12 -> issue101;

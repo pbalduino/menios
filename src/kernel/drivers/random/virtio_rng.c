@@ -3,6 +3,7 @@
 #include <kernel/ioport.h>
 #include <kernel/kernel.h>
 #include <kernel/pci.h>
+#include <errno.h>
 #include <kernel/random.h>
 #include <kernel/serial.h>
 #include <kernel/timer.h>
@@ -87,13 +88,14 @@ static void service_queue(void* unused) {
   if(workqueue_submit(WORKQUEUE_CLASS_GENERIC, collect, NULL)) { work_queued = false; }
 }
 
-void virtio_rng_probe(const pci_device_location_t* loc, uint32_t vendor_device) {
-  if(vendor_device != 0x10051af4 || port) { return; }
+int virtio_rng_probe(const pci_device_location_t* loc, uint32_t vendor_device) {
+  if(vendor_device != 0x10051af4) { return -ENODEV; }
+  if(port) { return -EBUSY; }
   uint32_t bar = pci_config_read_segment(loc->segment, loc->bus, loc->device, loc->function, PCI_CONFIG_BAR0);
   uint32_t base = bar & ~3u;
-  if(!(bar & 1) || !base || base > UINT16_MAX - ISR_STATUS) { return; }
+  if(!(bar & 1) || !base || base > UINT16_MAX - ISR_STATUS) { return -ENXIO; }
   ioport_region_t* region;
-  if(ioport_reserve(base, ISR_STATUS + 1, &region)) { return; }
+  if(ioport_reserve(base, ISR_STATUS + 1, &region)) { return -EBUSY; }
   uint32_t cmd = pci_config_read_segment(loc->segment, loc->bus, loc->device, loc->function, PCI_CONFIG_STATUS_COMMAND);
   pci_config_write_segment(loc->segment, loc->bus, loc->device, loc->function, PCI_CONFIG_STATUS_COMMAND,
                            (cmd & 0xffff) | 1 | PCI_COMMAND_BUS_MASTER | (1u << 10)); // Poll, disable INTx.
@@ -120,10 +122,11 @@ void virtio_rng_probe(const pci_device_location_t* loc, uint32_t vendor_device) 
   request_bytes();
   register_timer_callback(service_queue);
   serial_printf("random: virtio-rng queue online\n");
-  return;
+  return 0;
 fail:
   outb(base + DEVICE_STATUS, FAILED);
   pci_config_write_segment(loc->segment, loc->bus, loc->device, loc->function, PCI_CONFIG_STATUS_COMMAND, cmd & 0xffff);
   ioport_release(region);
   serial_printf("random: virtio-rng initialization failed\n");
+  return -EIO;
 }

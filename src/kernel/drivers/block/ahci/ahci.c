@@ -1,4 +1,6 @@
 #include <kernel/ahci.h>
+#include <kernel/hw.h>
+#include <errno.h>
 #include <kernel/arch/x86_64/apic.h>
 #include <kernel/block_device.h>
 #include <kernel/dma.h>
@@ -186,7 +188,7 @@ static const block_device_ops_t ahci_block_ops;
 
 static bool ahci_is_candidate(uint32_t class_reg);
 static void ahci_enable_memory_and_busmaster(uint16_t segment, uint8_t bus, uint8_t device, uint8_t function);
-static void ahci_register_controller(uint16_t segment,
+static bool ahci_register_controller(uint16_t segment,
                                      uint8_t bus,
                                      uint8_t device,
                                      uint8_t function,
@@ -241,7 +243,7 @@ static void ahci_enable_memory_and_busmaster(uint16_t segment,
   pci_config_write_segment(segment, bus, device, function, PCI_CONFIG_STATUS_COMMAND, command);
 }
 
-static void ahci_register_controller(uint16_t segment,
+static bool ahci_register_controller(uint16_t segment,
                                      uint8_t bus,
                                      uint8_t device,
                                      uint8_t function,
@@ -254,7 +256,7 @@ static void ahci_register_controller(uint16_t segment,
                   bus,
                   device,
                   function);
-    return;
+    return false;
   }
 
   memset(node, 0, sizeof(*node));
@@ -287,6 +289,7 @@ static void ahci_register_controller(uint16_t segment,
 #endif
 
   ahci_controller_configure(node);
+  return true;
 }
 
 static bool ahci_controller_enable_interrupts(ahci_controller_t* controller) {
@@ -925,6 +928,10 @@ static void ahci_port_register_device(ahci_port_t* port, uint32_t device_index) 
 
   if(block_device_register(&port->device)) {
     port->registered = true;
+    hardware_publish("SATA", port->device.name, (hardware_binding_t){"SATA disk", "ahci", 0},
+                     "pci=%04x:%02x:%02x.%x port=%u sectors=%llu sector_bytes=%u",
+                     port->controller->segment, port->controller->bus, port->controller->device,
+                     port->controller->function, port->index, port->block_count, port->block_size);
     serial_printf("ahci: registered block device '%s' (%llu MiB)\n",
                   port->device.name,
                   (unsigned long long)((port->block_count * (uint64_t)port->block_size) / (1024ull * 1024ull)));
@@ -1081,11 +1088,11 @@ size_t ahci_controller_count(void) {
   return controllers_count;
 }
 
-void ahci_pci_probe(const pci_device_location_t* location,
+int ahci_pci_probe(const pci_device_location_t* location,
                     uint32_t vendor_device,
                     uint32_t class_reg) {
   if(location == NULL) {
-    return;
+    return -ENODEV;
   }
 
   if(!ahci_initialized) {
@@ -1093,7 +1100,7 @@ void ahci_pci_probe(const pci_device_location_t* location,
   }
 
   if(!ahci_is_candidate(class_reg)) {
-    return;
+    return -ENODEV;
   }
 
   for(ahci_controller_t* controller = controllers_head; controller != NULL; controller = controller->next) {
@@ -1101,7 +1108,7 @@ void ahci_pci_probe(const pci_device_location_t* location,
        controller->bus == location->bus &&
        controller->device == location->device &&
        controller->function == location->function) {
-      return;
+      return 0;
     }
   }
 
@@ -1111,7 +1118,7 @@ void ahci_pci_probe(const pci_device_location_t* location,
                                           location->function,
                                           PCI_CONFIG_BAR5);
   if((bar5 & 0xFFFFFFF0u) == 0) {
-    return;
+    return -ENXIO;
   }
 
   uint32_t intr_line = pci_config_read_segment(location->segment,
@@ -1128,7 +1135,7 @@ void ahci_pci_probe(const pci_device_location_t* location,
                                    location->bus,
                                    location->device,
                                    location->function);
-  ahci_register_controller(location->segment,
+  bool claimed = ahci_register_controller(location->segment,
                            location->bus,
                            location->device,
                            location->function,
@@ -1147,4 +1154,5 @@ void ahci_pci_probe(const pci_device_location_t* location,
 #endif
 
   serial_printf("ahci: discovered %lu controller(s)\n", (unsigned long)controllers_count);
+  return claimed ? 0 : -ENOMEM;
 }

@@ -13,6 +13,7 @@ typedef struct driver_t {
   uint8_t (*read)(void);
   void (*write)(void);
   int (*ioctl)(void* device, unsigned long request, void* argp);
+  const char* module;
   const char name[32];
   const char hid[12];
   void* device;

@@ -152,6 +152,31 @@ static int devices(void) {
   return ok ? 0 : 6;
 }
 
+// Q35 fixture with an e1000 and an unsupported RTL8139 on separate slots.
+static int check_hardware(const char* path) {
+  FILE* file = fopen(path, "r");
+  if(!file) { return 1; }
+  char header[256], fields[512];
+  unsigned intel = 0, realtek = 0, disk = 0, bridge = 0, keyboard = 0, linked = 0;
+  while(fgets(header, sizeof(header), file) && fgets(fields, sizeof(fields), file)) {
+    if(!strcmp(header, "PCI 0000:00:05.0  Intel 82540EM Ethernet controller\n") &&
+       strstr(fields, "driver=e1000 id=8086:100e") && strstr(fields, "interface=eth0")) { intel++; }
+    if(!strcmp(header, "PCI 0000:00:06.0  Unknown\n") &&
+       strstr(fields, "driver=none id=10ec:8139 class=02/00/")) { realtek++; }
+    if(!strcmp(header, "SATA sata0  SATA disk\n") && strstr(fields, "driver=ahci pci=")) { disk++; }
+    if(!strncmp(header, "ACPI ", 5)) {
+      if(strstr(fields, "driver=pciroot hid=PNP0A08")) { bridge++; }
+      if(strstr(fields, "driver=ps2kb hid=PNP0303") && !strstr(fields, "uid=")) { keyboard++; }
+      if(strstr(fields, "pci=0000:00:05.0") && strstr(fields, "driver=e1000")) { linked++; }
+    }
+  }
+  fclose(file);
+  if(intel == 1 && realtek == 1 && disk && bridge && keyboard && linked) { return 0; }
+  fprintf(stderr, "lsh check: intel=%u realtek=%u disk=%u bridge=%u keyboard=%u linked=%u\n",
+          intel, realtek, disk, bridge, keyboard, linked);
+  return 1;
+}
+
 static int file_check(const char* path, const char* expected, int contains) {
   char buffer[8192];
   int fd = open(path, O_RDONLY);
@@ -233,6 +258,7 @@ int main(int argc, char** argv) {
   }
   if(!strcmp(argv[1], "absent") && argc == 3) { return getenv(argv[2]) != NULL; }
   if(!strcmp(argv[1], "kill-utility")) { return kill_utility(); }
+  if(!strcmp(argv[1], "hardware") && argc == 3) { return check_hardware(argv[2]); }
   if(!strcmp(argv[1], "devices")) { return devices(); }
   if(!strcmp(argv[1], "moe-signals")) { return moe_signals(); }
   if(!strcmp(argv[1], "exec-signals")) { return exec_signals(0); }
