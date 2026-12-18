@@ -331,5 +331,7 @@ Use `curl` to transfer files over IPv4 HTTP/1.1, follow redirects and upload bin
 UDP payloads are limited to 1472 bytes without IPv4 fragmentation. TCP provides
 bounded active/passive streams, partial reads/writes and half-close. DNS is a
 libc stub resolver using a recursive server, not a local recursive DNS service.
-IPv6, forwarding, fragmentation/reassembly, TLS, DNS search domains/DNSSEC and
+IPv6, forwarding, fragmentation/reassembly, DNS search domains/DNSSEC and
 interactive terminal TCP sessions remain outside this delivery.
+
+SDK applications can authenticate TCP peers and exchange encrypted data with the TLS 1.2 client after provisioning time, trust anchors and entropy. [TLS setup and socket API](tls.md)

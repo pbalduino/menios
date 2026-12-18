@@ -1,0 +1,97 @@
+#include <menios/tls_client.h>
+#include <mbedtls/entropy.h>
+#include <mbedtls/platform_time.h>
+#include <mbedtls/platform_util.h>
+#include "platform.h"
+#include <stdio.h>
+#include <string.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/random.h>
+#include <unistd.h>
+
+#define CLOCK_FILE "/tmp/tls-clock"
+#define CLOCK_LEASE (24 * 60 * 60)
+struct clock_sample { time_t utc, monotonic; };
+
+static int plausible(time_t utc) {
+    return utc >= 946684800 && utc <= 253402300799LL;
+}
+
+static int agrees(time_t rtc, time_t utc) {
+    return plausible(rtc) && rtc >= utc - 60 && rtc <= utc + 60;
+}
+
+static int clock_on_tmpfs(void) {
+    FILE *mounts = fopen("/proc/mounts", "r");
+    if (!mounts) return 0;
+    char line[512];
+    const char prefix[] = "tmpfs /tmp tmpfs ";
+    int found = 0;
+    while (fgets(line, sizeof(line), mounts)) {
+        if (!strncmp(line, prefix, sizeof(prefix) - 1)) { found = 1; break; }
+    }
+    fclose(mounts);
+    return found;
+}
+
+int menios_tls_set_time(time_t utc) {
+    struct timespec mono;
+    if (!clock_on_tmpfs() || !plausible(utc) || !agrees(time(NULL), utc) ||
+        clock_gettime(CLOCK_MONOTONIC, &mono) < 0) {
+        errno = ENODATA;
+        return -1;
+    }
+    struct clock_sample sample = {utc, mono.tv_sec};
+    int fd = open(CLOCK_FILE, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+    if (fd < 0) return -1;
+    ssize_t n = write(fd, &sample, sizeof(sample));
+    int saved = n < 0 ? errno : EIO;
+    int result = close(fd);
+    if (n == sizeof(sample)) return result;
+    errno = saved;
+    return -1;
+}
+
+time_t menios_tls_time(time_t *out) {
+    struct timespec mono;
+    struct clock_sample sample;
+    time_t utc = -1;
+    int fd = clock_on_tmpfs() ? open(CLOCK_FILE, O_RDONLY) : -1;
+    if (fd >= 0) {
+        ssize_t n = read(fd, &sample, sizeof(sample));
+        close(fd);
+        if (n == sizeof(sample) && plausible(sample.utc) && sample.monotonic >= 0 &&
+            clock_gettime(CLOCK_MONOTONIC, &mono) == 0 && mono.tv_sec >= sample.monotonic) {
+            time_t age = mono.tv_sec - sample.monotonic;
+            if (age < CLOCK_LEASE && agrees(time(NULL), sample.utc + age))
+                utc = sample.utc + age;
+        }
+    }
+    if (out) *out = utc;
+    return utc;
+}
+
+struct tm *mbedtls_platform_gmtime_r(const time_t *utc, struct tm *result) {
+    return plausible(*utc) ? gmtime_r(utc, result) : NULL;
+}
+
+mbedtls_ms_time_t mbedtls_ms_time(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) < 0) return -1;
+    return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+int mbedtls_hardware_poll(void *ctx, unsigned char *out, size_t len, size_t *written) {
+    (void)ctx;
+    *written = 0;
+    while (*written < len) {
+        ssize_t n = getrandom(out + *written, len - *written, GRND_NONBLOCK);
+        if (n <= 0) {
+            if (n == 0) errno = EIO;
+            return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
+        }
+        *written += (size_t)n;
+    }
+    return 0;
+}

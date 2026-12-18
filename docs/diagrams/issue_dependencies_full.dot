@@ -1,5 +1,5 @@
 digraph Issues {
-    graph [label="Project issue map | 2026-12-17", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
+    graph [label="Project issue map | 2026-12-18", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
     node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, color="#475569"];
     edge [color="#475569", arrowsize=0.65];
     graph [layout=sfdp, overlap=prism, pack=true, sep="+12", K=2, start=42];
@@ -417,7 +417,7 @@ digraph Issues {
     issue438 [label="#438  open\nAdd bounded IPv4 fragmentation and\nreassembly", fillcolor="#fff0c5"];
     issue439 [label="#439  open\nAdd optional IPv4 forwarding\nbetween interfaces", fillcolor="#fff0c5"];
     issue440 [label="#440  open\nImplement an initial IPv6 host\nstack and AF_INET6 integration", fillcolor="#fff0c5"];
-    issue441 [label="#441  open\nIntegrate a userspace TLS library\nover TCP sockets", fillcolor="#fff0c5"];
+    issue441 [label="#441  closed\nIntegrate a userspace TLS library\nover TCP sockets", fillcolor="#d7eddf"];
     issue442 [label="#442  open\nMeasure network performance and\nimplement evidence-based\noptimizations", fillcolor="#fff0c5"];
     issue443 [label="#443  closed\nSort ls output by name by default\nand support -U for directory order", fillcolor="#d7eddf"];
     issue444 [label="#444  closed\nGenerate and apply\n/etc/network.conf during system\nstartup", fillcolor="#d7eddf"];
@@ -455,6 +455,7 @@ digraph Issues {
     issue476 [label="#476  closed\nMake /boot and its FAT32 boot\npartition read-only", fillcolor="#d7eddf"];
     issue477 [label="#477  closed\nAdd lsh to list detected hardware\nand driver support", fillcolor="#d7eddf"];
     issue478 [label="#478  open\nAuthenticated HTTPS in curl", fillcolor="#fff0c5"];
+    issue479 [label="#479  open\nPort the jq JSON processor\nto meniOS userspace", fillcolor="#fff0c5"];
 
     issue6 -> issue99;
     issue12 -> issue101;
@@ -976,6 +977,8 @@ digraph Issues {
     issue471 -> issue474;
     issue472 -> issue474;
     issue473 -> issue474;
+    issue208 -> issue479;
+    issue338 -> issue479;
     issue441 -> issue478;
     issue457 -> issue478;
 }

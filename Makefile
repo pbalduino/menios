@@ -259,7 +259,7 @@ NET_CHECK_ELF = $(OBJDIR)/usermode/net_check.elf
 NETCTL_ELF = $(OBJDIR)/usermode/netctl.elf
 NET_STACK_CHECK_ELF = $(OBJDIR)/usermode/net_stack_check.elf
 
-SIMPLE_UTILS = mount umount ln readlink lsh less grep xargs motd gzip tar uptime crond crontab date tzselect tcc
+SIMPLE_UTILS = mount umount ln readlink lsh less grep xargs motd gzip tar uptime crond crontab date tzselect tcc tlsclock
 SIMPLE_UTIL_ELFS = $(addprefix $(OBJDIR)/usermode/,$(addsuffix .elf,$(SIMPLE_UTILS)))
 USER_PROGRAM_ELFS = $(SIMPLE_UTIL_ELFS) $(MOE_ELF) $(NETCTL_ELF) $(NET_STACK_CHECK_ELF) $(NET_CHECK_ELF) $(SHELL_CHECK_ELF) $(MOSH_ELF) $(ECHO_ELF) $(CAT_ELF) $(ENV_ELF) $(TRUE_ELF) $(FALSE_ELF) $(LS_ELF) $(KILL_ELF) $(PS_ELF) $(STAT_ELF) $(REALPATH_ELF) $(MALLOC_STRESS_ELF) $(MEM_ELF) $(ALARM_DEMO_ELF) $(TOUCH_ELF) $(MKNOD_ELF) $(SHUTDOWN_ELF)
 USERLAND_BINS = curl $(SIMPLE_UTILS) moe netctl net_stack_check net_check shell_check mosh echo cat env true false ls kill ps stat realpath malloc_stress mem alarm_demo touch mknod shutdown
@@ -560,6 +560,16 @@ $(SDK_LIB_DIR)/libzinflate.a:
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --platform=linux/amd64 --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
 endif
 
+$(SDK_LIB_DIR)/libmeniostls.a: vendor/mbedtls-dist/mbedtls-3.6.8.tar.bz2 $(wildcard ports/mbedtls/*) $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp
+ifeq ($(OS_NAME),linux)
+	ports/mbedtls/build.sh
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --platform=linux/amd64 --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
+endif
+
+$(OBJDIR)/usermode/tlsclock.elf: $(SDK_LIB_DIR)/libmeniostls.a
+$(OBJDIR)/usermode/tlsclock.elf: private TLS_CLOCK_LIB = $(SDK_LIB_DIR)/libmbedcrypto.a
+
 $(OBJDIR)/usermode/gzip.elf: $(SDK_LIB_DIR)/libzinflate.a
 $(OBJDIR)/usermode/gzip.elf: private EXTRA_CFLAGS += -DZ_SOLO -DZLIB_CONST -I$(ZLIB_DIR)
 $(SDK_LIB_DIR)/libpthread.a: $(patsubst %.c,$(SDK_OBJ_DIR)/%.o,$(PTHREAD_SOURCES))
@@ -616,7 +626,7 @@ else
 endif
 
 .PHONY: sdk
-sdk: docker $(SDK_LIB) $(SDK_LIB_DIR)/libzinflate.a $(SDK_LIB_DIR)/libpthread.a $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp
+sdk: docker $(SDK_LIB_DIR)/libmeniostls.a $(SDK_LIB) $(SDK_LIB_DIR)/libzinflate.a $(SDK_LIB_DIR)/libpthread.a $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp
 
 .PHONY: timer-selftest-config
 $(BUILD_DIR)/.timer-selftest-config: timer-selftest-config
@@ -741,7 +751,7 @@ $(OBJDIR)/usermode/crond.elf $(OBJDIR)/usermode/crontab.elf: app/cron/schedule.c
 $(SIMPLE_UTIL_ELFS): | sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(dir $@)
-	$(SDK_BIN_DIR)/menios-gcc $(EXTRA_CFLAGS) $(filter %.c,$^) $(filter %/libzinflate.a,$^) -o $@
+	$(SDK_BIN_DIR)/menios-gcc $(EXTRA_CFLAGS) $(filter %.c,$^) $(filter %/libzinflate.a,$^) $(TLS_CLOCK_LIB) -o $@
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
 endif
@@ -994,7 +1004,7 @@ ifeq ($(OS_NAME),linux)
 	fi
 
 	@test -r "$(NETWORK_CONFIG)" || { echo "Missing NETWORK_CONFIG: $(NETWORK_CONFIG)"; exit 1; }
-	python3 scripts/build_disk.py $(IMAGE_NAME).hdd $(OUTPUT_DIR) "$(NETWORK_CONFIG)" $(DISK_LAYOUT) $(if $(DISK_SIZE_MIB),--size-mib "$(DISK_SIZE_MIB)") $(if $(LEGACY_BIN_IMAGE),--from-fat32 "$(LEGACY_BIN_IMAGE)")
+	python3 scripts/build_disk.py $(IMAGE_NAME).hdd $(OUTPUT_DIR) "$(NETWORK_CONFIG)" $(DISK_LAYOUT) $(if $(DISK_SIZE_MIB),--size-mib "$(DISK_SIZE_MIB)") $(if $(LEGACY_BIN_IMAGE),--from-fat32 "$(LEGACY_BIN_IMAGE)") $(if $(TLS_CA_BUNDLE),--tls-ca-bundle "$(TLS_CA_BUNDLE)")
 
 	@echo Building ISO
 	cp limine.conf $(OUTPUT_DIR)/limine.conf
@@ -1005,7 +1015,7 @@ ifeq ($(OS_NAME),linux)
         $(OUTPUT_DIR) -o $(IMAGE_NAME).iso
 	$(OUTPUT_DIR)/limine bios-install $(IMAGE_NAME).iso
 else
-	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make DISK_LAYOUT=$(DISK_LAYOUT) DISK_SIZE_MIB='$(DISK_SIZE_MIB)' LEGACY_BIN_IMAGE='$(LEGACY_BIN_IMAGE)' EXTRA_CFLAGS='$(EXTRA_CFLAGS)' build"
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make DISK_LAYOUT=$(DISK_LAYOUT) DISK_SIZE_MIB='$(DISK_SIZE_MIB)' TLS_CA_BUNDLE='$(TLS_CA_BUNDLE)' LEGACY_BIN_IMAGE='$(LEGACY_BIN_IMAGE)' EXTRA_CFLAGS='$(EXTRA_CFLAGS)' build"
 endif
 
 .PHONY: run
@@ -1396,6 +1406,15 @@ check-random: build vm-check-payload
 		python3 scripts/qemu_vm_validation.py --rng $$mode --image $(IMAGE_NAME).hdd --payload $(OUTPUT_DIR)/vm_check.elf || exit 1; \
 	done
 	python3 scripts/qemu_random_snapshot.py --image $(IMAGE_NAME).hdd --payload $(OUTPUT_DIR)/vm_check.elf
+
+.PHONY: tls-check-payload
+tls-check-payload: sdk
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	$(SDK_BIN_DIR)/menios-gcc test/user_tls_check.c -L$(SDK_LIB_DIR) -lmeniostls -lmbedtls -lmbedx509 -lmbedcrypto -o $(BUILD_DIR)/test/tls_check.elf
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
+endif
 
 .PHONY: curl-check-payload
 curl-check-payload: $(OBJDIR)/usermode/curl.elf

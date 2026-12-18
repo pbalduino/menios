@@ -40,8 +40,10 @@ void __menios_assert_fail(const char* expr,
 
 #endif
 
-// static_assert(x) will generate a compile-time error if 'x' is false.
-#define static_assert(x) switch (x) case 0: case (x):
+#ifndef __cplusplus
+/* Accept both the C11 diagnostic and the SDK's single-argument form. */
+#define static_assert(expr, ...) _Static_assert((expr), "" __VA_ARGS__)
+#endif
 
 #ifdef __cplusplus
 }

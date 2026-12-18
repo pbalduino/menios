@@ -14,7 +14,7 @@ The driver accepts one source file, attached `-Ipath` and `-Dname` options, and 
 
 ## curl and libcurl
 
-The image build cross-compiles the pinned curl 8.24.0 source with the meniOS SDK. It installs the static CLI in `/bin/curl`, the library in `build/sdk/lib/libcurl.a`, and public headers in `build/sdk/include/curl`. The build checks the vendored archive's SHA-256. The port uses the IPv4 resolver, TCP sockets and polling. It supports HTTP/1.1. Authenticated HTTPS depends on the TLS backend and its curl integration. [TLS backend](https://github.com/pbalduino/menios/issues/441) · [curl HTTPS integration](https://github.com/pbalduino/menios/issues/478). [curl source releases](https://curl.se/download/)
+The image build cross-compiles the pinned curl 8.24.0 source with the meniOS SDK. It installs the static CLI in `/bin/curl`, the library in `build/sdk/lib/libcurl.a`, and public headers in `build/sdk/include/curl`. The build checks the vendored archive's SHA-256. The port uses the IPv4 resolver, TCP sockets and polling. It supports HTTP/1.1. The SDK provides authenticated TLS 1.2. Enabling HTTPS in curl requires integrating that backend. [SDK TLS client](tls.md) · [curl HTTPS integration](https://github.com/pbalduino/menios/issues/478). [curl source releases](https://curl.se/download/)
 
 With a configured interface, use a local HTTP server reachable from the guest. With QEMU user networking, the host is reachable at `10.0.2.2`.
 

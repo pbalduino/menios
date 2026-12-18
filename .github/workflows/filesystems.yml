@@ -31,7 +31,7 @@ jobs:
           fi
           make build DISK_SIZE_MIB=288
           cmp build/toolchains/native/bin/ld build/bin/bin/ld
-          make vm-check-payload curl-check-payload
+          make vm-check-payload curl-check-payload tls-check-payload
           make test
           python3 scripts/build_disk.py build/test/fat.hdd build/bin config/network.conf fat32 --size-mib 144
       - name: Check images and restore backups
@@ -41,6 +41,8 @@ jobs:
       - name: Boot and test filesystem operations
         run: |
           python3 scripts/qemu_iso_validation.py --hardware --utilities --native-ld --http --timeout 180
+          python3 scripts/qemu_iso_validation.py --tls seeded --timeout 180
+          python3 scripts/qemu_iso_validation.py --tls unseeded --timeout 180
           python3 scripts/qemu_vm_validation.py --storage
           python3 scripts/qemu_shell_validation.py --listings-only
       - name: Measure both filesystems

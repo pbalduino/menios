@@ -281,10 +281,11 @@ Saved changes survive reboot of the same disk; `make build` creates a fresh
 image from `config/network.conf`. See [network usage](docs/userspace/network.md)
 for static configuration, multiple NICs, manual DHCP and troubleshooting.
 
-IPv4 UDP and TCP sockets and libc A/PTR DNS resolution are implemented. IPv6,
-fragmentation, forwarding, TLS and general-purpose connection tools remain
-outside this delivery; [issue #431](https://github.com/pbalduino/menios/issues/431)
-tracks the remaining work. Physical hardware has not yet been validated.
+The SDK provides IPv4 UDP/TCP sockets, A/PTR DNS resolution and authenticated
+TLS 1.2 client connections. TLS requires a seeded kernel RNG, operator-confirmed
+UTC and a provisioned CA bundle. The current curl build supports HTTP/1.1.
+QEMU covers the networking tests. Physical hardware validation, IPv6, fragmentation
+and forwarding remain open. [TLS setup](docs/userspace/tls.md) · [Networking roadmap](https://github.com/pbalduino/menios/issues/431)
 
 ## Testing
 

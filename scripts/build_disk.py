@@ -12,7 +12,7 @@ def run(*args):
     subprocess.run(args, check=True)
 
 
-def build(image, out, config, layout, legacy_bin=None, size_mib=None):
+def build(image, out, config, layout, legacy_bin=None, size_mib=None, tls_ca_bundle=None):
     dual = layout == 'ext2'
     if size_mib is None:
         size_mib = 256 if dual else 128
@@ -49,7 +49,7 @@ def build(image, out, config, layout, legacy_bin=None, size_mib=None):
         shutil.copytree(out/'bin', root/'bin', dirs_exist_ok=True)
         for binary in (root/'bin').iterdir():
             binary.chmod(0o755)
-        for directory, names in [('usr/bin', ('grep', 'xargs', 'mem', 'tcc')), ('usr/sbin', ('crond',)), ('sbin', ('mount', 'umount', 'shutdown'))]:
+        for directory, names in [('usr/bin', ('grep', 'xargs', 'mem', 'tcc')), ('usr/sbin', ('crond',)), ('sbin', ('mount', 'umount', 'shutdown', 'tlsclock'))]:
             for name in names:
                 source = root/'bin'/name
                 if not source.exists():
@@ -72,6 +72,17 @@ def build(image, out, config, layout, legacy_bin=None, size_mib=None):
             for artifact in ('crt0.o','libmeniosc.a','user_elf.ld'):
                 shutil.copy(sdk/'lib'/artifact,root/'usr/lib')
             shutil.copytree(sdk/'include',root/'usr/include')
+            if (root/'sbin/tlsclock').exists():
+                for library in ('libmeniostls.a', 'libmbedtls.a', 'libmbedx509.a', 'libmbedcrypto.a'):
+                    shutil.copy(sdk/'lib'/library, root/'usr/lib')
+        if (root/'sbin/tlsclock').exists():
+            notices = root/'usr/share/doc/mbedtls'
+            notices.mkdir()
+            shutil.copy('vendor/mbedtls-dist/LICENSE', notices)
+        if tls_ca_bundle:
+            if not 0 < tls_ca_bundle.stat().st_size <= 256 * 1024:
+                raise ValueError('TLS CA bundle must contain at most 256 KiB of PEM data')
+            shutil.copyfile(tls_ca_bundle, root/'etc/tls-ca.pem')
         shutil.copyfile(config, root/'etc/network.conf')
         shutil.copyfile('config/motd', root/'etc/motd')
         install_zoneinfo(root/'usr/share/zoneinfo')
@@ -129,5 +140,6 @@ if __name__ == '__main__':
     parser.add_argument('layout', choices=('ext2', 'fat32'))
     parser.add_argument('--from-fat32', type=Path, help='import /bin from a legacy meniOS FAT-only disk')
     parser.add_argument('--size-mib', type=int, help='total disk size in MiB')
+    parser.add_argument('--tls-ca-bundle', type=Path, help='trusted PEM certificates for TLS clients')
     args = parser.parse_args()
-    build(args.image, args.output, args.config, args.layout, args.from_fat32, args.size_mib)
+    build(args.image, args.output, args.config, args.layout, args.from_fat32, args.size_mib, args.tls_ca_bundle)

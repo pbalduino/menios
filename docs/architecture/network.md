@@ -1015,3 +1015,7 @@ CNAME, PTR, negative replies and timeouts. The wire parser also passes ASan/UBSa
 `python3 scripts/qemu_dns_validation.py` runs a controlled Ethernet/DNS peer,
 checks native A/PTR and TCP fallback, counts cache/retry traffic, validates
 two-NIC source routing with competing default routes, and reloads a changed `/etc/network.conf` while the same client process remains alive.
+
+## TLS client
+
+Mbed TLS runs in the application process. The SDK adapter borrows a connected TCP descriptor, maps nonblocking send/receive to Mbed TLS callbacks and bounds poll waits using monotonic deadlines. X.509 verification uses the original DNS hostname, the locally provisioned trust anchors and operator-confirmed UTC. The kernel supplies entropy through getrandom and carries the encrypted TCP stream. [Deployment and SDK contract](../userspace/tls.md)

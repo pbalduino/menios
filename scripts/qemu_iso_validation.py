@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Boot the ISO with a disposable AHCI root disk that has no Limine configuration."""
 import argparse
+import qemu_tls_fixture
 import qemu_curl_fixture
 import json
 from pathlib import Path
@@ -88,7 +89,10 @@ def main():
     parser.add_argument('--utilities', action='store_true', help='check archives, Mosh aliases and text utilities on ext2')
     parser.add_argument('--native-ld', action='store_true', help='also exercise an image built with guest GNU ld')
     parser.add_argument('--http', action='store_true', help='validate native curl against a local HTTP fixture')
+    parser.add_argument('--tls', choices=('seeded', 'unseeded'), help='validate the userspace TLS client')
     args = parser.parse_args()
+    if args.tls and args.http:
+        parser.error('run the TLS and HTTP fixtures separately')
     if args.native_ld and not args.utilities:
         parser.error('--native-ld requires --utilities')
     out = Path(tempfile.mkdtemp(prefix='menios-iso-')).resolve()
@@ -103,6 +107,9 @@ def main():
                   '/bin/shell_check hardware /tmp/lsh.txt && /bin/echo LSH_OK > /dev/ttyS0\n')
     if args.http:
         servers, commands, cases = qemu_curl_fixture.start(image, out)
+        report += commands
+    if args.tls:
+        servers, commands, tls_cases = qemu_tls_fixture.start(image, out, args.tls == 'unseeded')
         report += commands
     if args.utilities:
         report += utility_fixture(image,out,args.native_ld)
@@ -119,7 +126,12 @@ def main():
     if args.http:
         command.extend(['-drive', f'file={out/"http-fat.hdd"},format=raw,if=none,id=curlstore',
                         '-device', 'ide-hd,drive=curlstore,bus=ahci.2'])
-    if args.http and not args.hardware:
+    if args.tls:
+        command.extend(['-rtc', 'base=2030-06-01T00:00:00,clock=vm'])
+        if args.tls == 'seeded':
+            command.extend(['-device', 'vmgenid,guid=auto', '-object', 'rng-builtin,id=entropy',
+                '-device', 'virtio-rng-pci,rng=entropy,disable-modern=on,disable-legacy=off'])
+    if (args.http or args.tls) and not args.hardware:
         command.extend(['-netdev', 'user,id=intel', '-device', 'e1000,netdev=intel,addr=05.0'])
     if args.hardware:
         command.extend(['-netdev', 'user,id=intel', '-device', 'e1000,netdev=intel,addr=05.0',
@@ -143,6 +155,10 @@ def main():
                         qemu_curl_fixture.verify(image, out, text, cases)
                         qemu_curl_fixture.verify_restart(image, out, command, args.timeout)
                         print('PASS native curl HTTP/1.1 transfers and error statuses')
+                    if args.tls:
+                        for name, status in tls_cases:
+                            assert f'\nTLS_{name} status={status}\n' in text, f'TLS {name} failed; see {serial}'
+                        print(f'PASS TLS {args.tls}: ' + ', '.join(name for name, _ in tls_cases))
                     if args.hardware:
                         assert '\nLSH_OK\n' in text, 'guest lsh inventory check failed'
                         print('PASS lsh PCI/ACPI inventory, SATA disk and unclaimed Ethernet card')
@@ -160,7 +176,7 @@ def main():
                 time.sleep(.1)
             raise TimeoutError('ISO did not reach the shell; inspect ISO boot configuration and serial.log')
         finally:
-            if args.http:
+            if args.http or args.tls:
                 for server in servers:
                     server.shutdown()
                     server.server_close()
