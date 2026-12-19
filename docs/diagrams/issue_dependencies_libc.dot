@@ -1,11 +1,12 @@
 digraph Issues {
-    graph [label="Userspace libraries and descriptor readiness | 2026-12-18", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
+    graph [label="Userspace libraries and descriptor readiness | 2026-12-19", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
     node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, color="#475569"];
     edge [color="#475569", arrowsize=0.65];
     rankdir=LR;
     issue71 [label="#71  closed\nTrack BSD socket API and libc\nintegration", fillcolor="#d7eddf"];
     issue96 [label="#96  closed\nImplement file descriptor\nmanagement and pipes", fillcolor="#d7eddf"];
     issue109 [label="#109  closed\nImplement pthread API and POSIX\nthreading support", fillcolor="#d7eddf"];
+    issue127 [label="#127  closed\nUTF-8 encoding and decoding", fillcolor="#d7eddf"];
     issue133 [label="#133  open\nAdd locale and\ninternationalization (i18n)\nframework", fillcolor="#fff0c5"];
     issue193 [label="#193  closed\nBuild minimal userland libc", fillcolor="#d7eddf"];
     issue208 [label="#208  closed\nIntegrate pipes into mosh shell\nfor command pipelines", fillcolor="#d7eddf"];
@@ -27,7 +28,7 @@ digraph Issues {
     issue340 [label="#340  closed\nImplement extended stdio functions\n(popen, tmpfile, setvbuf)", fillcolor="#d7eddf"];
     issue341 [label="#341  closed\nSocket API tracker (duplicate of\n#71)", fillcolor="#d7eddf"];
     issue342 [label="#342  closed\nImplement locale and\ninternationalization support", fillcolor="#d7eddf"];
-    issue343 [label="#343  open\nImplement wide-character and\nmultibyte string support", fillcolor="#fff0c5"];
+    issue343 [label="#343  closed\nImplement wide-character and\nmultibyte string support", fillcolor="#d7eddf"];
     issue344 [label="#344  closed\nImplement extended math library\nfunctions", fillcolor="#d7eddf"];
     issue345 [label="#345  open\nImplement regex and POSIX pattern\nmatching", fillcolor="#fff0c5"];
     issue346 [label="#346  open\nImplement dynamic loader (dlopen,\ndlsym, dlclose)", fillcolor="#fff0c5"];
@@ -78,6 +79,8 @@ digraph Issues {
     issue338 -> issue344;
     issue341 -> issue71 [style=dotted, label="duplicate"];
     issue342 -> issue133 [style=dotted, label="duplicate"];
+    issue127 -> issue343;
+    issue193 -> issue343;
     issue343 -> issue133 [label="wide-character APIs"];
     issue348 -> issue458;
     issue348 -> issue459;

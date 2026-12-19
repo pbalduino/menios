@@ -1820,67 +1820,6 @@ MENIOS_FLOAT_PARSER_ATTR double atof(const char* nptr) {
 
 #undef MENIOS_FLOAT_PARSER_ATTR
 
-size_t mbstowcs(wchar_t* dest, const char* src, size_t max) {
-  if(src == NULL) {
-    errno = EINVAL;
-    return (size_t)-1;
-  }
-
-  size_t count = 0;
-  if(dest == NULL || max == 0) {
-    while(src[count] != '\0') {
-      count++;
-    }
-    return count;
-  }
-
-  while(count < max && src[count] != '\0') {
-    dest[count] = (unsigned char)src[count];
-    count++;
-  }
-
-  if(count < max) {
-    dest[count] = L'\0';
-  } else {
-    dest[max - 1] = L'\0';
-  }
-
-  return count;
-}
-
-size_t wcstombs(char* dest, const wchar_t* src, size_t max) {
-  if(src == NULL) {
-    errno = EINVAL;
-    return (size_t)-1;
-  }
-
-  size_t count = 0;
-  if(dest == NULL || max == 0) {
-    while(src[count] != L'\0') {
-      count++;
-    }
-    return count;
-  }
-
-  while(count < max && src[count] != L'\0') {
-    wchar_t wc = src[count];
-    if(wc > 0xff) {
-      errno = EILSEQ;
-      return (size_t)-1;
-    }
-    dest[count] = (char)wc;
-    count++;
-  }
-
-  if(count < max) {
-    dest[count] = '\0';
-  } else {
-    dest[max - 1] = '\0';
-  }
-
-  return count;
-}
-
 char* mktemp(char* templ) {
   if(templ == NULL) {
     errno = EINVAL;

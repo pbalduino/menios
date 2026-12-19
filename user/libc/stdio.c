@@ -14,7 +14,7 @@
 #include <fcntl.h>
 #include <menios/syscall.h>
 #include <menios/syscall_user.h>
-#include <menios/stdio_internal.h>
+#include "stdio_private.h"
 #include <menios/pthread_internal.h>
 
 enum {
@@ -120,7 +120,7 @@ static void stream_unlock(void* arg) { funlockfile(arg); }
 
 // GCC runs this guard on normal C returns. pthread_exit unwinds the same
 // registered handler if a blocking read or write is cancelled.
-static void stream_leave(struct __menios_cleanup* guard) {
+void __menios_stream_leave(struct __menios_cleanup* guard) {
   if(!guard->arg) { return; }
 #ifdef MENIOS_HOST_TEST
   stream_unlock(guard->arg);
@@ -130,7 +130,7 @@ static void stream_leave(struct __menios_cleanup* guard) {
   guard->arg = NULL;
 }
 
-static void stream_enter(struct __menios_cleanup* guard, FILE* stream) {
+void __menios_stream_enter(struct __menios_cleanup* guard, FILE* stream) {
   guard->arg = stream;
   if(!stream) { return; }
   flockfile(stream);
@@ -139,10 +139,6 @@ static void stream_enter(struct __menios_cleanup* guard, FILE* stream) {
   __menios_cleanup_push(guard);
 #endif
 }
-
-#define STREAM_GUARD(file) \
-  struct __menios_cleanup guard __attribute__((cleanup(stream_leave))) = {0}; \
-  stream_enter(&guard, file)
 
 static void stream_mark_error(FILE* stream, int err) {
   if(stream == NULL) {
@@ -159,6 +155,7 @@ static void stream_reset_buffer(FILE* stream) {
   }
   stream->buffer_pos = 0;
   stream->buffer_end = 0;
+  stream->pushback_count = 0;
 }
 
 static bool stream_can_read(const FILE* stream) {
@@ -315,6 +312,7 @@ static int stream_prepare_for_write(FILE* stream) {
     if(stream->buffer_end > stream->buffer_pos) {
       unread = stream->buffer_end - stream->buffer_pos;
     }
+    unread += stream->pushback_count;
     if(unread > 0) {
       off_t rc = lseek(stream->fd, -(off_t)unread, SEEK_CUR);
       if(rc < 0) {
@@ -438,6 +436,8 @@ FILE* fopen(const char* filename, const char* mode) {
 
   stream->lock_owner = NULL;
   stream->lock_depth = 0;
+  stream->orientation = 0;
+  stream->pushback_count = 0;
   stream->buffering = _IOFBF;
   stream->child = 0;
   stream->fd = fd;
@@ -488,6 +488,8 @@ FILE* fdopen(int fd, const char* mode) {
 
   stream->lock_owner = NULL;
   stream->lock_depth = 0;
+  stream->orientation = 0;
+  stream->pushback_count = 0;
   stream->buffering = _IOFBF;
   stream->child = 0;
   stream->fd = fd;
@@ -544,7 +546,7 @@ int fclose(FILE* stream) {
     stream->last_op = FILE_LAST_OP_NONE;
     stream->flags = 0;
   } else {
-    stream_leave(&guard);
+    __menios_stream_leave(&guard);
     free(stream);
   }
 
@@ -586,6 +588,7 @@ long ftell(FILE* stream) {
   off_t position = stream->offset;
 
   if(stream->last_op == FILE_LAST_OP_READ) {
+    position -= stream->pushback_count;
     if(stream->buffer_end >= stream->buffer_pos) {
       position -= (off_t)(stream->buffer_end - stream->buffer_pos);
     }
@@ -610,6 +613,7 @@ int fseek(FILE* stream, long offset, int whence) {
   }
 
   if(stream->last_op == FILE_LAST_OP_READ && whence == SEEK_CUR) {
+    offset -= stream->pushback_count;
     if(stream->buffer_end >= stream->buffer_pos) {
       offset -= (long)(stream->buffer_end - stream->buffer_pos);
     }
@@ -637,8 +641,7 @@ void rewind(FILE* stream) {
   clearerr(stream);
 }
 
-size_t fread(void* ptr, size_t size, size_t nmemb, FILE* stream) {
-  STREAM_GUARD(stream);
+static size_t stream_read(void* ptr, size_t size, size_t nmemb, FILE* stream) {
   if(ptr == NULL || stream == NULL) {
     errno = EINVAL;
     return 0;
@@ -662,6 +665,9 @@ size_t fread(void* ptr, size_t size, size_t nmemb, FILE* stream) {
   unsigned char* out = (unsigned char*)ptr;
   size_t bytes_read = 0;
 
+  while(stream->pushback_count && bytes_read < total) {
+    out[bytes_read++] = stream->pushback[--stream->pushback_count];
+  }
   while(bytes_read < total) {
     if(stream->buffer_pos < stream->buffer_end) {
       size_t available = stream->buffer_end - stream->buffer_pos;
@@ -691,8 +697,7 @@ size_t fread(void* ptr, size_t size, size_t nmemb, FILE* stream) {
   return bytes_read / size;
 }
 
-size_t fwrite(const void* ptr, size_t size, size_t nmemb, FILE* stream) {
-  STREAM_GUARD(stream);
+static size_t stream_write(const void* ptr, size_t size, size_t nmemb, FILE* stream) {
   if(ptr == NULL || stream == NULL) {
     errno = EINVAL;
     return 0;
@@ -753,6 +758,47 @@ size_t fwrite(const void* ptr, size_t size, size_t nmemb, FILE* stream) {
   if(stream->buffering==_IOLBF && memchr(in,'\n',bytes_written) && stream_flush_write(stream)<0) { return 0; }
   return bytes_written / size;
 }
+
+static int stream_orient(FILE* stream, int mode) {
+  if(!stream) { errno = EINVAL; return 0; }
+  if(!stream->orientation && mode) { stream->orientation = mode > 0 ? 1 : -1; }
+  return stream->orientation;
+}
+
+int fwide(FILE* stream, int mode) {
+  STREAM_GUARD(stream);
+  return stream_orient(stream, mode);
+}
+
+size_t fread(void* ptr, size_t size, size_t nmemb, FILE* stream) {
+  STREAM_GUARD(stream);
+  if(stream && stream_orient(stream, -1) > 0) { return 0; }
+  return stream_read(ptr, size, nmemb, stream);
+}
+
+size_t fwrite(const void* ptr, size_t size, size_t nmemb, FILE* stream) {
+  STREAM_GUARD(stream);
+  if(stream && stream_orient(stream, -1) > 0) { return 0; }
+  return stream_write(ptr, size, nmemb, stream);
+}
+
+// Called while the outer wide I/O operation holds the stream lock.
+size_t __menios_wide_read(void* stream, unsigned char* dst, size_t n) {
+  return stream_read(dst, 1, n, stream);
+}
+size_t __menios_wide_write(void* stream, const unsigned char* src, size_t n) {
+  return stream_write(src, 1, n, stream);
+}
+int __menios_wide_unread(void* cookie, const unsigned char* bytes, size_t n) {
+  FILE* stream = cookie;
+  if(stream_prepare_for_read(stream) < 0 || n > sizeof(stream->pushback) - stream->pushback_count) {
+    return -1;
+  }
+  while(n) { stream->pushback[stream->pushback_count++] = bytes[--n]; }
+  return 0;
+}
+int __menios_wide_error(void* stream) { return ferror(stream); }
+void __menios_wide_encoding_error(void* stream) { stream_mark_error(stream, EILSEQ); }
 
 int setvbuf(FILE* stream,char* buffer,int mode,size_t size) {
   STREAM_GUARD(stream);
@@ -904,6 +950,7 @@ FILE* freopen(const char* filename, const char* mode, FILE* stream) {
   }
 
   stream->fd = fd;
+  stream->orientation = 0;
   unsigned preserved = stream->flags & FILE_FLAG_OWN_BUFFER;
   stream->flags = file_flags | preserved;
   stream_reset_buffer(stream);
@@ -975,6 +1022,28 @@ static void buffer_puts(fmt_buffer_t* buffer, const char* text, size_t length) {
   for(size_t i = 0; i < length; i++) {
     buffer_putc(buffer, text[i]);
   }
+}
+
+// Precision is a byte limit for narrow printf. Never emit part of a scalar.
+static int format_wide_text(fmt_buffer_t* buffer, const wchar_t* text, bool single,
+                            size_t limit, int width, bool left) {
+  size_t chars = 0, bytes = 0;
+  char encoded[MB_LEN_MAX];
+  while(bytes < limit && (single ? chars == 0 : text[chars] != 0)) {
+    size_t n = utf8_encode(text[chars], encoded);
+    if(!n) { errno = EILSEQ; return -1; }
+    if(n > limit - bytes) { break; }
+    bytes += n;
+    ++chars;
+  }
+  size_t padding = (size_t)width > bytes ? (size_t)width - bytes : 0;
+  if(!left) { for(size_t i = 0; i < padding; ++i) { buffer_putc(buffer, ' '); } }
+  for(size_t i = 0; i < chars; ++i) {
+    size_t n = utf8_encode(text[i], encoded);
+    buffer_puts(buffer, encoded, n);
+  }
+  if(left) { for(size_t i = 0; i < padding; ++i) { buffer_putc(buffer, ' '); } }
+  return 0;
 }
 
 static void format_number(fmt_buffer_t* buffer,
@@ -1155,6 +1224,18 @@ static int menios_vsnprintf(char* dest, size_t size, const char* format, va_list
     }
 
     char spec = *cursor++;
+    if(long_flag && (spec == 's' || spec == 'c')) {
+      wchar_t wc;
+      const wchar_t* text;
+      bool single = spec == 'c';
+      if(single) { wc = va_arg(args, wint_t); text = &wc; }
+      else { text = va_arg(args, const wchar_t*); }
+      size_t limit = !single && precision_specified ? (size_t)precision : SIZE_MAX;
+      if(format_wide_text(&buffer, text ? text : L"(null)", single, limit, field_width, left_align) < 0) {
+        return -1;
+      }
+      continue;
+    }
     switch(spec) {
       case 'd':
       case 'i': {
@@ -1537,7 +1618,7 @@ int ungetc(int ch, FILE* stream) {
     return EOF;
   }
 
-  if(stream->last_op != FILE_LAST_OP_READ) {
+  if(stream_orient(stream, -1) > 0 || stream->last_op != FILE_LAST_OP_READ) {
     return EOF;
   }
 
@@ -1776,6 +1857,31 @@ static int vsscanf_impl(const char* input, const char* format, va_list args) {
       return assigned;
     }
     fmt++;
+
+    if(length_mod == 'l' && (conv == 's' || conv == 'c')) {
+      bool word = conv == 's';
+      if(word) { skip_input_whitespace(&src); }
+      int limit = width > 0 ? width : (word ? INT_MAX : 1);
+      wchar_t* dst = suppress_assignment ? NULL : va_arg(args, wchar_t*);
+      int count = 0;
+      while(count < limit && *src && !(word && isspace((unsigned char)*src))) {
+        size_t used;
+        uint32_t scalar;
+        if(utf8_decode(src, &scalar, &used) < 0) {
+          errno = EILSEQ;
+          return assigned ? assigned : EOF;
+        }
+        if(dst) { dst[count] = scalar; }
+        ++count;
+        src += used;
+      }
+      if(!count || (!word && count != limit)) { return assigned ? assigned : EOF; }
+      if(dst) {
+        if(word) { dst[count] = 0; }
+        ++assigned;
+      }
+      continue;
+    }
 
     switch(conv) {
       case 'd':

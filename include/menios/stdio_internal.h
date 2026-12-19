@@ -18,6 +18,9 @@ struct _IO_FILE {
   pid_t         child;
   void*         lock_owner;
   unsigned      lock_depth;
+  int           orientation;
+  unsigned      pushback_count;
+  unsigned char pushback[8];
 };
 
 #endif /* MENIOS_STDIO_INTERNAL_H */

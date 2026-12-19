@@ -39,6 +39,40 @@ errno. See the [userspace pthread guide](../userspace/pthreads.md).
 `include/menios/syscall.h`. The [ABI reference](../architecture/syscall_abi.md)
 describes calling conventions and supported operations.
 
+## UTF-8 and wide characters
+
+The kernel and the SDK share the UTF-8 codec in `<string.h>`. Use
+`utf8_decode_n` on a byte span and `utf8_decode` on a NUL-terminated string.
+Both return zero for a complete Unicode scalar. The bounded decoder returns
+−2 for an incomplete prefix and −1 for malformed input. `utf8_validate`
+checks exactly the supplied length, including embedded NUL bytes.
+`utf8_strlen` counts scalars and returns `(size_t)-1` for malformed input.
+`utf8_encode` writes up to four bytes and returns their count.
+
+In userspace, `wchar_t` holds one scalar in a 32-bit object. The multibyte
+encoding is UTF-8 across the currently supported locale selections. Initialize
+an `mbstate_t` to zero and keep it across calls to `mbrtowc` when reading
+chunks. A result of `(size_t)-2` means the decoder retained a prefix. Supply
+the next bytes on the following call. An illegal sequence returns
+`(size_t)-1` and sets `errno` to `EILSEQ`. Use `mbsrtowcs` and
+`wcsrtombs` for bounded string conversions that can resume.
+
+The first byte or wide I/O operation selects a stream's orientation.
+`fwide(stream, 0)` queries it, and a successful `freopen` resets it.
+Use `fgetwc`, `fputwc`, `fwprintf` and `fwscanf` on wide streams.
+The wide string and formatted I/O routines use the pinned musl sources in
+the SDK build. meniOS supplies UTF-8 conversion, file positioning, buffering
+and locking. Programs that pass floating-point variadic arguments need
+`MENIOS_ENABLE_SSE=1` when compiling with the SDK wrapper.
+
+```sh
+make build unicode-check-payload
+python3 scripts/qemu_iso_validation.py --unicode
+```
+
+Console glyph rendering, keyboard input, normalization and locale-specific
+collation have separate trackers (#129, #130, #131 and #133).
+
 ## Floating-point math
 
 Compile floating-point programs with the x86-64 floating-point ABI enabled and put

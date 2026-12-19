@@ -1,0 +1,16 @@
+--- a/src/stdio/vfwscanf.c
++++ b/src/stdio/vfwscanf.c
+@@ -143,0 +144 @@
++			if (width > (INT_MAX - (*p - '0')) / 10) goto fmt_fail;
+@@ -246 +247,2 @@
+-				k = t=='c' ? width+1U : 31;
++				/* Reserve room for a full multibyte character even for %1mc. */
++				k = 31;
+--- a/src/stdio/vswscanf.c
++++ b/src/stdio/vswscanf.c
+@@ -29 +29 @@
+-	unsigned char buf[256];
++	unsigned char buf[UNGET + 256];
+@@ -31 +31 @@
+-		.buf = buf, .buf_size = sizeof buf,
++		.buf = buf + UNGET, .buf_size = sizeof buf - UNGET,

@@ -71,6 +71,10 @@ double atof(const char* nptr);
 double strtod(const char* nptr, char** endptr);
 float strtof(const char* nptr, char** endptr);
 #define strtold strtod
+#define MB_CUR_MAX 4
+int mblen(const char* src, size_t n);
+int mbtowc(wchar_t* wc, const char* src, size_t n);
+int wctomb(char* dest, wchar_t wc);
 size_t mbstowcs(wchar_t* dest, const char* src, size_t max);
 size_t wcstombs(char* dest, const wchar_t* src, size_t max);
 int abs(int value);

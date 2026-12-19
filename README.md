@@ -190,6 +190,7 @@ On the ext2 image, UID 0 owns `/root` with mode `0700`. Multiuser support must r
 
 ### Networking
 
+- **Unicode text** — The kernel and SDK validate and encode UTF-8. The SDK also supports restartable multibyte conversions, wide strings and wide stream I/O. [Using UTF-8 in the SDK](docs/design/userland_toolchain.md#utf-8-and-wide-characters)
 - **SDK math library** — `-lm` supplies real math functions in three precisions and floating-point error flags. [Building a floating-point program](docs/design/userland_toolchain.md#floating-point-math)
 - **jq** — JSON filtering in Mosh pipelines and files, including decimal literals and regular expressions. [Examples](docs/userspace/native_tools.md#jq)
 - **curl** — HTTP and authenticated HTTPS over IPv4 using HTTP/1.1. The SDK provides static libcurl and its headers after building the image. [Native tools](docs/userspace/native_tools.md)

@@ -89,6 +89,7 @@ def main():
     parser.add_argument('--timeout', type=float, default=90)
     parser.add_argument('--hardware', action='store_true', help='also validate lsh with supported and unclaimed PCI NICs')
     parser.add_argument('--jq', action='store_true', help='test packaged jq and upstream filter fixtures')
+    parser.add_argument('--unicode', action='store_true', help='exercise UTF-8, wide conversion and stdio')
     parser.add_argument('--math', action='store_true', help='exercise SDK libm and fenv in the guest')
     parser.add_argument('--utilities', action='store_true', help='check archives, Mosh aliases and text utilities on ext2')
     parser.add_argument('--native-ld', action='store_true', help='also exercise an image built with guest GNU ld')
@@ -119,6 +120,11 @@ def main():
     if args.jq:
         commands, jq_cases, jq_suites = qemu_jq_fixture.start(image, out)
         report += commands
+    if args.unicode:
+        edit(image, '/bin/unicode_check', Path('build/test/unicode_check.elf'))
+        report += ('/bin/unicode_check > /dev/ttyS0\n'
+                   '/bin/echo sample 42 > /tmp/unicode-input\n'
+                   '/bin/unicode_check --stdio < /tmp/unicode-input > /dev/ttyS0\n')
     if args.math:
         edit(image, '/bin/math_check', Path('build/test/math_check.elf'))
         report += '/bin/math_check > /dev/ttyS0\n'
@@ -196,6 +202,10 @@ def main():
                         print(f'PASS TLS {args.tls}: ' + ', '.join(name for name, _ in tls_cases))
                     if args.jq:
                         qemu_jq_fixture.verify(text, jq_cases, jq_suites)
+                    if args.unicode:
+                        assert '\nUNICODE_OK\n' in text, f'guest Unicode check failed; see {serial}'
+                        assert '\nWIDE_STDIO sample 42 🍌\n' in text, f'wide standard I/O failed; see {serial}'
+                        print('PASS scalar codec, restartable conversions, wide strings and I/O')
                     if args.math:
                         assert '\nLIBM_OK\n' in text, f'guest math check failed; see {serial}'
                         if args.native_ld:

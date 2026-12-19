@@ -9,6 +9,7 @@ extern "C" {
 #define PTHREAD_DESTRUCTOR_ITERATIONS 4
 #define PTHREAD_STACK_MIN 16384
 
+#define MB_LEN_MAX 4
 #define CHAR_BIT 8
 
 #define SCHAR_MIN  (-128)

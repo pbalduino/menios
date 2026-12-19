@@ -3,6 +3,8 @@
 #include <pthread.h>
 #include <locale.h>
 
+#include <wchar.h>
+
 struct pthread_value {
   pthread_key_t key;
   void* value;
@@ -19,6 +21,7 @@ struct pthread_context {
   char* tokenizer;
   char* environment_value;
   size_t environment_capacity;
+  mbstate_t mbrtowc_state, mbrlen_state, mbsrtowcs_state;
 };
 
 struct pthread_context* __menios_pthread_context(void);
