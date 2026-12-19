@@ -8,7 +8,7 @@ digraph Issues {
     issue109 [label="#109  closed\nImplement pthread API and POSIX\nthreading support", fillcolor="#d7eddf"];
     issue127 [label="#127  closed\nUTF-8 encoding and decoding", fillcolor="#d7eddf"];
     issue131 [label="#131  closed\nNormalization and Unicode text processing", fillcolor="#d7eddf"];
-    issue133 [label="#133  open\nAdd locale and\ninternationalization (i18n)\nframework", fillcolor="#fff0c5"];
+    issue133 [label="#133  closed\nAdd locale and\ninternationalization (i18n)\nframework", fillcolor="#d7eddf"];
     issue193 [label="#193  closed\nBuild minimal userland libc", fillcolor="#d7eddf"];
     issue208 [label="#208  closed\nIntegrate pipes into mosh shell\nfor command pipelines", fillcolor="#d7eddf"];
     issue211 [label="#211  closed\nExpose signal syscalls and\nuserspace API", fillcolor="#d7eddf"];

@@ -2,6 +2,7 @@
  * current call. The SDK owns locking, descriptor buffering and orientation. */
 #include "stdio_impl.h"
 #include <errno.h>
+#include <stdarg.h>
 #include <limits.h>
 #include <string.h>
 #include <wchar.h>
@@ -99,4 +100,14 @@ int __menios_format_wstream(void *cookie, const wchar_t *fmt, va_list args, int 
     if (ferror(&f) && errno == EILSEQ) __menios_wide_encoding_error(cookie);
     if (!ferror(&f) && f.wpos != f.wbase) write_bytes(&f, NULL, 0);
     return ferror(&f) ? -1 : ret;
+}
+
+/* Narrow stdio uses the same floating-point conversion as wide stdio. */
+int __menios_fp_snprintf(char *out, size_t size, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(out, size, fmt, ap);
+    va_end(ap);
+    return n;
 }

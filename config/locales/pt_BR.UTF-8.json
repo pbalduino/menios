@@ -1,0 +1,70 @@
+{
+  "name": "pt_BR.UTF-8",
+  "decimal": ",",
+  "thousands": ".",
+  "currency": "BRL ",
+  "symbol": "R$",
+  "precedes": 1,
+  "space": 1,
+  "date": "%d/%m/%Y",
+  "time": "%H:%M:%S",
+  "datetime": "%a %x %X",
+  "yes": "^[sS]",
+  "no": "^[nN]",
+  "am": "AM",
+  "pm": "PM",
+  "day": [
+    "domingo",
+    "segunda-feira",
+    "terça-feira",
+    "quarta-feira",
+    "quinta-feira",
+    "sexta-feira",
+    "sábado"
+  ],
+  "month": [
+    "janeiro",
+    "fevereiro",
+    "março",
+    "abril",
+    "maio",
+    "junho",
+    "julho",
+    "agosto",
+    "setembro",
+    "outubro",
+    "novembro",
+    "dezembro"
+  ],
+  "abday": [
+    "dom",
+    "seg",
+    "ter",
+    "qua",
+    "qui",
+    "sex",
+    "sáb"
+  ],
+  "abmonth": [
+    "jan",
+    "fev",
+    "mar",
+    "abr",
+    "mai",
+    "jun",
+    "jul",
+    "ago",
+    "set",
+    "out",
+    "nov",
+    "dez"
+  ],
+  "errors": [
+    "Arquivo ou diretório inexistente",
+    "Permissão negada",
+    "Argumento inválido",
+    "Memória insuficiente",
+    "Espaço insuficiente no dispositivo",
+    "Arquivo já existe"
+  ]
+}

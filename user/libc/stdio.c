@@ -1,3 +1,4 @@
+#include <locale.h>
 #define _GNU_SOURCE
 #include <limits.h>
 #include <ctype.h>
@@ -1058,7 +1059,7 @@ static void format_number(fmt_buffer_t* buffer,
                           bool precision_specified,
                           bool force_sign,
                           bool space_sign,
-                          const char* prefix) {
+                          const char* prefix, char grouping) {
   char digits_buf[64];
   size_t digit_index = 0;
   const char* digits = uppercase ? "0123456789ABCDEF" : "0123456789abcdef";
@@ -1092,6 +1093,7 @@ static void format_number(fmt_buffer_t* buffer,
   size_t prefix_len = prefix ? strlen(prefix) : 0;
   size_t sign_len = (sign != '\0') ? 1 : 0;
 
+  size_t separators = grouping && digit_index ? (digit_index-1)/3 : 0;
   size_t zero_count = 0;
   if(precision_specified) {
     if(precision > (int)digit_index) {
@@ -1099,13 +1101,13 @@ static void format_number(fmt_buffer_t* buffer,
     }
     zero_pad = false;
   } else if(zero_pad && !left_align && field_width > 0) {
-    int needed = field_width - (int)(sign_len + prefix_len + digit_index);
+    int needed = field_width - (int)(sign_len + prefix_len + digit_index + separators);
     if(needed > 0) {
       zero_count = (size_t)needed;
     }
   }
 
-  size_t content_len = sign_len + prefix_len + zero_count + digit_index;
+  size_t content_len = sign_len + prefix_len + zero_count + digit_index + separators;
   size_t pad_len = 0;
   if(field_width > 0 && (size_t)field_width > content_len) {
     pad_len = (size_t)field_width - content_len;
@@ -1130,6 +1132,7 @@ static void format_number(fmt_buffer_t* buffer,
   }
 
   for(size_t i = 0; i < digit_index; i++) {
+    if(i && grouping && (digit_index-i)%3 == 0) buffer_putc(buffer,grouping);
     buffer_putc(buffer, digits_buf[digit_index - 1 - i]);
   }
 
@@ -1139,6 +1142,14 @@ static void format_number(fmt_buffer_t* buffer,
     }
   }
 }
+
+#ifdef MENIOS_HOST_TEST
+/* Standalone host stdio tests use the host floating-point formatter. */
+extern int __snprintf_chk(char *, size_t, int, size_t, const char *, ...);
+#define __menios_fp_snprintf(s,n,...) __snprintf_chk(s,n,0,(size_t)-1,__VA_ARGS__)
+#else
+extern int __menios_fp_snprintf(char *, size_t, const char *, ...);
+#endif
 
 static int menios_vsnprintf(char* dest, size_t size, const char* format, va_list args) {
   fmt_buffer_t buffer = {
@@ -1162,6 +1173,7 @@ static int menios_vsnprintf(char* dest, size_t size, const char* format, va_list
     bool force_sign = false;
     bool space_sign = false;
     bool alternate_form = false;
+    bool grouped = false;
 
     bool parsing_flags = true;
     while(parsing_flags) {
@@ -1170,6 +1182,7 @@ static int menios_vsnprintf(char* dest, size_t size, const char* format, va_list
         case '0': zero_pad_flag = true; cursor++; break;
         case '+': force_sign = true; cursor++; break;
         case ' ': space_sign = true; cursor++; break;
+        case '\'': grouped = true; cursor++; break;
         case '#': alternate_form = true; cursor++; break;
         default: parsing_flags = false; break;
       }
@@ -1219,6 +1232,9 @@ static int menios_vsnprintf(char* dest, size_t size, const char* format, va_list
       }
     }
 
+    bool long_double = *cursor == 'L';
+    if(long_double) ++cursor;
+
     if(left_align) {
       zero_pad_flag = false;
     }
@@ -1254,7 +1270,7 @@ static int menios_vsnprintf(char* dest, size_t size, const char* format, va_list
                       precision_specified,
                       force_sign,
                       space_sign,
-                      NULL);
+                      NULL, grouped ? localeconv()->thousands_sep[0] : 0);
         break;
       }
       case 'u':
@@ -1277,7 +1293,7 @@ static int menios_vsnprintf(char* dest, size_t size, const char* format, va_list
                       precision_specified,
                       false,
                       false,
-                      prefix);
+                      prefix, grouped && base == 10 ? localeconv()->thousands_sep[0] : 0);
         break;
       }
       case 'x':
@@ -1299,7 +1315,7 @@ static int menios_vsnprintf(char* dest, size_t size, const char* format, va_list
                       precision_specified,
                       false,
                       false,
-                      prefix);
+                      prefix, 0);
         break;
       }
       case 'p': {
@@ -1317,7 +1333,30 @@ static int menios_vsnprintf(char* dest, size_t size, const char* format, va_list
                       precision_specified,
                       false,
                       false,
-                      prefix);
+                      prefix, 0);
+        break;
+      }
+      case 'a': case 'A': case 'e': case 'E':
+      case 'f': case 'F': case 'g': case 'G': {
+        char fmt[18], *p = fmt;
+        *p++='%';
+        if(left_align) *p++='-';
+        if(zero_pad_flag) *p++='0';
+        if(force_sign) *p++='+';
+        if(space_sign) *p++=' ';
+        if(alternate_form) *p++='#';
+        if(grouped) *p++='\'';
+        memcpy(p,"*.*L",4);
+        p+=4;
+        *p++=spec;
+        *p=0;
+        long double value = long_double ? va_arg(args,long double) : va_arg(args,double);
+        size_t avail = dest && buffer.index < size ? size-buffer.index : 0;
+        int length = __menios_fp_snprintf(avail ? dest+buffer.index : NULL,avail,fmt,
+                                         field_width,precision_specified ? precision : -1,value);
+        if(length < 0) return -1;
+        buffer.index += (size_t)length;
+        buffer.written += (size_t)length;
         break;
       }
       case 's': {
@@ -1632,51 +1671,14 @@ int ungetc(int ch, FILE* stream) {
   return ch;
 }
 
-static const struct {
-  int code;
-  const char* text;
-} errno_table[] = {
-  { EINVAL, "Invalid argument" },
-  { ENOMEM, "Out of memory" },
-  { ENOENT, "No such file or directory" },
-  { EIO,    "Input/output error" },
-  { EPERM,  "Operation not permitted" },
-  { EACCES, "Permission denied" },
-  { ENOSYS, "Function not implemented" },
-  { EISDIR, "Is a directory" },
-  { EBADF,  "Bad file descriptor" },
-  { EROFS,  "Read-only file system" },
-  { EFBIG,  "File too large" },
-  { ENOSPC, "No space left on device" },
-};
-
-static const char* menios_strerror(int err) {
-  for(size_t i = 0; i < sizeof(errno_table) / sizeof(errno_table[0]); i++) {
-    if(errno_table[i].code == err) {
-      return errno_table[i].text;
-    }
-  }
-  return NULL;
-}
-
-void perror(const char* s) {
-  const char* message = menios_strerror(errno);
-  char fallback[64];
-
-  if(message == NULL) {
-    snprintf(fallback, sizeof(fallback), "Unknown error %d", errno);
-    message = fallback;
-  }
-
-  if(s != NULL && *s != '\0') {
-    char buffer[256];
-    snprintf(buffer, sizeof(buffer), "%s: %s\n", s, message);
-    write(STDERR_FILENO, buffer, strlen(buffer));
-  } else {
-    char buffer[256];
-    snprintf(buffer, sizeof(buffer), "%s\n", message);
-    write(STDERR_FILENO, buffer, strlen(buffer));
-  }
+void perror(const char *s) {
+  int error = errno;
+  char message[128], buffer[256];
+  if(strerror_r(error,message,sizeof(message)))
+    snprintf(message,sizeof(message),"Unknown error %d",error);
+  if(s && *s) snprintf(buffer,sizeof(buffer),"%s: %s\n",s,message);
+  else snprintf(buffer,sizeof(buffer),"%s\n",message);
+  write(STDERR_FILENO,buffer,strlen(buffer));
 }
 
 typedef struct {

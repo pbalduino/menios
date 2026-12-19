@@ -1,3 +1,4 @@
+#include <locale.h>
 #include <ctype.h>
 #include <limits.h>
 #include <float.h>
@@ -1373,7 +1374,7 @@ static MENIOS_FLOAT_PARSER_ATTR strto_parse_result_t parse_decimal_number(const 
   }
 
   int frac_digits = 0;
-  if(*p == '.') {
+  if(*p == localeconv()->decimal_point[0]) {
     p++;
     while(isdigit((unsigned char)*p)) {
       int digit = *p - '0';
@@ -1502,7 +1503,7 @@ static MENIOS_FLOAT_PARSER_ATTR strto_parse_result_t parse_hex_number(const char
     p++;
   }
 
-  if(*p == '.') {
+  if(*p == localeconv()->decimal_point[0]) {
     p++;
     while(true) {
       int digit = hex_value(*p);

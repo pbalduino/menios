@@ -17,6 +17,6 @@ make -C "$src" -f "$port/wchar.mk" -j4 ARCH=x86_64 \
 mkdir -p "$(dirname "$output")"
 "$OBJCOPY" --keep-global-symbol='wcs*' --keep-global-symbol='wmem*' --wildcard \
     --keep-global-symbol=__menios_format_wstream --keep-global-symbol=vswprintf \
-    --keep-global-symbol=vswscanf --redefine-sym ___errno_location=__menios_errno_location \
+    --keep-global-symbol=__menios_fp_snprintf --keep-global-symbol=vswscanf --redefine-sym ___errno_location=__menios_errno_location \
     "$src/wide.o" "$output.tmp"
 mv "$output.tmp" "$output"

@@ -14,3 +14,61 @@
 @@ -31 +31 @@
 -		.buf = buf, .buf_size = sizeof buf,
 +		.buf = buf + UNGET, .buf_size = sizeof buf - UNGET,
+--- a/src/stdio/vfprintf.c
++++ b/src/stdio/vfprintf.c
+@@ -179,0 +180,3 @@
++extern char __menios_numeric_radix(void);
++extern char __menios_numeric_separator(void);
++
+@@ -185,0 +189,2 @@
++	char radix=__menios_numeric_radix();
++	char separator=(fl & GROUPED) ? __menios_numeric_separator() : 0;
+@@ -247 +252 @@
+-			if (s-buf==1 && (y||p>0||(fl&ALT_FORM))) *s++='.';
++			if (s-buf==1 && (y||p>0||(fl&ALT_FORM))) *s++=radix;
+@@ -369 +374,5 @@
+-		if (e>0) l+=e;
++		if (e>0) {
++			l+=e;
++			if (separator && e/3>INT_MAX-l) return -1;
++			if (separator) l+=e/3;
++		}
+@@ -390,3 +399,8 @@
+-			out(f, s, buf+9-s);
+-		}
+-		if (p || (fl&ALT_FORM)) out(f, ".", 1);
++			if (separator) {
++				for (; s<buf+9; ++s, --e) {
++					out(f,s,1);
++					if (e>0 && e%3==0) out(f,&separator,1);
++				}
++			} else out(f,s,buf+9-s);
++		}
++		if (p || (fl&ALT_FORM)) out(f, &radix, 1);
+@@ -407 +421 @@
+-				if (p>0||(fl&ALT_FORM)) out(f, ".", 1);
++				if (p>0||(fl&ALT_FORM)) out(f, &radix, 1);
+--- a/src/internal/floatscan.c
++++ b/src/internal/floatscan.c
+@@ -0,0 +1 @@
++extern char __menios_numeric_radix(void);
+@@ -64,0 +66 @@
++	int radix=__menios_numeric_radix();
+@@ -87 +89 @@
+-	if (c=='.') {
++	if (c==radix) {
+@@ -93,2 +95,2 @@
+-	for (; c-'0'<10U || c=='.'; c = shgetc(f)) {
+-		if (c == '.') {
++	for (; c-'0'<10U || c==radix; c = shgetc(f)) {
++		if (c == radix) {
+@@ -315,0 +318 @@
++	int radix=__menios_numeric_radix();
+@@ -332 +335 @@
+-	if (c=='.') {
++	if (c==radix) {
+@@ -339,2 +342,2 @@
+-	for (; c-'0'<10U || (c|32)-'a'<6U || c=='.'; c = shgetc(f)) {
+-		if (c=='.') {
++	for (; c-'0'<10U || (c|32)-'a'<6U || c==radix; c = shgetc(f)) {
++		if (c==radix) {

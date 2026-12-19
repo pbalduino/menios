@@ -128,7 +128,7 @@ digraph Issues {
     issue130 [label="#130  closed\nAdd Unicode support to keyboard\ninput processing", fillcolor="#d7eddf"];
     issue131 [label="#131  closed\nAdd Unicode normalization and text\nprocessing utilities", fillcolor="#d7eddf"];
     issue132 [label="#132  closed\nUpdate filesystem and VFS for\nUnicode filename support", fillcolor="#d7eddf"];
-    issue133 [label="#133  open\nAdd locale and\ninternationalization (i18n)\nframework", fillcolor="#fff0c5"];
+    issue133 [label="#133  closed\nAdd locale and\ninternationalization (i18n)\nframework", fillcolor="#d7eddf"];
     issue134 [label="#134  open\nCreate comprehensive Unicode test\nsuite and validation", fillcolor="#fff0c5"];
     issue135 [label="#135  closed\nAdd code coverage reporting to\nunit tests with Gcov integration", fillcolor="#d7eddf"];
     issue136 [label="#136  closed\nImplement device filesystem\ninfrastructure and /dev directory", fillcolor="#d7eddf"];

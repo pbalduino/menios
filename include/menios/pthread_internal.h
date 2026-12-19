@@ -16,6 +16,8 @@ struct pthread_context {
   struct pthread_value* values;
   int error;
   locale_t locale;
+  struct lconv conventions;
+  char locale_query[6 * 16];
   struct tm time_result;
   char time_string[26];
   char* tokenizer;

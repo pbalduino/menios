@@ -38,7 +38,8 @@ int main(void) {
   and `clearenv` serialize updates. Direct access to `environ` and edits to
   strings supplied to `putenv` require application synchronization.
 - `newlocale`, `duplocale`, `uselocale` and `freelocale` support the SDK's
-  C/POSIX locale. A newly created thread starts in the global locale.
+  independent regional categories. A newly created thread starts in the global locale.
+  See [regional settings](locales.md) for selection and ownership.
   Time conversions read the current TZ setting into caller-local storage.
 - The heap is shared. A thread may free or reallocate a block allocated by
   another thread once the application has handed over ownership. The allocator

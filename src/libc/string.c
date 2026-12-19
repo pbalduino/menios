@@ -1,3 +1,4 @@
+#include "locale_internal.h"
 #include <assert.h>
 #ifndef MENIOS_KERNEL
 #include <ctype.h>
@@ -145,6 +146,10 @@ static const char* const error_messages[] = {
 
 static const char* error_message(int error) {
   if(error < 0 || (size_t)error >= sizeof(error_messages) / sizeof(error_messages[0])) { return NULL; }
+#if !defined(MENIOS_KERNEL) && (!defined(MENIOS_HOST_TEST) || defined(MENIOS_LOCALE_TEST))
+  const char *translated = __menios_error_translation(error);
+  if(translated) return translated;
+#endif
   return error_messages[error];
 }
 
@@ -511,9 +516,11 @@ size_t strcspn(const char* s, const char* reject) {
   return count;
 }
 
+#if defined(MENIOS_KERNEL) || (defined(MENIOS_HOST_TEST) && !defined(MENIOS_LOCALE_TEST))
 int strcoll(const char* s1, const char* s2) {
   return strcmp(s1, s2);
 }
+#endif
 
 #ifndef MENIOS_KERNEL
 

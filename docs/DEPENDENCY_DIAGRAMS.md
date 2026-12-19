@@ -1,6 +1,6 @@
 # Project diagrams
 
-The full and libc views were updated on 2026-12-19 for the Unicode console, keyboard, text and filename work (#128–#132), UTF-8 codec (#127) and wide-character libc support (#343). The other focused views were last checked on 2026-12-17. Green boxes are closed issues
+The full and libc views were updated on 2026-12-19 for the Unicode console, keyboard, filenames, text processing and regional locales (#128–#133), UTF-8 codec (#127) and wide-character libc support (#343). The other focused views were last checked on 2026-12-17. Green boxes are closed issues
 and yellow boxes are open issues. A solid arrow runs from a prerequisite to
 the issue that uses it. Dashed blue arrows connect a subtask to its tracker.
 A dotted arrow identifies a duplicate. Closure can also mean that work moved to
@@ -28,7 +28,7 @@ The full graph includes the SQLite port (#466) used by hibernation metadata,
 the package database and structured logging. Archive support (#467) supplies
 tar and gzip for timezone data. Symbolic links (#468) work in tmpfs and ext2.
 The edge from ext2 (#227) records the dependency for persistent links used by the system image. The libc and full views
-show #342 as a duplicate of the locale tracker (#133).
+show #342 as a duplicate of the completed locale framework (#133).
 
 After editing documentation, check which diagrams describe the changed facts.
 For a change to an issue's status or dependencies, review both the full graph

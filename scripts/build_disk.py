@@ -98,6 +98,10 @@ def build(image, out, config, layout, legacy_bin=None, size_mib=None, tls_ca_bun
             shutil.copyfile(tls_ca_bundle, root/'etc/tls-ca.pem')
         shutil.copyfile(config, root/'etc/network.conf')
         shutil.copyfile('config/motd', root/'etc/motd')
+        for catalog in Path('config/locales/messages').glob('*.cat'):
+            folder = root/'usr/share/locale'/catalog.stem/'LC_MESSAGES'
+            folder.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(catalog, folder/'menios.cat')
         install_zoneinfo(root/'usr/share/zoneinfo')
         (root/'etc/timezone').write_text('UTC\n')
         (root/'home/.moshrc').write_text('/bin/motd\n')

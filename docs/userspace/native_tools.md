@@ -79,7 +79,8 @@ jq -c -f /home/filter.jq /home/data.json
 The SDK cross-compiles libjq, bundled decNumber and Oniguruma into one static
 guest executable. Decimal input retains its literal precision on output. Many
 arithmetic operations convert to double. Regex filters include `test`, `match`
-and `sub`. The port uses the C locale and the SDK math library. Use `tgamma`
+and `sub`. jq adopts the environment locale and keeps the JSON decimal point
+when a regional locale uses a decimal comma. It uses the SDK math library. Use `tgamma`
 or `lgamma` for the respective gamma operations. The legacy `gamma` filter
 reports an unavailable math function. jq uses its bundled `strptime` parser
 with libc's UTC and local time functions. On meniOS it skips the optional

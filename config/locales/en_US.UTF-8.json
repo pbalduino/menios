@@ -1,0 +1,62 @@
+{
+  "name": "en_US.UTF-8",
+  "decimal": ".",
+  "thousands": ",",
+  "currency": "USD ",
+  "symbol": "$",
+  "precedes": 1,
+  "space": 0,
+  "date": "%m/%d/%Y",
+  "time": "%I:%M:%S %p",
+  "datetime": "%a %x %X",
+  "yes": "^[yY]",
+  "no": "^[nN]",
+  "am": "AM",
+  "pm": "PM",
+  "day": [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday"
+  ],
+  "month": [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December"
+  ],
+  "abday": [
+    "Sun",
+    "Mon",
+    "Tue",
+    "Wed",
+    "Thu",
+    "Fri",
+    "Sat"
+  ],
+  "abmonth": [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec"
+  ]
+}

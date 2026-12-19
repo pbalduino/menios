@@ -80,8 +80,9 @@ one more byte for the terminator. A short buffer or malformed input returns
 `unicode_compare(a, b, ignore_case, &order)` returns zero on success.
 It compares folded base letters, then canonically ordered accents, then
 case when requested. For example, `Straße` and `STRASSE` compare equal
-with `ignore_case`. This ordering is locale-neutral. Regional collation,
-locale switching and message catalogs are tracked in #133.
+with `ignore_case`. This ordering is locale-neutral. Use `strcoll` and
+`strxfrm` for regional ordering. See [regional settings](../userspace/locales.md)
+for category selection, currency, localized dates and message catalogs.
 
 Run `unicode-demo` for a multilingual rendering sample and scalar widths.
 `unicode-demo --bench` times 1,000 canonical caseless comparisons using

@@ -47,6 +47,8 @@ char* strrchr(const char* s, int c);
 char* strpbrk(const char* s, const char* accept);
 size_t strspn(const char* s, const char* accept);
 size_t strcspn(const char* s, const char* reject);
+size_t strxfrm(char *dest, const char *src, size_t capacity);
+size_t strxfrm_l(char *dest, const char *src, size_t capacity, locale_t loc);
 int strcoll_l(const char* s1, const char* s2, locale_t locale);
 int strcoll(const char* s1, const char* s2);
 char* strerror(int errnum);

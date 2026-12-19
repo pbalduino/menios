@@ -4,6 +4,10 @@
 #include <menios/syscall.h>
 #include <sys/time.h>
 #include <time.h>
+#if !defined(MENIOS_KERNEL) && (!defined(MENIOS_HOST_TEST) || defined(MENIOS_LOCALE_TEST))
+#define REGIONAL_TIME 1
+#include <langinfo.h>
+#endif
 #if !defined(MENIOS_KERNEL) && !defined(MENIOS_HOST_TEST)
 #include "zoneinfo.h"
 #endif
@@ -31,6 +35,7 @@ static void* resolve_host_symbol(const char* name) {
 
 static const char* const WEEKDAY_NAMES[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
 static const char* const MONTH_NAMES[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+#ifndef REGIONAL_TIME
 static const char* const WEEKDAY_FULL_NAMES[] = {
   "Sunday",
   "Monday",
@@ -55,6 +60,7 @@ static const char* const MONTH_FULL_NAMES[] = {
   "December"
 };
 static const char* const AM_PM_STRINGS[] = {"AM", "PM"};
+#endif
 
 typedef struct {
   int  offset_seconds;
@@ -713,10 +719,10 @@ double difftime(time_t end, time_t beginning) {
 }
 #endif
 
-size_t strftime(char* restrict dest,
+static size_t format_time(char* restrict dest,
                 size_t max,
                 const char* restrict format,
-                const struct tm* restrict tm) {
+                const struct tm* restrict tm, locale_t loc) {
   if(dest == NULL || format == NULL || tm == NULL || max == 0) {
     if(dest != NULL && max > 0) {
       dest[0] = '\0';
@@ -757,7 +763,11 @@ size_t strftime(char* restrict dest,
           dest[0] = '\0';
           return 0;
         }
+#ifdef REGIONAL_TIME
+        const char *name = nl_langinfo_l((spec == 'a' ? ABDAY_1 : DAY_1) + wday, loc);
+#else
         const char* name = (spec == 'a') ? WEEKDAY_NAMES[wday] : WEEKDAY_FULL_NAMES[wday];
+#endif
         if(!append_buffer(dest, max, &pos, name, (size_t)-1)) {
           dest[0] = '\0';
           return 0;
@@ -771,7 +781,11 @@ size_t strftime(char* restrict dest,
           dest[0] = '\0';
           return 0;
         }
+#ifdef REGIONAL_TIME
+        const char *name = nl_langinfo_l((spec == 'b' ? ABMON_1 : MON_1) + month, loc);
+#else
         const char* name = (spec == 'b') ? MONTH_NAMES[month] : MONTH_FULL_NAMES[month];
+#endif
         if(!append_buffer(dest, max, &pos, name, (size_t)-1)) {
           dest[0] = '\0';
           return 0;
@@ -850,15 +864,35 @@ size_t strftime(char* restrict dest,
           dest[0] = '\0';
           return 0;
         }
+#ifdef REGIONAL_TIME
+        const char *ampm = nl_langinfo_l(hour >= 12 ? PM_STR : AM_STR, loc);
+#else
         const char* ampm = AM_PM_STRINGS[(hour >= 12) ? 1 : 0];
-        if(!append_buffer(dest, max, &pos, ampm, 2)) {
+#endif
+        if(!append_buffer(dest, max, &pos, ampm, strlen(ampm))) {
           dest[0] = '\0';
           return 0;
         }
         break;
       }
+      case 'x':
+      case 'X':
+      case 'c':
+      case 'r': {
+#ifdef REGIONAL_TIME
+        nl_item item = spec == 'x' ? D_FMT : spec == 'X' ? T_FMT : spec == 'r' ? T_FMT_AMPM : D_T_FMT;
+        const char *pattern = nl_langinfo_l(item,loc);
+#else
+        const char *pattern = spec == 'x' ? "%m/%d/%y" : spec == 'X' ? "%H:%M:%S" :
+                              spec == 'r' ? "%I:%M:%S %p" : "%a %b %e %H:%M:%S %Y";
+#endif
+        size_t added = format_time(dest + pos, max - pos, pattern, tm, loc);
+        if(!added) { dest[0] = 0; return 0; }
+        pos += added;
+        break;
+      }
       case 'R':
-        if(strftime(dest + pos, max - pos, "%H:%M", tm) == 0) {
+        if(format_time(dest + pos, max - pos, "%H:%M", tm, loc) == 0) {
           dest[0] = '\0';
           return 0;
         }
@@ -877,7 +911,7 @@ size_t strftime(char* restrict dest,
         }
         break;
       case 'T':
-        if(strftime(dest + pos, max - pos, "%H:%M:%S", tm) == 0) {
+        if(format_time(dest + pos, max - pos, "%H:%M:%S", tm, loc) == 0) {
           dest[0] = '\0';
           return 0;
         }
@@ -901,7 +935,7 @@ size_t strftime(char* restrict dest,
         }
         break;
       case 'F':
-        if(strftime(dest + pos, max - pos, "%Y-%m-%d", tm) == 0) {
+        if(format_time(dest + pos, max - pos, "%Y-%m-%d", tm, loc) == 0) {
           dest[0] = '\0';
           return 0;
         }
@@ -946,6 +980,15 @@ size_t strftime(char* restrict dest,
 
   return pos;
 }
+
+size_t strftime(char *restrict out, size_t size, const char *restrict fmt, const struct tm *restrict tm) {
+  return format_time(out,size,fmt,tm,NULL);
+}
+#ifndef MENIOS_KERNEL
+size_t strftime_l(char *out, size_t size, const char *fmt, const struct tm *tm, locale_t loc) {
+  return format_time(out,size,fmt,tm,loc);
+}
+#endif
 
 int nanosleep(const struct timespec* req, struct timespec* rem) {
   if(req == NULL) {

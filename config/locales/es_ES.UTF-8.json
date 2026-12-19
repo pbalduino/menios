@@ -1,0 +1,70 @@
+{
+  "name": "es_ES.UTF-8",
+  "decimal": ",",
+  "thousands": ".",
+  "currency": "EUR ",
+  "symbol": "€",
+  "precedes": 0,
+  "space": 1,
+  "date": "%d/%m/%Y",
+  "time": "%H:%M:%S",
+  "datetime": "%a %x %X",
+  "yes": "^[sS]",
+  "no": "^[nN]",
+  "am": "a. m.",
+  "pm": "p. m.",
+  "day": [
+    "domingo",
+    "lunes",
+    "martes",
+    "miércoles",
+    "jueves",
+    "viernes",
+    "sábado"
+  ],
+  "month": [
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre"
+  ],
+  "abday": [
+    "dom",
+    "lun",
+    "mar",
+    "mié",
+    "jue",
+    "vie",
+    "sáb"
+  ],
+  "abmonth": [
+    "ene",
+    "feb",
+    "mar",
+    "abr",
+    "may",
+    "jun",
+    "jul",
+    "ago",
+    "sep",
+    "oct",
+    "nov",
+    "dic"
+  ],
+  "errors": [
+    "No existe el archivo o el directorio",
+    "Permiso denegado",
+    "Argumento no válido",
+    "Memoria insuficiente",
+    "No queda espacio en el dispositivo",
+    "El archivo ya existe"
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "name": "C",
+  "decimal": ".",
+  "thousands": "",
+  "currency": "",
+  "symbol": "",
+  "precedes": 0,
+  "space": 0,
+  "date": "%m/%d/%y",
+  "time": "%H:%M:%S",
+  "datetime": "%a %b %e %H:%M:%S %Y",
+  "yes": "^[yY]",
+  "no": "^[nN]",
+  "am": "AM",
+  "pm": "PM",
+  "day": [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday"
+  ],
+  "month": [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December"
+  ],
+  "abday": [
+    "Sun",
+    "Mon",
+    "Tue",
+    "Wed",
+    "Thu",
+    "Fri",
+    "Sat"
+  ],
+  "abmonth": [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec"
+  ]
+}

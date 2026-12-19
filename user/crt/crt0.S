@@ -10,25 +10,22 @@
 _start:
     xor    %ebp, %ebp
 
-    // Preserve argc/argv/envp across library initialization.
-    push   %rdx
-    push   %rsi
-    push   %rdi
-    call   __menios_init_libc
-    pop    %rdi
-    pop    %rsi
-    pop    %rdx
-
-    // Align the stack for the call into main.
+    // Every call site needs a 16-byte aligned stack. Preserve the entry
+    // arguments and main's result in callee-saved registers across libc.
     and    $-16, %rsp
+    mov    %rdi, %r12
+    mov    %rsi, %r13
+    mov    %rdx, %r14
+    call   __menios_init_libc
+    mov    %r12, %rdi
+    mov    %r13, %rsi
+    mov    %r14, %rdx
     call   main
 
-    // Capture the return value before finalizers run.
+    mov    %eax, %r12d
     mov    %eax, %edi
-    push   %rdi
     call   __menios_fini_libc
-    pop    %rdi
-
+    mov    %r12d, %edi
     call   exit
 
 1:

@@ -322,7 +322,7 @@ USERLIBC_SOURCES = user/libc/multibyte.c user/libc/wideio.c user/libc/dirname.c 
 	src/libc/errno.c \
 	src/libc/fcntl.c \
 	src/libc/itoa.c \
-	src/libc/locale.c \
+	src/libc/locale.c src/libc/catalog.c src/libc/collation.c src/libc/monetary.c \
 	src/libc/mman.c \
 	src/libc/brk.c \
 	src/libc/sysv_ipc.c \
@@ -345,11 +345,11 @@ USERLIBC_CFLAGS = $(USER_CCFLAGS) -Iuser/libc
 
 USERLIBC_OBJS = $(patsubst %.c,$(SDK_OBJ_DIR)/%.o,$(USERLIBC_SOURCES))
 $(patsubst %.c,$(SDK_OBJ_DIR)/%.o,$(PTHREAD_SOURCES)): include/pthread.h include/menios/pthread_internal.h
-$(addprefix $(SDK_OBJ_DIR)/,src/libc/errno.o src/libc/string.o src/libc/time.o user/libc/environ.o user/libc/stdio.o): include/menios/pthread_internal.h
+$(addprefix $(SDK_OBJ_DIR)/,src/libc/errno.o src/libc/string.o src/libc/time.o src/libc/locale.o user/libc/environ.o user/libc/stdio.o): include/menios/pthread_internal.h
 src/kernel/proc/proc.o src/kernel/proc/current.o: override CFLAGS += -g
 # Keep the deadline dispatch and mutex return paths optimized and unwindable.
 src/kernel/proc/proc.o src/kernel/proc/kmutex.o: override CFLAGS += -O2 -fno-omit-frame-pointer -fno-optimize-sibling-calls
-$(SDK_OBJ_DIR)/user/libc/wideio.o: private USERLIBC_CFLAGS += -msse2 -m80387
+$(SDK_OBJ_DIR)/user/libc/stdio.o $(SDK_OBJ_DIR)/src/libc/monetary.o $(SDK_OBJ_DIR)/user/libc/wideio.o: private USERLIBC_CFLAGS += -msse2 -m80387
 $(SDK_OBJ_DIR)/user/libc/multibyte.o: include/wchar.h include/menios/pthread_internal.h
 $(SDK_OBJ_DIR)/user/libc/stdio.o $(SDK_OBJ_DIR)/user/libc/wideio.o: include/menios/stdio_internal.h user/libc/stdio_private.h include/wchar.h
 CRT_OBJS = $(patsubst %.S,$(SDK_OBJ_DIR)/%.o,$(CRT_SOURCES))
@@ -750,7 +750,7 @@ else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' $@"
 endif
 
-$(USER_PROGRAM_ELFS): $(SDK_LINKER_SCRIPT) $(SDK_LIB)
+$(USER_PROGRAM_ELFS): $(SDK_LINKER_SCRIPT) $(SDK_LIB) $(SDK_STARTUP)
 
 $(MOSH_ELF): app/mosh/mosh.c | sdk
 ifeq ($(OS_NAME),linux)
@@ -761,7 +761,7 @@ else
 endif
 
 $(foreach p,$(SIMPLE_UTILS),$(eval $(OBJDIR)/usermode/$(p).elf: app/$(p)/$(p).c))
-$(BUILD_DIR)/ports/tcc-0.9.27/tcc: vendor/tcc-dist/tcc-0.9.27.tar.bz2 ports/tcc/build.sh ports/tcc/menios.patch $(SDK_LIB) | sdk
+$(BUILD_DIR)/ports/tcc-0.9.27/tcc: vendor/tcc-dist/tcc-0.9.27.tar.bz2 ports/tcc/build.sh ports/tcc/menios.patch $(SDK_LIB) $(SDK_STARTUP) | sdk
 ifeq ($(OS_NAME),linux)
 	ports/tcc/build.sh
 else
@@ -774,7 +774,7 @@ else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
 endif
 
-$(OBJDIR)/usermode/curl.elf: vendor/curl-dist/curl-8.24.0.tar.xz ports/curl/build.sh ports/curl/menios.patch $(SDK_LIB_DIR)/libmeniostls.a $(SDK_LIB) $(SDK_DIR)/.headers-stamp | sdk
+$(OBJDIR)/usermode/curl.elf: vendor/curl-dist/curl-8.24.0.tar.xz ports/curl/build.sh ports/curl/menios.patch $(SDK_LIB_DIR)/libmeniostls.a $(SDK_LIB) $(SDK_STARTUP) $(SDK_DIR)/.headers-stamp | sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(dir $@)
 	ports/curl/build.sh
@@ -1073,7 +1073,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-unicode test-ext2 test-random test-vm-region test-ahci-dma test-scheduler test-percpu test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl test-cron
+	$(MAKE) test-locale test-unicode test-ext2 test-random test-vm-region test-ahci-dma test-scheduler test-percpu test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl test-cron
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -1448,6 +1448,7 @@ unicode-check-payload: $(SDK_LIB) $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(BUILD_DIR)/test
 	MENIOS_ENABLE_SSE=1 $(SDK_BIN_DIR)/menios-gcc -fno-builtin test/user_unicode_check.c -o $(BUILD_DIR)/test/unicode_check.elf
+	MENIOS_ENABLE_SSE=1 $(SDK_BIN_DIR)/menios-gcc -fno-builtin test/user_locale_check.c -o $(BUILD_DIR)/test/locale_check.elf
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
 endif
@@ -2006,4 +2007,26 @@ ifeq ($(OS_NAME),linux)
 	$(BUILD_DIR)/test/test_unicode_console
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) --platform linux/amd64 -v "$$(pwd):/mnt" -w /mnt $(DOCKER_IMAGE) make test-unicode
+endif
+
+LOCALE_PROFILES = $(addprefix config/locales/,C.json en_US.UTF-8.json es_ES.UTF-8.json pt_BR.UTF-8.json)
+$(BUILD_DIR)/generated/locales.inc: scripts/compile_locales.py $(LOCALE_PROFILES)
+	@mkdir -p $(@D)
+	python3 $^ > $@.tmp && mv $@.tmp $@
+
+$(addprefix $(SDK_OBJ_DIR)/src/libc/,locale.o string.o catalog.o collation.o monetary.o): src/libc/locale_internal.h
+$(SDK_OBJ_DIR)/src/libc/locale.o: $(BUILD_DIR)/generated/locales.inc
+$(SDK_OBJ_DIR)/src/libc/locale.o: private USERLIBC_CFLAGS += -I$(BUILD_DIR)/generated
+
+.PHONY: test-locale
+test-locale: $(BUILD_DIR)/generated/locales.inc
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_HOST_TEST -DMENIOS_LOCALE_TEST -DUNITY_EXCLUDE_SETJMP_H \
+		-fno-builtin -ffunction-sections -fdata-sections -Iinclude -I$(BUILD_DIR)/generated -Wl,--gc-sections \
+		test/test_locale.c test/unity.c src/libc/locale.c src/libc/collation.c src/libc/string.c \
+		src/libc/errno.c src/libc/unicode.c src/libc/utf8proc.c -o $(BUILD_DIR)/test/test_locale
+	$(BUILD_DIR)/test/test_locale
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) --platform linux/amd64 -v "$$(pwd):/mnt" -w /mnt $(DOCKER_IMAGE) make test-locale
 endif
