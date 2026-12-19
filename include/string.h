@@ -19,6 +19,13 @@ int	memcmp(const void *s1, const void *s2, size_t len);
 void* memchr(const void *s, int c, size_t len);
 void*	memfind(const void *s, int32_t c, size_t len);
 
+// Decoders return 0 on success, -1 for malformed UTF-8, -2 for a short span.
+int utf8_decode_n(const char* s, size_t len, uint32_t* scalar, size_t* used);
+int utf8_decode(const char* nul_terminated, uint32_t* scalar, size_t* used);
+size_t utf8_encode(uint32_t scalar, char* out); // Up to four bytes, zero on error.
+size_t utf8_strlen(const char* s); // Scalar count or (size_t)-1 on error.
+bool utf8_validate(const char* s, size_t len);
+
 size_t strlen(const char *s);
 
 void strrev(char str[], int32_t length);

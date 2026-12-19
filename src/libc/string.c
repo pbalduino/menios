@@ -226,9 +226,8 @@ size_t strlen(const char* s) {
  * characters, the function will return 'maxlen'.
  */
 size_t strnlen(const char* s, size_t maxlen) {
-  uint16_t len = 0;
-
-  while(s[len] && len++ < maxlen);
+  size_t len = 0;
+  while(len < maxlen && s[len]) { ++len; }
 
   return len;
 }
@@ -791,4 +790,71 @@ int ffs(int value) {
   }
 
   return index;
+}
+
+// Decode one scalar without inspecting bytes beyond it or the supplied span.
+int utf8_decode_n(const char* s, size_t len, uint32_t* scalar, size_t* used) {
+  if(!s || !scalar || !used) { return -1; }
+  *used = 0;
+  if(!len) { return -2; }
+  unsigned lead = (unsigned char)s[0], width;
+  uint32_t value;
+  if(lead < 0x80) { width = 1; value = lead; }
+  else if(lead >= 0xc2 && lead <= 0xdf) { width = 2; value = lead & 31; }
+  else if(lead >= 0xe0 && lead <= 0xef) { width = 3; value = lead & 15; }
+  else if(lead >= 0xf0 && lead <= 0xf4) { width = 4; value = lead & 7; }
+  else { return -1; }
+
+  for(unsigned i = 1; i < width; ++i) {
+    if(i == len) { return -2; }
+    unsigned b = (unsigned char)s[i];
+    if(b < 0x80 || b > 0xbf) { return -1; }
+    if(i == 1 && ((lead == 0xe0 && b < 0xa0) || (lead == 0xed && b >= 0xa0) ||
+                  (lead == 0xf0 && b < 0x90) || (lead == 0xf4 && b >= 0x90))) { return -1; }
+    value = (value << 6) | (b & 63);
+  }
+  *scalar = value;
+  *used = width;
+  return 0;
+}
+
+int utf8_decode(const char* s, uint32_t* scalar, size_t* used) {
+  return utf8_decode_n(s, 4, scalar, used);
+}
+
+size_t utf8_encode(uint32_t scalar, char* out) {
+  if(!out || scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff)) { return 0; }
+  if(scalar < 0x80) { out[0] = (char)scalar; return 1; }
+  unsigned width = scalar < 0x800 ? 2 : scalar < 0x10000 ? 3 : 4;
+  for(unsigned i = width - 1; i; --i) {
+    out[i] = (char)(0x80 | (scalar & 63));
+    scalar >>= 6;
+  }
+  static const unsigned char leads[] = {0, 0, 0xc0, 0xe0, 0xf0};
+  out[0] = (char)(leads[width] | scalar);
+  return width;
+}
+
+bool utf8_validate(const char* s, size_t len) {
+  while(len) {
+    uint32_t scalar;
+    size_t used;
+    if(utf8_decode_n(s, len, &scalar, &used)) { return false; }
+    s += used;
+    len -= used;
+  }
+  return true;
+}
+
+size_t utf8_strlen(const char* s) {
+  size_t count = 0;
+  if(!s) { return (size_t)-1; }
+  while(*s) {
+    uint32_t scalar;
+    size_t used;
+    if(utf8_decode(s, &scalar, &used)) { return (size_t)-1; }
+    s += used;
+    ++count;
+  }
+  return count;
 }
