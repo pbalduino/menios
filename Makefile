@@ -15,6 +15,7 @@ TCP_SELFTEST ?= 0
 DOCKER_ENV += --env TCP_SELFTEST=$(TCP_SELFTEST)
 UDP_SELFTEST ?= 0
 DOCKER_ENV += --env UDP_SELFTEST=$(UDP_SELFTEST)
+TLS_CA_BUNDLE ?= config/tls/AmazonRootCA1.pem
 NETWORK_CONFIG ?= config/network.conf
 DOCKER_ENV += --env NETWORK_CONFIG="$(NETWORK_CONFIG)"
 TIMER_SELFTEST ?= 0
@@ -137,7 +138,7 @@ KERNEL_SRC = src/libc/qsort.c src/kernel/fs/ext2/ext2.c $(EXT2_SOURCES) $(TINYCR
 	src/kernel/fs/procfs/procfs.c \
 	src/kernel/fs/tmpfs/tmpfs.c \
 	src/kernel/fs/vfs/vfs.c \
-	src/kernel/hw/hw.c \
+	src/kernel/hw/hw.c src/kernel/hw/fw_cfg.c \
 	src/kernel/hw/inventory.c \
 	src/kernel/hw/ioport.c \
 	src/kernel/input/keyboard.c \
@@ -428,10 +429,11 @@ QEMU_MEMORY = size=2G,maxmem=2G
 QEMU_X86_64 = qemu-system-x86_64
 QEMU_LOG_FILE=com1.log
 QEMU_RNG ?= -device vmgenid,guid=auto -object rng-builtin,id=entropy -device virtio-rng-pci,disable-modern=on,disable-legacy=off,rng=entropy
+QEMU_TLS_CLOCK ?= -fw_cfg name=opt/org.menios/tls-utc,string=$$(date -u +%s)
 QEMU_NET ?= -nic user,model=e1000
 QEMU_OPTS = -smp cpus=2,maxcpus=4,sockets=1,dies=1,clusters=1,cores=2 \
 	-vga std \
-	$(QEMU_NET) $(QEMU_RNG) \
+	$(QEMU_NET) $(QEMU_RNG) $(QEMU_TLS_CLOCK) \
 	-no-reboot \
 	-M q35 \
 	-m $(QEMU_MEMORY) \

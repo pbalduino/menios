@@ -1,5 +1,6 @@
 #include <kernel/smp.h>
 #include <kernel/heap.h>
+#include <kernel/hw.h>
 #include <kernel/condvar.h>
 #include <kernel/file.h>
 #include <kernel/fs/core.h>
@@ -934,6 +935,15 @@ void poll_file_final(file_t* file) { (void)file; }
 void poll_fd_closed(proc_info_p group, int fd, file_t* file) { (void)group; (void)fd; (void)file; }
 #endif
 void poll_tick(void) {}
+bool hardware_tls_clock_snapshot(char** out, size_t* size) {
+  const char text[] = "0 0\n";
+  *out = kmalloc(sizeof(text));
+  if(!*out) { return false; }
+  memcpy(*out, text, sizeof(text));
+  *size = sizeof(text) - 1;
+  return true;
+}
+
 uint64_t random_syscall(syscall_frame_t* frame) { (void)frame; return -ENOSYS; }
 int random_file_flags(file_t* file, int cmd, unsigned flags) { (void)file; (void)cmd; (void)flags; return -EINVAL; }
 uint64_t epoll_syscall(syscall_frame_t* frame) { return (frame->rax = -ENOSYS); }

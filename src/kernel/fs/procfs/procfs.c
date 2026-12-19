@@ -95,6 +95,7 @@ static const procfs_entry_t procfs_entries[] = {
   { "hardware", hardware_snapshot },
   { "loadavg", procfs_load },
   { "processes", procfs_processes },
+  { "tls_clock", hardware_tls_clock_snapshot },
 };
 
 static size_t procfs_entry_count(void) {

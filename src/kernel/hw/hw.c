@@ -15,6 +15,19 @@
 #include <errno.h>
 #include <string.h>
 
+static uint64_t boot_utc, boot_generation;
+static bool has_generation_id;
+
+bool hardware_tls_clock_snapshot(char** out, size_t* size) {
+  uint64_t generation = random_generation();
+  char* text = kmalloc(48);
+  if(!text) { return false; }
+  *size = vprintk(text, "%llu %llu\n", (unsigned long long)generation,
+                  (unsigned long long)(generation == boot_generation ? boot_utc : 0));
+  *out = text;
+  return true;
+}
+
 static bool bind_vm_generation(uacpi_namespace_node* node) {
   uacpi_u64 status;
   uacpi_object* addr = NULL;
@@ -34,6 +47,7 @@ static bool bind_vm_generation(uacpi_namespace_node* node) {
     }
   }
   uacpi_object_unref(addr);
+  has_generation_id = id != NULL;
   random_bind_generation(id);
   serial_printf("random: VM generation ID %s\n", id ? "online" : "unavailable, entropy disabled");
   return id != NULL;
@@ -127,6 +141,8 @@ static uacpi_ns_iteration_decision register_device(void* ctx, uacpi_namespace_no
   if(driver) {
     binding = (hardware_binding_t){driver->name, driver->module, 0};
     if(!strcmp(driver->module, "pciroot")) { remember_root(root, node); }
+  } else if(hid && !strcmp(hid, "QEMU0002")) {
+    binding = (hardware_binding_t){"QEMU firmware configuration", "fw_cfg", fw_cfg_read_boot_utc(&boot_utc)};
   } else if(hid && !strcmp(hid, "QEMUVGID")) {
     binding = (hardware_binding_t){"VM generation ID", "vmgenid", bind_vm_generation(node) ? 0 : -ENODEV};
   }
@@ -162,4 +178,6 @@ void hardware_initialize(void) {
   driver_registry_init();
   logk("Probing hardware\n");
   uacpi_namespace_for_each_node_depth_first(uacpi_namespace_root(), register_device, &root);
+  boot_generation = random_generation();
+  if(!has_generation_id) { boot_utc = 0; }
 }

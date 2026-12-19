@@ -12,6 +12,8 @@ typedef struct menios_tls menios_tls;
 
 /* Supply independently verified UTC once per boot and at least every 24 hours. */
 int menios_tls_set_time(time_t utc);
+/* Apply a management-host sample supplied at QEMU launch. */
+int menios_tls_set_boot_time(void);
 
 /* Borrow a connected TCP descriptor through free(). Each call has its own
  * timeout in milliseconds. A failed handshake leaves *out NULL. */

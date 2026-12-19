@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 // Names in a binding have static lifetime. An empty binding denotes an unclaimed device.
 typedef struct {
@@ -12,6 +13,8 @@ typedef struct {
 } hardware_binding_t;
 
 void hardware_initialize(void);
+int fw_cfg_read_boot_utc(uint64_t* utc);
+bool hardware_tls_clock_snapshot(char** out, size_t* size);
 // Boot enumerators publish before userspace starts. Source names have static lifetime. Addresses and details are copied.
 void hardware_publish(const char* source, const char* address, hardware_binding_t binding,
                       const char* details, ...);

@@ -334,4 +334,4 @@ libc stub resolver using a recursive server, not a local recursive DNS service.
 IPv6, forwarding, fragmentation/reassembly, DNS search domains/DNSSEC and
 interactive terminal TCP sessions remain outside this delivery.
 
-SDK applications can authenticate TCP peers and exchange encrypted data with the TLS 1.2 client after provisioning time, trust anchors and entropy. [TLS setup and socket API](tls.md)
+SDK applications can authenticate TCP peers and exchange encrypted data with the TLS 1.2 client with a seeded RNG, confirmed UTC and a trusted CA. The default QEMU launch supplies entropy and host UTC, and the standard disk includes Amazon Root CA 1. [TLS setup and socket API](tls.md)

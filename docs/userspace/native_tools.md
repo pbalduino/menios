@@ -18,9 +18,9 @@ The image installs curl 8.24.0 in `/bin/curl`. The SDK installs the static libcu
 
 ### Run an HTTPS transfer
 
-1. Provision the service's PEM trust anchors at build time with `make build TLS_CA_BUNDLE=config/service-roots.pem`. The image installs them in `/etc/tls-ca.pem`. Each new TLS connection reads the file. To rotate the anchors, replace the file through a trusted channel and reconnect. A single transfer can select a different trusted PEM file with `--cacert`.
+1. The image includes Amazon Root CA 1 in `/etc/tls-ca.pem`. Build with `TLS_CA_BUNDLE=config/service-roots.pem` to replace it, or `TLS_CA_BUNDLE=` to omit it. A single transfer can select a different PEM file with `--cacert`.
 2. Use a seeded kernel RNG. QEMU's standard `make run` supplies virtio-rng. On physical hardware a supported trusted entropy source must seed the kernel. With TLS compiled in, upstream libcurl also needs random bytes for its hash tables at global initialization. Without them the CLI exits with status 2 even for HTTP, and `curl_global_init` returns `CURLE_FAILED_INIT`.
-3. Confirm the guest clock with `/sbin/tlsclock VERIFIED_UTC_UNIX_SECONDS` using the current time from a trusted external clock. This confirmation expires after 24 hours and must be repeated after boot or restore. HTTP transfers require neither a CA bundle nor clock confirmation. [Entropy, time, trust anchors and VM snapshots](tls.md)
+3. With `make run` on a trusted synchronized host, init confirms UTC automatically. On physical hardware, after snapshot restore or after the 24-hour confirmation expires, use `/sbin/tlsclock VERIFIED_UTC_UNIX_SECONDS` with fresh UTC from a trusted external clock. HTTP transfers require neither a CA bundle nor clock confirmation. [Entropy, time, trust anchors and VM snapshots](tls.md)
 
 Use the DNS name from the server certificate in the URL. For a service on a QEMU host, `--resolve` can map that name to the host's IP while retaining SNI and hostname verification.
 

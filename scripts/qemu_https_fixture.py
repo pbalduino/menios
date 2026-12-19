@@ -1,4 +1,5 @@
 """Exercise the installed CLI and libcurl against disposable HTTPS peers."""
+from hashlib import sha256
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 import ssl
@@ -52,10 +53,16 @@ def serve(context):
     return peer
 
 
-def start(image, out, unseeded):
+def start(image, out, unseeded, boot_clock=False):
     certificates(out)
     edit(image, '/home/test-ca.pem', out/'root.pem')
-    edit(image, '/etc/tls-ca.pem', operation='delete')
+    if boot_clock:
+        installed = out/'installed-ca.pem'
+        edit(image, '/etc/tls-ca.pem', installed, 'read')
+        der = ssl.PEM_cert_to_DER_cert(installed.read_text())
+        assert sha256(der).hexdigest() == '8ecde6884f3d87b1125ba31ac3fcb13d7016de7f57cc904fe1cb97c6ae98196e'
+    else:
+        edit(image, '/etc/tls-ca.pem', operation='delete')
     edit(image, '/bin/curl_check', Path('build/test/curl_check.elf'))
     servers = {}
     for name in ('good',) if unseeded else ('good', 'rsa', 'wrong', 'untrusted', 'expired'):
@@ -87,11 +94,17 @@ def start(image, out, unseeded):
     def easy(name, path, expected):
         return f'/bin/curl_check https {mapping(name)} {url(name, path)} {expected}'
 
+    if boot_clock:
+        check('boot_clock', cli('good', 'chunk', '--cacert /home/test-ca.pem'))
+    else:
+        if not unseeded:
+            check('clock', cli('good', 'chunk'), 60)
+        check('confirm', '/sbin/tlsclock 1906502400')
     if not unseeded:
-        check('clock', cli('good', 'chunk'), 60)
-    check('confirm', '/sbin/tlsclock 1906502400')
-    if not unseeded:
-        check('missing_ca', cli('good', 'chunk'), 77)
+        if boot_clock:
+            check('default_ca_rejects_test_peer', cli('good', 'chunk'), 60)
+        else:
+            check('missing_ca', cli('good', 'chunk'), 77)
         commands.append('/bin/echo invalid > /etc/tls-ca.pem')
         check('malformed', cli('good', 'chunk'), 77)
         check('explicit_ca', cli('good', 'chunk', '--cacert /home/test-ca.pem'))

@@ -456,6 +456,7 @@ digraph Issues {
     issue477 [label="#477  closed\nAdd lsh to list detected hardware\nand driver support", fillcolor="#d7eddf"];
     issue478 [label="#478  closed\nAuthenticated HTTPS in curl", fillcolor="#d7eddf"];
     issue479 [label="#479  closed\nPort the jq JSON processor\nto meniOS userspace", fillcolor="#d7eddf"];
+    issue480 [label="#480  closed\nProvision the HTTPS root and\nconfirm QEMU boot time", fillcolor="#d7eddf"];
 
     issue6 -> issue99;
     issue12 -> issue101;
@@ -981,5 +982,6 @@ digraph Issues {
     issue338 -> issue479;
     issue344 -> issue479 [label="math functions"];
     issue441 -> issue478;
+    issue478 -> issue480;
     issue457 -> issue478;
 }

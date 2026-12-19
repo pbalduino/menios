@@ -18,6 +18,10 @@ so the generator can detect a restored VM. Userspace
 consumes the generator through devfs or a syscall. The hardware interface and
 seed policy are documented in [kernel randomness](random.md).
 
+## QEMU firmware configuration
+
+On x86 the ACPI device `QEMU0002` identifies the firmware configuration ports. The kernel checks the QEMU signature and reads the decimal UTC launch sample from `opt/org.menios/tls-utc`. Init can confirm this sample when the VM generation-ID device is available. A generation change withdraws the boot sample and invalidates the prior TLS confirmation. [TLS time and trust policy](../userspace/tls.md)
+
 ## ACPI Runtime Integration
 
 Runtime services are handled through uACPI. The glue layer in
@@ -47,4 +51,4 @@ handoffs and completion waits. `python3 scripts/qemu_shell_validation.py
 --powerdown-only` boots a disposable snapshot, checks disk/network access and
 uses QMP to inject a real ACPI power-button event.
 
-_Last updated: 2026-12-17_
+_Last updated: 2026-12-18_

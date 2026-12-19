@@ -13,14 +13,28 @@
 
 #define CLOCK_FILE "/tmp/tls-clock"
 #define CLOCK_LEASE (24 * 60 * 60)
-struct clock_sample { time_t utc, monotonic; };
+#define CLOCK_TOLERANCE 60
+struct clock_sample {
+    time_t utc, monotonic;
+    unsigned long long generation;
+};
+
+// The kernel reads the launch sample once and withdraws it on VM generation change.
+static int read_clock_context(unsigned long long *generation, long long *boot_utc) {
+    FILE *file = fopen("/proc/tls_clock", "r");
+    if (!file) return -1;
+    char line[48];
+    int ok = fgets(line, sizeof(line), file) && sscanf(line, "%llu %lld", generation, boot_utc) == 2;
+    fclose(file);
+    return ok ? 0 : -1;
+}
 
 static int plausible(time_t utc) {
     return utc >= 946684800 && utc <= 253402300799LL;
 }
 
 static int agrees(time_t rtc, time_t utc) {
-    return plausible(rtc) && rtc >= utc - 60 && rtc <= utc + 60;
+    return plausible(rtc) && rtc >= utc - CLOCK_TOLERANCE && rtc <= utc + CLOCK_TOLERANCE;
 }
 
 static int clock_on_tmpfs(void) {
@@ -36,14 +50,14 @@ static int clock_on_tmpfs(void) {
     return found;
 }
 
-int menios_tls_set_time(time_t utc) {
+static int save_time(time_t utc, unsigned long long generation) {
     struct timespec mono;
     if (!clock_on_tmpfs() || !plausible(utc) || !agrees(time(NULL), utc) ||
         clock_gettime(CLOCK_MONOTONIC, &mono) < 0) {
         errno = ENODATA;
         return -1;
     }
-    struct clock_sample sample = {utc, mono.tv_sec};
+    struct clock_sample sample = {utc, mono.tv_sec, generation};
     int fd = open(CLOCK_FILE, O_CREAT | O_WRONLY | O_TRUNC, 0600);
     if (fd < 0) return -1;
     ssize_t n = write(fd, &sample, sizeof(sample));
@@ -54,6 +68,28 @@ int menios_tls_set_time(time_t utc) {
     return -1;
 }
 
+int menios_tls_set_time(time_t utc) {
+    unsigned long long generation;
+    long long boot_utc;
+    if (read_clock_context(&generation, &boot_utc) < 0) {
+        errno = ENODATA;
+        return -1;
+    }
+    return save_time(utc, generation);
+}
+
+int menios_tls_set_boot_time(void) {
+    unsigned long long generation;
+    long long boot_utc;
+    struct timespec mono;
+    if (clock_gettime(CLOCK_MONOTONIC, &mono) < 0 || mono.tv_sec > CLOCK_TOLERANCE ||
+        read_clock_context(&generation, &boot_utc) < 0 || !boot_utc) {
+        errno = ENODATA;
+        return -1;
+    }
+    return save_time(boot_utc, generation);
+}
+
 time_t menios_tls_time(time_t *out) {
     struct timespec mono;
     struct clock_sample sample;
@@ -62,7 +98,10 @@ time_t menios_tls_time(time_t *out) {
     if (fd >= 0) {
         ssize_t n = read(fd, &sample, sizeof(sample));
         close(fd);
-        if (n == sizeof(sample) && plausible(sample.utc) && sample.monotonic >= 0 &&
+        unsigned long long generation;
+        long long boot_utc;
+        if (n == sizeof(sample) && read_clock_context(&generation, &boot_utc) == 0 &&
+            sample.generation == generation && plausible(sample.utc) && sample.monotonic >= 0 &&
             clock_gettime(CLOCK_MONOTONIC, &mono) == 0 && mono.tv_sec >= sample.monotonic) {
             time_t age = mono.tv_sec - sample.monotonic;
             if (age < CLOCK_LEASE && agrees(time(NULL), sample.utc + age))

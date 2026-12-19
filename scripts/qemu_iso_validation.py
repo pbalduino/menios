@@ -96,7 +96,11 @@ def main():
     network.add_argument('--https', choices=('seeded', 'unseeded'), help='test authenticated curl transfers')
     network.add_argument('--http', action='store_true', help='validate native curl against a local HTTP fixture')
     network.add_argument('--tls', choices=('seeded', 'unseeded'), help='validate the userspace TLS client')
+    parser.add_argument('--https-clock', choices=('boot', 'stale', 'malformed'),
+                        help='supply a QEMU firmware UTC sample for the seeded HTTPS fixture')
     args = parser.parse_args()
+    if args.https_clock and args.https != 'seeded':
+        parser.error('--https-clock requires --https seeded')
     entropy_mode = args.tls or args.https
     if args.jq and entropy_mode == 'unseeded':
         parser.error('--jq needs a seeded guest for /dev/urandom')
@@ -130,7 +134,7 @@ def main():
         servers, commands, cases = qemu_curl_fixture.start(image, out)
         report += commands
     if args.https:
-        servers, commands, https_cases = qemu_https_fixture.start(image, out, args.https == 'unseeded')
+        servers, commands, https_cases = qemu_https_fixture.start(image, out, args.https == 'unseeded', args.https_clock == 'boot')
         report += commands
     if args.tls:
         servers, commands, tls_cases = qemu_tls_fixture.start(image, out, args.tls == 'unseeded')
@@ -150,6 +154,9 @@ def main():
     if args.http:
         command.extend(['-drive', f'file={out/"http-fat.hdd"},format=raw,if=none,id=curlstore',
                         '-device', 'ide-hd,drive=curlstore,bus=ahci.2'])
+    if args.https_clock:
+        utc = {'boot': '1906502400', 'stale': '1906502000', 'malformed': '1906502400x'}[args.https_clock]
+        command.extend(['-fw_cfg', f'name=opt/org.menios/tls-utc,string={utc}'])
     if entropy_mode:
         command.extend(['-rtc', 'base=2030-06-01T00:00:00,clock=vm'])
     if args.http or entropy_mode == 'seeded' or args.jq:

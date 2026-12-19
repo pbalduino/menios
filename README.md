@@ -284,8 +284,8 @@ image from `config/network.conf`. See [network usage](docs/userspace/network.md)
 for static configuration, multiple NICs, manual DHCP and troubleshooting.
 
 The SDK provides IPv4 UDP/TCP sockets, A/PTR DNS resolution and authenticated
-TLS 1.2 client connections. TLS requires a seeded kernel RNG, operator-confirmed
-UTC and a provisioned CA bundle. The native curl and SDK libcurl use that backend for HTTPS over HTTP/1.1.
+TLS 1.2 client connections. The standard image includes Amazon Root CA 1. On a synchronized host,
+`make run` supplies boot UTC and virtio-rng so HTTPS works after network setup. The native curl and SDK libcurl use that backend for HTTPS over HTTP/1.1.
 QEMU covers the networking tests. Physical hardware validation, IPv6, fragmentation
 and forwarding remain open. [TLS setup](docs/userspace/tls.md) · [Networking roadmap](https://github.com/pbalduino/menios/issues/431)
 

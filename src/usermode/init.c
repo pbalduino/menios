@@ -172,6 +172,22 @@ static void run_shell(void) {
 #endif
 }
 
+static void confirm_boot_time(void) {
+  long pid = __menios_syscall0(SYS_FORK);
+  if(pid == 0) {
+    static char path[] = "/sbin/tlsclock";
+    char* argv[] = {path, "--boot", NULL};
+    exec_program(path, argv);
+    __menios_syscall1(SYS_EXIT, 1);
+  }
+  int status = 1;
+  if(pid > 0 && __menios_syscall3(SYS_WAITPID, pid, (long)&status, 0) == pid && status == 0) {
+    write_log("[init] TLS clock confirmed from host UTC\n");
+  } else {
+    write_log("[init] TLS clock awaits manual confirmation\n");
+  }
+}
+
 static void start_configured_cron(void) {
   const char* const tables[] = {"/etc/crontab", "/var/spool/cron/crontabs/root"};
   for(size_t i = 0; i < sizeof(tables) / sizeof(tables[0]); ++i) {
@@ -234,6 +250,7 @@ static int reap_children(long shell, long* network, unsigned* retry, int* shell_
 
 void _start(void) {
   bind_stdio();
+  confirm_boot_time();
   write_str(STDOUT_FILENO, "[init] meniOS init process online\n");
   write_log("[init] _start entering loop\n");
 

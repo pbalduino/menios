@@ -4,11 +4,15 @@ The meniOS SDK provides a static TLS 1.2 client for connected TCP sockets. It us
 
 ## Provision a client
 
-1. Obtain the intended service's trust anchors through an authenticated channel. Build the image with `make build TLS_CA_BUNDLE=config/service-roots.pem`, substituting the path to your PEM file. On macOS, place it inside the repository so the build container can read it. The builder installs it as `/etc/tls-ca.pem`. An operator can also install or rotate that file offline. Supply one or more complete PEM certificate blocks separated by whitespace, up to 256 KiB total. The default image has no trust anchors. Each new connection loads the current file.
-2. Boot with a trusted entropy source. QEMU's standard `make run` configuration includes virtio-rng. Handshake randomness comes directly from the seeded kernel generator via nonblocking `getrandom`. Physical hardware needs a trusted source supported by the kernel. [Kernel entropy and VM generation changes](../architecture/random.md)
-3. Obtain **current UTC Unix seconds from an independent trusted clock**, for example `date -u +%s` on a synchronized management host. Promptly enter those digits in the guest as `/sbin/tlsclock VERIFIED_UTC_UNIX_SECONDS`. The guest wall clock must agree within 60 seconds. The command saves the supplied UTC and monotonic time in tmpfs. X.509 date checks use that UTC plus monotonic elapsed time and check continued agreement with the guest wall clock. Repeat after boot, a clock correction or 24 hours. Reading the guest's own time as input defeats the independent check.
+1. The standard disk installs Amazon Root CA 1 at `/etc/tls-ca.pem`. This trusts services whose certificate chain leads to that root. The build uses the checked-in PEM offline. Its SHA-256 fingerprint over DER is `8ecde6884f3d87b1125ba31ac3fcb13d7016de7f57cc904fe1cb97c6ae98196e`. Check this fingerprint and the upstream repository when reviewing a root update. [Amazon Trust Services repository](https://www.amazontrust.com/repository/)
+2. For a different set of roots, use `make build TLS_CA_BUNDLE=config/service-roots.pem`. This replaces the default. To build an image without anchors, use `make build TLS_CA_BUNDLE=`. On macOS the file must be accessible to the build container. Each TLS connection reloads the installed bundle. Supply complete PEM certificate blocks separated by whitespace, up to 256 KiB in total.
+3. Run `make run` on a trusted host with a synchronized clock. At launch it supplies host UTC Unix seconds through the QEMU firmware key `opt/org.menios/tls-utc` and provides virtio-rng. Init invokes `/sbin/tlsclock --boot` before starting services or the shell. The kernel exposes the launch value and VM generation through read-only `/proc/tls_clock` (generation followed by UTC, zero when unavailable). The launch sample is usable during the first 60 seconds of guest uptime and the guest wall clock must agree within 60 seconds. [QEMU firmware configuration](https://www.qemu.org/docs/master/specs/fw_cfg.html)
 
-These steps assume a trusted single-user guest, boot image and hypervisor. The operator controls the CA store and the clock confirmation. Multiuser deployment will need enforced administrative ownership for both. Close all TLS connections before snapshotting. After a restore or clone, discard saved connections, supply a fresh VM generation ID and entropy, and reconfirm UTC before connecting. A snapshot contains userspace keys as well as the kernel state.
+On physical hardware, or with `make run QEMU_TLS_CLOCK=`, confirm the clock manually. Obtain current UTC Unix seconds with `date -u +%s` on a synchronized management host and promptly enter `/sbin/tlsclock VERIFIED_UTC_UNIX_SECONDS` in the guest. Physical hardware also needs a trusted entropy source supported by the kernel. Missing, malformed or stale firmware time leaves the shell available and HTTPS awaits confirmation. [Kernel entropy and VM generation changes](../architecture/random.md)
+
+Both paths store the verified UTC, monotonic time and VM generation in tmpfs. Certificate checks use the verified UTC plus monotonic elapsed time. Confirmation expires after 24 hours, a wall-clock disagreement over 60 seconds, or a detected generation change. For a running VM, supply a fresh manual sample after expiry or a clock correction. A new QEMU launch supplies a new host sample.
+
+The boot image, hypervisor and single-user guest are trusted. Multiuser deployment will need enforced administrative ownership of both the clock and CA store. Close TLS connections before taking a snapshot. Restore or clone with a distinct VM generation ID, discard saved connections, supply fresh entropy and manually reconfirm UTC. QEMU can reuse its generation ID when restoring in the same process, in which case the guest cannot detect the restore. A snapshot also contains userspace keys. Relink older statically linked TLS clients with the current SDK to pick up the generation check.
 
 ## Use the SDK
 
@@ -49,6 +53,10 @@ Certificates use the Mbed TLS default verification profile within that build. Th
 make build tls-check-payload
 python3 scripts/qemu_iso_validation.py --tls seeded --timeout 180
 python3 scripts/qemu_iso_validation.py --tls unseeded --timeout 180
+make curl-check-payload
+python3 scripts/qemu_iso_validation.py --https seeded --https-clock boot --timeout 180
 ```
+
+Use `--https-clock stale` or `--https-clock malformed` to check rejection and manual recovery.
 
 The harness generates disposable CAs and certificates with OpenSSL, starts local TLS servers, boots copies of the image at a fixed UTC and checks the guest's status for each case. The trusted servers require SNI and echo a binary payload across record boundaries. Other peers present the wrong name, signer or validity period, stall, or disconnect during the handshake or data transfer. The second boot omits virtio-rng. [Guest client exercise](../../test/user_tls_check.c)
