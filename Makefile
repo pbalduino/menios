@@ -324,7 +324,6 @@ USERLIBC_SOURCES = src/libc/zoneinfo.c user/libc/symlink.c src/libc/qsort.c user
 	src/libc/locale.c \
 	src/libc/mman.c \
 	src/libc/brk.c \
-	src/libc/math.c \
 	src/libc/sysv_ipc.c \
 	src/libc/string.c \
 	src/libc/time.c \
@@ -350,7 +349,6 @@ src/kernel/proc/proc.o src/kernel/proc/current.o: override CFLAGS += -g
 # Keep the deadline dispatch and mutex return paths optimized and unwindable.
 src/kernel/proc/proc.o src/kernel/proc/kmutex.o: override CFLAGS += -O2 -fno-omit-frame-pointer -fno-optimize-sibling-calls
 $(SDK_OBJ_DIR)/user/libc/stdio.o: include/menios/stdio_internal.h
-$(SDK_OBJ_DIR)/src/libc/math.o: USER_CCFLAGS := $(filter-out -mno-80387 -mno-sse -mno-sse2,$(USER_CCFLAGS)) -msse2 -m80387
 CRT_OBJS = $(patsubst %.S,$(SDK_OBJ_DIR)/%.o,$(CRT_SOURCES))
 
 SDK_LIB = $(SDK_LIB_DIR)/libmeniosc.a
@@ -573,13 +571,32 @@ $(OBJDIR)/usermode/tlsclock.elf: private TLS_CLOCK_LIB = $(SDK_LIB_DIR)/libmbedc
 $(OBJDIR)/usermode/gzip.elf: $(SDK_LIB_DIR)/libzinflate.a
 $(OBJDIR)/usermode/gzip.elf: private EXTRA_CFLAGS += -DZ_SOLO -DZLIB_CONST -I$(ZLIB_DIR)
 $(SDK_LIB_DIR)/libpthread.a: $(patsubst %.c,$(SDK_OBJ_DIR)/%.o,$(PTHREAD_SOURCES))
-$(SDK_LIB): $(USERLIBC_OBJS)
-$(SDK_LIB_DIR)/libpthread.a $(SDK_LIB):
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(SDK_LIB_DIR)
 	$(USER_AR) rcs $@ $^
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --platform=linux/amd64 --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make EXTRA_CFLAGS='$(EXTRA_CFLAGS)' $@"
+endif
+
+# Existing callers use the original math helpers from libc without -lm.
+LIBC_MATH_MEMBERS = $(foreach name,fabs frexp ldexp modf scalbn,$(addsuffix .o,$(name) $(name)f $(name)l)) __fpclassifyl.o __signbitl.o
+SDK_LIBM = $(SDK_LIB_DIR)/libm.a
+
+$(SDK_LIBM): vendor/musl-dist/musl-1.2.5.tar.gz vendor/musl-dist/COPYRIGHT vendor/musl-dist/MATH-NOTICES ports/libm/build.sh ports/libm/libm.mk
+ifeq ($(OS_NAME),linux)
+	CC="$(USER_CC)" AR="$(USER_AR)" ports/libm/build.sh $< $@
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
+endif
+
+$(SDK_LIB): $(USERLIBC_OBJS) $(SDK_LIBM)
+ifeq ($(OS_NAME),linux)
+	@rm -f $@.tmp
+	$(USER_AR) rcs $@.tmp $(USERLIBC_OBJS)
+	printf 'OPEN %s\nADDLIB %s (%s)\nSAVE\nEND\n' $@.tmp $(SDK_LIBM) "$(LIBC_MATH_MEMBERS)" | $(USER_AR) -M
+	mv $@.tmp $@
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
 endif
 
 $(SDK_LIB_DIR)/crt0.o: $(SDK_OBJ_DIR)/user/crt/crt0.o
@@ -1406,6 +1423,15 @@ check-random: build vm-check-payload
 		python3 scripts/qemu_vm_validation.py --rng $$mode --image $(IMAGE_NAME).hdd --payload $(OUTPUT_DIR)/vm_check.elf || exit 1; \
 	done
 	python3 scripts/qemu_random_snapshot.py --image $(IMAGE_NAME).hdd --payload $(OUTPUT_DIR)/vm_check.elf
+
+.PHONY: math-check-payload
+math-check-payload: $(SDK_LIB) $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	MENIOS_ENABLE_SSE=1 $(SDK_BIN_DIR)/menios-gcc -fno-builtin -frounding-math test/user_math_check.c -lm -o $(BUILD_DIR)/test/math_check.elf
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
+endif
 
 .PHONY: tls-check-payload
 tls-check-payload: sdk

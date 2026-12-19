@@ -10,7 +10,7 @@ tcc /home/hello.c -o /tmp/hello
 /tmp/hello
 ```
 
-The driver accepts one source file, attached `-Ipath` and `-Dname` options, and `-o`. Use the guest assembler and linker directly for multi-object builds. Use `-nostdlib -static` for freestanding sources that supply their own entry point. The port emits ELF files. In-process execution with `-run` is disabled.
+The driver accepts one source file, attached `-Ipath` and `-Dname` options, `-lm` for the math library, and `-o`. Use the guest assembler and linker directly for multi-object builds. Use `-nostdlib -static` for freestanding sources that supply their own entry point. The port emits ELF files. In-process execution with `-run` is disabled.
 
 ## curl and libcurl
 

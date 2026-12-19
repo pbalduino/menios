@@ -87,6 +87,7 @@ def main():
     parser.add_argument('--iso', type=Path, default=Path('menios.iso'))
     parser.add_argument('--timeout', type=float, default=90)
     parser.add_argument('--hardware', action='store_true', help='also validate lsh with supported and unclaimed PCI NICs')
+    parser.add_argument('--math', action='store_true', help='exercise SDK libm and fenv in the guest')
     parser.add_argument('--utilities', action='store_true', help='check archives, Mosh aliases and text utilities on ext2')
     parser.add_argument('--native-ld', action='store_true', help='also exercise an image built with guest GNU ld')
     network = parser.add_mutually_exclusive_group()
@@ -95,8 +96,8 @@ def main():
     network.add_argument('--tls', choices=('seeded', 'unseeded'), help='validate the userspace TLS client')
     args = parser.parse_args()
     entropy_mode = args.tls or args.https
-    if args.native_ld and not args.utilities:
-        parser.error('--native-ld requires --utilities')
+    if args.native_ld and not (args.utilities or args.math):
+        parser.error('--native-ld requires --utilities or --math')
     out = Path(tempfile.mkdtemp(prefix='menios-iso-')).resolve()
     print(f'Artifacts: {out}', flush=True)
     image = network_image(args.image, out)
@@ -107,6 +108,17 @@ def main():
     if args.hardware:
         report = ('/bin/lsh | /bin/less > /tmp/lsh.txt\n'
                   '/bin/shell_check hardware /tmp/lsh.txt && /bin/echo LSH_OK > /dev/ttyS0\n')
+    if args.math:
+        edit(image, '/bin/math_check', Path('build/test/math_check.elf'))
+        report += '/bin/math_check > /dev/ttyS0\n'
+        if args.native_ld:
+            source = out / 'native-math.c'
+            source.write_text('#include <math.h>\n#include <fenv.h>\n'
+                              'int main(void) { volatile double x = 2; '
+                              'return sqrt(x*x) != x || !isfinite(x) || fegetround() != FE_TONEAREST; }\n')
+            edit(image, '/home/native-math.c', source)
+            report += ('/usr/bin/tcc /home/native-math.c -lm -o /tmp/native-math && '
+                       '/tmp/native-math && /bin/echo NATIVE_MATH_OK > /dev/ttyS0\n')
     if args.http:
         servers, commands, cases = qemu_curl_fixture.start(image, out)
         report += commands
@@ -168,6 +180,11 @@ def main():
                         for name, status in tls_cases:
                             assert f'\nTLS_{name} status={status}\n' in text, f'TLS {name} failed; see {serial}'
                         print(f'PASS TLS {args.tls}: ' + ', '.join(name for name, _ in tls_cases))
+                    if args.math:
+                        assert '\nLIBM_OK\n' in text, f'guest math check failed; see {serial}'
+                        if args.native_ld:
+                            assert '\nNATIVE_MATH_OK\n' in text, f'guest tcc -lm failed; see {serial}'
+                        print('PASS libm float, double, long double and floating-point environment')
                     if args.hardware:
                         assert '\nLSH_OK\n' in text, 'guest lsh inventory check failed'
                         print('PASS lsh PCI/ACPI inventory, SATA disk and unclaimed Ethernet card')

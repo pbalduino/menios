@@ -69,7 +69,7 @@ def build(image, out, config, layout, legacy_bin=None, size_mib=None, tls_ca_bun
             shutil.copy(compiler/'tcc',lib/'tcc-compiler')
             (lib/'tcc-compiler').chmod(0o755)
             shutil.copy(compiler/'libtcc1.a',lib)
-            for artifact in ('crt0.o','libmeniosc.a','user_elf.ld'):
+            for artifact in ('crt0.o','libmeniosc.a','libm.a','user_elf.ld'):
                 shutil.copy(sdk/'lib'/artifact,root/'usr/lib')
             shutil.copytree(sdk/'include',root/'usr/include')
             if (root/'sbin/tlsclock').exists():
@@ -79,6 +79,10 @@ def build(image, out, config, layout, legacy_bin=None, size_mib=None, tls_ca_bun
             notices = root/'usr/share/doc/mbedtls'
             notices.mkdir()
             shutil.copy('vendor/mbedtls-dist/LICENSE', notices)
+        math_notices = root/'usr/share/doc/musl'
+        math_notices.mkdir()
+        for notice in ('COPYRIGHT', 'MATH-NOTICES'):
+            shutil.copy(Path('vendor/musl-dist')/notice, math_notices)
         if (root/'bin/curl').exists():
             notices = root/'usr/share/doc/curl'
             notices.mkdir()

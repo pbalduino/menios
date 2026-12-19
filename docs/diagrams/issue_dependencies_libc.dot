@@ -1,5 +1,5 @@
 digraph Issues {
-    graph [label="Userspace libraries and descriptor readiness | 2026-12-16", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
+    graph [label="Userspace libraries and descriptor readiness | 2026-12-18", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
     node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, color="#475569"];
     edge [color="#475569", arrowsize=0.65];
     rankdir=LR;
@@ -28,7 +28,7 @@ digraph Issues {
     issue341 [label="#341  closed\nSocket API tracker (duplicate of\n#71)", fillcolor="#d7eddf"];
     issue342 [label="#342  closed\nImplement locale and\ninternationalization support", fillcolor="#d7eddf"];
     issue343 [label="#343  open\nImplement wide-character and\nmultibyte string support", fillcolor="#fff0c5"];
-    issue344 [label="#344  open\nImplement extended math library\nfunctions", fillcolor="#fff0c5"];
+    issue344 [label="#344  closed\nImplement extended math library\nfunctions", fillcolor="#d7eddf"];
     issue345 [label="#345  open\nImplement regex and POSIX pattern\nmatching", fillcolor="#fff0c5"];
     issue346 [label="#346  open\nImplement dynamic loader (dlopen,\ndlsym, dlclose)", fillcolor="#fff0c5"];
     issue347 [label="#347  closed\nImplement TTY helper functions\n(ttyname, isatty, ctermid)", fillcolor="#d7eddf"];
@@ -74,6 +74,8 @@ digraph Issues {
     issue212 -> issue337;
     issue304 -> issue309;
     issue310 -> issue338;
+    issue310 -> issue344;
+    issue338 -> issue344;
     issue341 -> issue71 [style=dotted, label="duplicate"];
     issue342 -> issue133 [style=dotted, label="duplicate"];
     issue343 -> issue133 [label="wide-character APIs"];

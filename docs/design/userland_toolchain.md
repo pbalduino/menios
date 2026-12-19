@@ -16,6 +16,7 @@ readelf -lW /tmp/echo.elf
 | `include/` | C library and meniOS ABI headers |
 | `lib/crt0.o` | Entry, libc initialization, call to main and process exit |
 | `lib/libmeniosc.a` | C runtime and syscall wrappers |
+| `lib/libm.a` | Real math functions and the x86-64 floating-point environment |
 | `lib/user_elf.ld` | Static ELF layout shared with the kernel |
 | `bin/menios-gcc` | Selects the compiler and supplies the freestanding compile and link flags |
 | `bin/menios-ar`, `bin/menios-ranlib` | Archive tools for SDK libraries |
@@ -37,6 +38,33 @@ errno. See the [userspace pthread guide](../userspace/pthreads.md).
 `make check-vm` exercises it under QEMU. The shared syscall numbers are in
 `include/menios/syscall.h`. The [ABI reference](../architecture/syscall_abi.md)
 describes calling conventions and supported operations.
+
+## Floating-point math
+
+Compile floating-point programs with the x86-64 floating-point ABI enabled and put
+`-lm` after the source or object files that call the library.
+
+```sh
+MENIOS_ENABLE_SSE=1 build/sdk/bin/menios-gcc example.c -lm -o example.elf
+```
+
+The SDK builds the math and floating-point environment sources from musl 1.2.5.
+`<math.h>` exposes real functions for `float`, `double` and x87 extended
+`long double` (64-bit significand). The existing `fabs`, `frexp`, `ldexp`
+and `modf` families are also available in libc. [Upstream source](https://musl.libc.org/releases/musl-1.2.5.tar.gz)
+
+`math_errhandling` is `MATH_ERREXCEPT`. To detect a domain or range error,
+clear the relevant flags with `feclearexcept`, perform the operation, then
+inspect them with `fetestexcept` from `<fenv.h>`. Math errors leave `errno`
+unchanged. Compile code that changes rounding modes with `-frounding-math`.
+
+```sh
+make math-check-payload
+python3 scripts/qemu_iso_validation.py --math
+```
+
+Add `--native-ld` to check that guest TCC can compile and link a program against
+the installed `/usr/lib/libm.a` on an image built with native binutils.
 
 ## System image
 
