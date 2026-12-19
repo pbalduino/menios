@@ -949,6 +949,7 @@ uint64_t syscall_dispatch(syscall_frame_t* frame) {
   if(current != NULL) {
     ++current->syscall_count;
     current->preserve_wait_result = number == SYS_SIGRETURN || number == SYS_GETRANDOM ||
+      number == SYS_THREAD_SELF || number == SYS_THREAD_KILL ||
       number == SYS_POLL || number == SYS_PPOLL ||
       number == SYS_SELECT || number == SYS_PSELECT || number == SYS_EPOLL_WAIT;
     current->cancel_point = number == SYS_THREAD_TESTCANCEL || number == SYS_THREAD_JOIN ||

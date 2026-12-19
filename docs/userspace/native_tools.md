@@ -1,4 +1,4 @@
-# Native C compilation and HTTP transfers
+# Native C compilation, HTTP transfers and JSON processing
 
 ## Compile inside meniOS
 
@@ -62,3 +62,41 @@ python3 scripts/qemu_iso_validation.py --https unseeded --timeout 180
 The HTTP fixture also checks DNS, NXDOMAIN, cancellation by signal, uploads from a pipe and a saved download after reboot. Twenty transfers on one easy handle reused a single connection in QEMU. The first free descriptor stayed at 6 and the allocator reserved 128 MiB throughout.
 
 The HTTPS fixture generates its own CA, requires SNI, exercises servers that select only ChaCha20-Poly1305 or only AES-128-GCM, follows redirects, compares a 1 MiB binary download byte-for-byte and verifies its upload. It checks rejected chains, hostname and validity dates, progress-callback cancellation, timeouts, truncated responses and TLS closure. The x86-64 Linux SDK produced a 1,269,000-byte unstripped CLI and a 1,375,226-byte libcurl archive. The default image includes zero bytes of CA certificates. The disposable single-root PEM in the reference run occupied 518 bytes. The operator's bundle is copied verbatim up to 256 KiB.
+
+## jq
+
+The system image installs jq 1.8.2 in `/usr/bin/jq`. It reads JSON from stdin
+or from named files. In Mosh, `-r` prints an unquoted string and `-c` writes
+compact JSON. Put filters with spaces, quotes or pipe operators in a `.jq`
+file and pass it with `-f` so Mosh only parses the outer pipeline.
+
+```sh
+jq --version
+curl -fsS https://api.flyfalcon.com.br/health | jq -r .status
+jq -c -f /home/filter.jq /home/data.json
+```
+
+The SDK cross-compiles libjq, bundled decNumber and Oniguruma into one static
+guest executable. Decimal input retains its literal precision on output. Many
+arithmetic operations convert to double. Regex filters include `test`, `match`
+and `sub`. The port uses the C locale and the SDK math library. Use `tgamma`
+or `lgamma` for the respective gamma operations. The legacy `gamma` filter
+reports an unavailable math function. jq uses its bundled `strptime` parser
+with libc's UTC and local time functions. On meniOS it skips the optional
+lookup of local abbreviations through `tzname`. Object hashing reads a seed
+from `/dev/urandom`. On QEMU the normal `make run` supplies virtio-rng.
+[Source release](https://github.com/jqlang/jq/releases/tag/jq-1.8.2) · [Math ABI](../design/userland_toolchain.md#floating-point-math)
+
+The build verifies the vendored source tarball against SHA-256
+`71b8d6e8f5fe81f6c6d0d110e3892251f6ce76ed095abd315e26e6e1193af3af`.
+The image carries the license notices in `/usr/share/doc/jq`. To check the
+packaged executable, build the image and run the fixture from the repository root.
+
+```sh
+make build
+python3 scripts/qemu_iso_validation.py --jq --timeout 180
+```
+
+The fixture checks Mosh pipelines, files, Unicode, decimal literals, regexes,
+redirection and `jq -e` statuses. It also runs the upstream manual, regex,
+Base64, URI and optional date fixtures with the guest binary.

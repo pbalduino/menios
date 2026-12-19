@@ -455,7 +455,7 @@ digraph Issues {
     issue476 [label="#476  closed\nMake /boot and its FAT32 boot\npartition read-only", fillcolor="#d7eddf"];
     issue477 [label="#477  closed\nAdd lsh to list detected hardware\nand driver support", fillcolor="#d7eddf"];
     issue478 [label="#478  closed\nAuthenticated HTTPS in curl", fillcolor="#d7eddf"];
-    issue479 [label="#479  open\nPort the jq JSON processor\nto meniOS userspace", fillcolor="#fff0c5"];
+    issue479 [label="#479  closed\nPort the jq JSON processor\nto meniOS userspace", fillcolor="#d7eddf"];
 
     issue6 -> issue99;
     issue12 -> issue101;

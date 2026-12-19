@@ -43,6 +43,7 @@ typedef struct sigaction {
 } sigaction_t;
 
 #define SIGINT   2
+#define SIGFPE   8
 #define SIGKILL  9
 #define SIGPIPE 13
 #define SIGALRM 14
@@ -71,6 +72,7 @@ typedef struct sigaction {
 #define SIG_UNBLOCK   1
 #define SIG_SETMASK   2
 
+int raise(int signo);
 int kill(pid_t pid, int signo);
 int sigaction(int signo, const struct sigaction* act, struct sigaction* oldact);
 int sigprocmask(int how, const sigset_t* set, sigset_t* oldset);

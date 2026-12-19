@@ -34,7 +34,7 @@ static int check_reentry(unsigned flags, int explicitly_block_self) {
   int may_nest = (flags & SA_NODEFER) && !explicitly_block_self;
   sigset_t expected = base | action.sa_mask;
   if(!may_nest) { sigaddset(&expected, SIGTERM); }
-  kill(self, SIGTERM);
+  if(raise(SIGTERM) != 0) { return 0; }
   return calls == 2 && peak_depth == (may_nest ? 2 : 1) && observed == expected &&
          sigprocmask(SIG_SETMASK, NULL, &restored) == 0 && restored == base;
 }

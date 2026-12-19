@@ -191,6 +191,7 @@ On the ext2 image, UID 0 owns `/root` with mode `0700`. Multiuser support must r
 ### Networking
 
 - **SDK math library** — `-lm` supplies real math functions in three precisions and floating-point error flags. [Building a floating-point program](docs/design/userland_toolchain.md#floating-point-math)
+- **jq** — JSON filtering in Mosh pipelines and files, including decimal literals and regular expressions. [Examples](docs/userspace/native_tools.md#jq)
 - **curl** — HTTP and authenticated HTTPS over IPv4 using HTTP/1.1. The SDK provides static libcurl and its headers after building the image. [Native tools](docs/userspace/native_tools.md)
 - **[netctl](docs/userspace/network.md)** — Inspect interfaces/routes/ARP, manage DHCP and network policy, resolve DNS names, ping an address or hostname, run UDP/TCP echo clients/servers, transfer TCP streams, and inspect TCP connections
 - **`/etc/network.conf`** — Persistent per-interface DHCP/static/disabled configuration and DNS servers, applied by an init-supervised service

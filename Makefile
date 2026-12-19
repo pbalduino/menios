@@ -262,7 +262,7 @@ NET_STACK_CHECK_ELF = $(OBJDIR)/usermode/net_stack_check.elf
 SIMPLE_UTILS = mount umount ln readlink lsh less grep xargs motd gzip tar uptime crond crontab date tzselect tcc tlsclock
 SIMPLE_UTIL_ELFS = $(addprefix $(OBJDIR)/usermode/,$(addsuffix .elf,$(SIMPLE_UTILS)))
 USER_PROGRAM_ELFS = $(SIMPLE_UTIL_ELFS) $(MOE_ELF) $(NETCTL_ELF) $(NET_STACK_CHECK_ELF) $(NET_CHECK_ELF) $(SHELL_CHECK_ELF) $(MOSH_ELF) $(ECHO_ELF) $(CAT_ELF) $(ENV_ELF) $(TRUE_ELF) $(FALSE_ELF) $(LS_ELF) $(KILL_ELF) $(PS_ELF) $(STAT_ELF) $(REALPATH_ELF) $(MALLOC_STRESS_ELF) $(MEM_ELF) $(ALARM_DEMO_ELF) $(TOUCH_ELF) $(MKNOD_ELF) $(SHUTDOWN_ELF)
-USERLAND_BINS = curl $(SIMPLE_UTILS) moe netctl net_stack_check net_check shell_check mosh echo cat env true false ls kill ps stat realpath malloc_stress mem alarm_demo touch mknod shutdown
+USERLAND_BINS = jq curl $(SIMPLE_UTILS) moe netctl net_stack_check net_check shell_check mosh echo cat env true false ls kill ps stat realpath malloc_stress mem alarm_demo touch mknod shutdown
 
 
 BINUTILS_TOOLS = as ld objdump nm ar ranlib readelf objcopy strip strings size addr2line
@@ -306,7 +306,7 @@ SDK_OBJ_DIR     = $(SDK_DIR)/obj
 PTHREAD_SOURCES = user/libc/pthread.c user/libc/pthread_keys.c user/libc/pthread_attr.c \
 	user/libc/pthread_syncattr.c user/libc/pthread_sync.c
 
-USERLIBC_SOURCES = src/libc/zoneinfo.c user/libc/symlink.c src/libc/qsort.c user/libc/mount.c user/libc/getrandom.c \
+USERLIBC_SOURCES = user/libc/dirname.c src/libc/zoneinfo.c user/libc/symlink.c src/libc/qsort.c user/libc/mount.c user/libc/getrandom.c \
 	user/libc/threads.c \
 	$(PTHREAD_SOURCES) \
 	user/libc/init.c \
@@ -755,6 +755,13 @@ ifeq ($(OS_NAME),linux)
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --platform=linux/amd64 --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
 endif
+$(OBJDIR)/usermode/jq.elf: vendor/jq-dist/jq-1.8.2.tar.gz ports/jq/build.sh ports/jq/menios.patch $(SDK_LIB) $(SDK_LIBM) $(SDK_LIB_DIR)/libpthread.a $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp $(SDK_LINKER_SCRIPT)
+ifeq ($(OS_NAME),linux)
+	ports/jq/build.sh $< $@ $(SDK_DIR)
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
+endif
+
 $(OBJDIR)/usermode/curl.elf: vendor/curl-dist/curl-8.24.0.tar.xz ports/curl/build.sh ports/curl/menios.patch $(SDK_LIB_DIR)/libmeniostls.a $(SDK_LIB) $(SDK_DIR)/.headers-stamp | sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(dir $@)
@@ -943,7 +950,7 @@ $(OBJDIR)/kernel:
 
 
 .PHONY: userland
-userland: $(USERLAND_DEPS) doom $(OBJDIR)/usermode/curl.elf
+userland: $(USERLAND_DEPS) doom $(OBJDIR)/usermode/curl.elf $(OBJDIR)/usermode/jq.elf
 ifeq ($(OS_NAME),linux)
 	@$(MAKE) sdk $(USER_ELF) $(USER_PROGRAM_ELFS)
 	@rm -rf $(OUTPUT_DIR)/bin

@@ -525,29 +525,34 @@ int fclose(FILE* stream) {
     return EOF;
   }
 
-  if(stream == stdin || stream == stdout || stream == stderr) {
-    errno = EBADF;
-    return EOF;
+  int error = 0;
+  if(stream->last_op == FILE_LAST_OP_WRITE && stream_flush_write(stream) < 0) {
+    error = errno;
   }
-
-  int result = 0;
-  if(stream->last_op == FILE_LAST_OP_WRITE && stream->buffer_pos > 0) {
-    if(stream_flush_write(stream) < 0) {
-      result = EOF;
-    }
+  if(close_underlying_fd(stream) < 0 && !error) {
+    error = errno;
   }
-
-  if(close_underlying_fd(stream) < 0) {
-    result = EOF;
-  }
-
-  if((stream->flags & FILE_FLAG_OWN_BUFFER) && stream->buffer != NULL) {
+  if(stream->flags & FILE_FLAG_OWN_BUFFER) {
     free(stream->buffer);
   }
 
-  stream_leave(&guard);
-  free(stream);
-  return result;
+  if(stream == &stdin_stream || stream == &stdout_stream || stream == &stderr_stream) {
+    stream->fd = -1;
+    stream->buffer = NULL;
+    stream->buffer_size = 0;
+    stream_reset_buffer(stream);
+    stream->last_op = FILE_LAST_OP_NONE;
+    stream->flags = 0;
+  } else {
+    stream_leave(&guard);
+    free(stream);
+  }
+
+  if(error) {
+    errno = error;
+    return EOF;
+  }
+  return 0;
 }
 
 int fflush(FILE* stream) {

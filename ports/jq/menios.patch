@@ -1,0 +1,18 @@
+--- a/src/util.c
++++ b/src/util.c
+@@ -1052,6 +1052,7 @@
+                     bp = ep;
+                     continue;
+                 }
++#ifndef __menios__ /* libc has no tzname array. */
+                 /*
+                  * Our current timezone
+                  */
+@@ -1069,6 +1070,7 @@
+                     bp = ep;
+                     continue;
+                 }
++#endif
+ loadzone:
+                 /*
+                  * The hard way, load the zone!

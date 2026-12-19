@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Boot the ISO with a disposable AHCI root disk that has no Limine configuration."""
 import argparse
+import qemu_jq_fixture
 import qemu_tls_fixture
 import qemu_https_fixture
 import qemu_curl_fixture
@@ -87,6 +88,7 @@ def main():
     parser.add_argument('--iso', type=Path, default=Path('menios.iso'))
     parser.add_argument('--timeout', type=float, default=90)
     parser.add_argument('--hardware', action='store_true', help='also validate lsh with supported and unclaimed PCI NICs')
+    parser.add_argument('--jq', action='store_true', help='test packaged jq and upstream filter fixtures')
     parser.add_argument('--math', action='store_true', help='exercise SDK libm and fenv in the guest')
     parser.add_argument('--utilities', action='store_true', help='check archives, Mosh aliases and text utilities on ext2')
     parser.add_argument('--native-ld', action='store_true', help='also exercise an image built with guest GNU ld')
@@ -96,6 +98,8 @@ def main():
     network.add_argument('--tls', choices=('seeded', 'unseeded'), help='validate the userspace TLS client')
     args = parser.parse_args()
     entropy_mode = args.tls or args.https
+    if args.jq and entropy_mode == 'unseeded':
+        parser.error('--jq needs a seeded guest for /dev/urandom')
     if args.native_ld and not (args.utilities or args.math):
         parser.error('--native-ld requires --utilities or --math')
     out = Path(tempfile.mkdtemp(prefix='menios-iso-')).resolve()
@@ -108,6 +112,9 @@ def main():
     if args.hardware:
         report = ('/bin/lsh | /bin/less > /tmp/lsh.txt\n'
                   '/bin/shell_check hardware /tmp/lsh.txt && /bin/echo LSH_OK > /dev/ttyS0\n')
+    if args.jq:
+        commands, jq_cases, jq_suites = qemu_jq_fixture.start(image, out)
+        report += commands
     if args.math:
         edit(image, '/bin/math_check', Path('build/test/math_check.elf'))
         report += '/bin/math_check > /dev/ttyS0\n'
@@ -145,7 +152,7 @@ def main():
                         '-device', 'ide-hd,drive=curlstore,bus=ahci.2'])
     if entropy_mode:
         command.extend(['-rtc', 'base=2030-06-01T00:00:00,clock=vm'])
-    if args.http or entropy_mode == 'seeded':
+    if args.http or entropy_mode == 'seeded' or args.jq:
         command.extend(['-device', 'vmgenid,guid=auto', '-object', 'rng-builtin,id=entropy',
                         '-device', 'virtio-rng-pci,rng=entropy,disable-modern=on,disable-legacy=off'])
     if (args.http or entropy_mode) and not args.hardware:
@@ -180,6 +187,8 @@ def main():
                         for name, status in tls_cases:
                             assert f'\nTLS_{name} status={status}\n' in text, f'TLS {name} failed; see {serial}'
                         print(f'PASS TLS {args.tls}: ' + ', '.join(name for name, _ in tls_cases))
+                    if args.jq:
+                        qemu_jq_fixture.verify(text, jq_cases, jq_suites)
                     if args.math:
                         assert '\nLIBM_OK\n' in text, f'guest math check failed; see {serial}'
                         if args.native_ld:

@@ -20,6 +20,7 @@ extern "C" {
 #define DBL_DIG          15
 #define DBL_MIN_EXP      (-1021)
 #define DBL_MIN          2.2250738585072014e-308
+#define DBL_MAX_10_EXP   308
 #define DBL_MAX_EXP      1024
 #define DBL_MAX          1.7976931348623157e+308
 

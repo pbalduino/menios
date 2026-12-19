@@ -49,7 +49,7 @@ def build(image, out, config, layout, legacy_bin=None, size_mib=None, tls_ca_bun
         shutil.copytree(out/'bin', root/'bin', dirs_exist_ok=True)
         for binary in (root/'bin').iterdir():
             binary.chmod(0o755)
-        for directory, names in [('usr/bin', ('grep', 'xargs', 'mem', 'tcc')), ('usr/sbin', ('crond',)), ('sbin', ('mount', 'umount', 'shutdown', 'tlsclock'))]:
+        for directory, names in [('usr/bin', ('grep', 'xargs', 'mem', 'tcc', 'jq')), ('usr/sbin', ('crond',)), ('sbin', ('mount', 'umount', 'shutdown', 'tlsclock'))]:
             for name in names:
                 source = root/'bin'/name
                 if not source.exists():
@@ -83,6 +83,11 @@ def build(image, out, config, layout, legacy_bin=None, size_mib=None, tls_ca_bun
         math_notices.mkdir()
         for notice in ('COPYRIGHT', 'MATH-NOTICES'):
             shutil.copy(Path('vendor/musl-dist')/notice, math_notices)
+        if (root/'usr/bin/jq').exists():
+            notices = root/'usr/share/doc/jq'
+            notices.mkdir()
+            for notice in ('COPYING', 'ONIGURUMA-COPYING'):
+                shutil.copy(Path('vendor/jq-dist')/notice, notices)
         if (root/'bin/curl').exists():
             notices = root/'usr/share/doc/curl'
             notices.mkdir()

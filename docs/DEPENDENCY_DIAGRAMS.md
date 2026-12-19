@@ -1,6 +1,6 @@
 # Project diagrams
 
-The full graph records GitHub state on 2026-12-18, including the SDK TLS client (#441), its curl consumer (#478) and the jq port (#479). The libc view also records the completed math library (#344) used by jq. The other focused views were last checked on 2026-12-17. Green boxes are closed issues
+The full graph records GitHub state on 2026-12-18, including the SDK TLS client (#441), its curl consumer (#478) and the completed jq port (#479). The libc view also records the completed math library (#344) used by jq. The other focused views were last checked on 2026-12-17. Green boxes are closed issues
 and yellow boxes are open issues. A solid arrow runs from a prerequisite to
 the issue that uses it. Dashed blue arrows connect a subtask to its tracker.
 A dotted arrow identifies a duplicate. Closure can also mean that work moved to

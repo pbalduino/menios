@@ -3,6 +3,7 @@
 #include <menios/syscall_user.h>
 #include <menios/signal_frame.h>
 #include <signal.h>
+#include <pthread.h>
 #include <sys/errno.h>
 #include <stdbool.h>
 #include <time.h>
@@ -27,6 +28,15 @@ void __attribute__((noreturn)) __menios_sigrestorer(void) {
   abort();
 }
 #endif
+
+int raise(int signo) {
+  int err = pthread_kill(pthread_self(), signo);
+  if (err) {
+    errno = err;
+    return -1;
+  }
+  return 0;
+}
 
 int kill(pid_t pid, int signo) {
   long rc = __menios_syscall2(SYS_KILL, (long)pid, (long)signo);
