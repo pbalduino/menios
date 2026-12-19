@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <menios/unicode.h>
 #include <signal.h>
 #include <sys/fcntl.h>
 #include <sys/types.h>
@@ -3414,13 +3415,43 @@ typedef struct line_state_t {
   bool        caret_visible;
 } line_state_t;
 
+static size_t scalar_size(const char *s, size_t len, size_t *columns) {
+  uint32_t cp;
+  size_t used;
+  if(utf8_decode_n(s, len, &cp, &used)) { *columns = 1; return 1; }
+  *columns = cp < 128 ? 1 : (size_t)unicode_width(cp);
+  return used;
+}
+
+static size_t text_columns(const char *s, size_t len) {
+  size_t total = 0;
+  while(len) {
+    size_t cols;
+    size_t used = scalar_size(s, len, &cols);
+    total += cols;
+    s += used;
+    len -= used;
+  }
+  return total;
+}
+
+static size_t previous_scalar(const char *s, size_t offset) {
+  if(offset) --offset;
+  while(offset && ((unsigned char)s[offset] & 0xc0) == 0x80) --offset;
+  return offset;
+}
+
 static void line_hide_caret(line_state_t* state) {
   if(!state->caret_visible) {
     return;
   }
-  char fill = (state->cursor < state->length) ? state->buffer[state->cursor] : ' ';
-  write_char_stdout(fill);
-  move_cursor_left(1);
+  size_t columns = 1;
+  if(state->cursor < state->length) {
+    const char *start = state->buffer + state->cursor;
+    size_t n = scalar_size(start, state->length - state->cursor, &columns);
+    write_bytes(STDOUT_FILENO, start, n);
+  } else write_char_stdout(' ');
+  move_cursor_left(columns);
   state->caret_visible = false;
 }
 
@@ -3469,15 +3500,16 @@ static void line_redraw(line_state_t* state) {
     write_bytes(STDOUT_FILENO, state->buffer, state->length);
   }
 
-  if(state->rendered_length > state->length) {
-    size_t diff = state->rendered_length - state->length;
+  size_t columns = text_columns(state->buffer, state->length);
+  if(state->rendered_length > columns) {
+    size_t diff = state->rendered_length - columns;
     write_spaces(diff);
     move_cursor_left(diff);
   }
 
-  state->rendered_length = state->length;
+  state->rendered_length = columns;
 
-  size_t tail = state->length - state->cursor;
+  size_t tail = text_columns(state->buffer + state->cursor, state->length - state->cursor);
   if(tail > 0) {
     move_cursor_left(tail);
   }
@@ -3531,7 +3563,7 @@ static void line_insert_char(line_state_t* state, char ch) {
 
   if(appending) {
     write_char_stdout(ch);
-    state->rendered_length = state->length;
+    state->rendered_length = text_columns(state->buffer, state->length);
     state->needs_carriage_return = true;
     line_render_caret(state);
   } else {
@@ -3546,14 +3578,8 @@ static void line_backspace(line_state_t* state) {
   }
   completion_reset();
 
-  size_t remove_at = state->cursor - 1;
-  for(size_t idx = remove_at; idx < state->length; idx++) {
-    state->buffer[idx] = state->buffer[idx + 1];
-  }
-  state->cursor--;
-  state->length--;
-  state->buffer[state->length] = '\0';
-  line_redraw(state);
+  size_t start = previous_scalar(state->buffer, state->cursor);
+  line_replace_range(state, start, state->cursor, "");
 }
 
 static void line_delete_at_cursor(line_state_t* state) {
@@ -3562,12 +3588,9 @@ static void line_delete_at_cursor(line_state_t* state) {
     return;
   }
   completion_reset();
-  for(size_t idx = state->cursor; idx < state->length; idx++) {
-    state->buffer[idx] = state->buffer[idx + 1];
-  }
-  state->length--;
-  state->buffer[state->length] = '\0';
-  line_redraw(state);
+  size_t columns;
+  size_t n = scalar_size(state->buffer + state->cursor, state->length - state->cursor, &columns);
+  line_replace_range(state, state->cursor, state->cursor + n, "");
 }
 
 static void line_cursor_left(line_state_t* state) {
@@ -3576,7 +3599,7 @@ static void line_cursor_left(line_state_t* state) {
     return;
   }
   completion_reset();
-  state->cursor--;
+  state->cursor = previous_scalar(state->buffer, state->cursor);
   line_redraw(state);
 }
 
@@ -3586,7 +3609,8 @@ static void line_cursor_right(line_state_t* state) {
     return;
   }
   completion_reset();
-  state->cursor++;
+  size_t columns;
+  state->cursor += scalar_size(state->buffer + state->cursor, state->length - state->cursor, &columns);
   line_redraw(state);
 }
 
@@ -4121,7 +4145,7 @@ static void reverse_search_copy_to_state(line_state_t* state, const char* entry)
     state->buffer[state->length] = '\0';
   }
   state->cursor = state->length;
-  state->rendered_length = state->length;
+  state->rendered_length = text_columns(state->buffer, state->length);
   state->needs_carriage_return = true;
   completion_reset();
 }
@@ -4188,12 +4212,13 @@ static void reverse_search_next(line_state_t* state) {
   reverse_search_apply(state, true);
 }
 
-static void reverse_search_append_char(line_state_t* state, char ch) {
-  if(reverse_search.query_len + 1 >= sizeof(reverse_search.query)) {
+static void reverse_search_append(line_state_t* state, const char *bytes, size_t n) {
+  if(reverse_search.query_len + n >= sizeof(reverse_search.query)) {
     beep();
     return;
   }
-  reverse_search.query[reverse_search.query_len++] = ch;
+  memcpy(reverse_search.query + reverse_search.query_len, bytes, n);
+  reverse_search.query_len += n;
   reverse_search.query[reverse_search.query_len] = '\0';
   reverse_search.have_match = false;
   reverse_search.search_index = history_length;
@@ -4205,7 +4230,7 @@ static void reverse_search_backspace(line_state_t* state) {
     beep();
     return;
   }
-  reverse_search.query_len--;
+  reverse_search.query_len = previous_scalar(reverse_search.query, reverse_search.query_len);
   reverse_search.query[reverse_search.query_len] = '\0';
   reverse_search.have_match = false;
   reverse_search.search_index = history_length;
@@ -4221,7 +4246,7 @@ static void reverse_search_accept(line_state_t* state) {
       state->buffer[state->length] = '\0';
     }
     state->cursor = (reverse_search.saved_cursor <= state->length) ? reverse_search.saved_cursor : state->length;
-    state->rendered_length = state->length;
+    state->rendered_length = text_columns(state->buffer, state->length);
     state->needs_carriage_return = true;
     completion_reset();
   }
@@ -4246,7 +4271,7 @@ static void reverse_search_restore_saved(line_state_t* state) {
     state->buffer[state->length] = '\0';
   }
   state->cursor = (reverse_search.saved_cursor <= state->length) ? reverse_search.saved_cursor : state->length;
-  state->rendered_length = state->length;
+  state->rendered_length = text_columns(state->buffer, state->length);
   state->needs_carriage_return = true;
   completion_reset();
 }
@@ -4281,7 +4306,7 @@ static bool reverse_search_handle_char(line_state_t* state, char ch) {
     return false;
   }
   if(ch >= 0x20 && ch < 0x7f) {
-    reverse_search_append_char(state, ch);
+    reverse_search_append(state, &ch, 1);
     return true;
   }
 
@@ -4300,6 +4325,8 @@ static size_t read_line(const char* prompt, char* buffer, size_t capacity) {
   }
 
   line_state_t state;
+  char utf8[5];
+  size_t utf8_len = 0;
   line_state_init(&state, prompt, buffer, capacity);
 
   char scratch[MOSH_MAX_LINE_LENGTH];
@@ -4347,6 +4374,26 @@ static size_t read_line(const char* prompt, char* buffer, size_t capacity) {
     }
 
     char ch = (char)input;
+
+    if(esc_state == ESCAPE_NONE && input >= 128) {
+      if((input & 0xc0) != 0x80) utf8_len = 0;
+      utf8[utf8_len++] = ch;
+      size_t used;
+      uint32_t cp;
+      int rc = utf8_decode_n(utf8, utf8_len, &cp, &used);
+      if(rc == -2) continue;
+      if(rc == 0) {
+        utf8[used] = 0;
+        if(reverse_search.active) reverse_search_append(&state, utf8, used);
+        else {
+          completion_reset();
+          line_replace_range(&state, state.cursor, state.cursor, utf8);
+        }
+      }
+      utf8_len = 0;
+      continue;
+    }
+    utf8_len = 0;
 
     if(swallow_lf) {
       swallow_lf = false;

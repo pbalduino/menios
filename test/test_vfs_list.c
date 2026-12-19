@@ -224,8 +224,17 @@ static void test_unmount_preserves_failed_mount(void) {
   TEST_ASSERT_EQUAL_UINT(2, attempts);
 }
 
+static void test_unicode_path_validation(void) {
+  char out[128];
+  TEST_ASSERT_FALSE(vfs_build_absolute_path("/", "/bad\xc0\x80/../ok", out, sizeof(out)));
+  TEST_ASSERT_EQUAL_INT(-EILSEQ, vfs_walk_path("/", "/bad\xf0\x9f", out, sizeof(out), false));
+  TEST_ASSERT_TRUE(vfs_build_absolute_path("/home", "ac\xcc\xa7" "a\xcc\x83o", out, sizeof(out)));
+  TEST_ASSERT_EQUAL_STRING("/home/ac\xcc\xa7" "a\xcc\x83o", out);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_unicode_path_validation);
   RUN_TEST(test_unmount_preserves_failed_mount);
   RUN_TEST(test_unmount_waits_for_files_children_and_active_lookups);
   RUN_TEST(test_global_root_lists_direct_mounts);

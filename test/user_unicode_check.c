@@ -1,8 +1,10 @@
 #include <errno.h>
+#include <dirent.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <menios/unicode.h>
 #include <unistd.h>
 #include <wchar.h>
 
@@ -112,6 +114,32 @@ static int streams(void) {
   return 0;
 }
 
+static int international_text(void) {
+  char text[64];
+  int order;
+  CHECK(unicode_normalize_nfc("ac\xcc\xa7" "a\xcc\x83o", text, sizeof(text)) == 6);
+  CHECK(!strcmp(text, "ação"));
+  CHECK(!unicode_compare("Straße", "STRASSE", true, &order) && !order);
+  const char *path = "/home/.unicode-check-ação-🍌";
+  FILE *f = fopen(path, "w");
+  CHECK(f && fputs("Ελληνικά", f) >= 0 && !fclose(f));
+  f = fopen(path, "r");
+  CHECK(f && fgets(text, sizeof(text), f) && !strcmp(text, "Ελληνικά"));
+  CHECK(!fclose(f));
+  DIR *dir = opendir("/home");
+  CHECK(dir);
+  bool found = false;
+  struct dirent *entry;
+  while((entry = readdir(dir))) {
+    if(!strcmp(entry->d_name, path + 6)) found = true;
+  }
+  CHECK(!closedir(dir) && found);
+  /* ext2 preserves the exact spelling of the directory entry. */
+  CHECK(!fopen("/home/.unicode-check-ac\xcc\xa7" "a\xcc\x83o-🍌", "r"));
+  CHECK(!unlink(path));
+  return 0;
+}
+
 int main(int argc, char** argv) {
   if(argc == 2 && !strcmp(argv[1], "--stdio")) {
     wchar_t word[16];
@@ -119,7 +147,7 @@ int main(int argc, char** argv) {
     if(wscanf(L"%15ls %d", word, &number) != 2) { return 1; }
     return wprintf(L"WIDE_STDIO %ls %d 🍌\n", word, number) < 0;
   }
-  if(codec() || conversions() || streams()) { return 1; }
+  if(codec() || conversions() || streams() || international_text()) { return 1; }
   puts("UNICODE_OK");
   return 0;
 }

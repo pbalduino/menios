@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
+#include <menios/unicode.h>
 #include <ctype.h>
 #include <errno.h>
 #include <sys/fcntl.h>
@@ -222,19 +223,17 @@ static inline char fat32_upcase(char ch) {
   return ch;
 }
 
-static bool fat32_equals_ignore_case(const char* a, const char* b) {
-  if(a == NULL || b == NULL) {
-    return false;
-  }
-
-  while(*a != '\0' && *b != '\0') {
-    if(fat32_upcase(*a) != fat32_upcase(*b)) {
-      return false;
-    }
-    a++;
-    b++;
-  }
-  return *a == '\0' && *b == '\0';
+/* Return a comparison status separately so a failed normalization can never
+ * authorize creating a second, equivalent directory entry. */
+static int fat32_name_compare(const char *a, const char *b, int *order) {
+  const unsigned char *x = (const unsigned char *)a;
+  const unsigned char *y = (const unsigned char *)b;
+  for(; *x && *x < 128; ++x) {}
+  for(; *y && *y < 128; ++y) {}
+  if(*x || *y) return unicode_compare(a, b, true, order);
+  while(*a && fat32_upcase(*a) == fat32_upcase(*b)) { ++a; ++b; }
+  *order = fat32_upcase(*a) - fat32_upcase(*b);
+  return 0;
 }
 
 static bool gpt_read_header(block_device_t* device, gpt_header_t* header, uint8_t* buffer) {
@@ -1099,10 +1098,30 @@ static uint8_t fat32_compute_sfn_checksum(const uint8_t sfn[11]) {
   return sum;
 }
 
+/* VFAT limits long names to 255 UTF-16 units, excluding the terminator. */
+static bool fat32_encode_lfn(const char *name, uint16_t units[255], size_t *length) {
+  size_t n = 0;
+  while(*name) {
+    uint32_t cp;
+    size_t used;
+    if(utf8_decode(name, &cp, &used) || cp < 32 || cp == 0xffff ||
+       (cp < 128 && strchr("\\/:*?\"<>|", (int)cp))) return false;
+    if(n + (cp > 0xffff ? 2u : 1u) > 255) return false;
+    if(cp > 0xffff) {
+      cp -= 0x10000;
+      units[n++] = 0xd800 + (cp >> 10);
+      units[n++] = 0xdc00 + (cp & 1023);
+    } else units[n++] = cp;
+    name += used;
+  }
+  *length = n;
+  return n != 0;
+}
+
 static void fat32_fill_lfn_entry(fat32_lfn_entry_t* entry,
                                  uint8_t order,
                                  uint8_t checksum,
-                                 const char* name,
+                                 const uint16_t* name,
                                  size_t name_len,
                                  size_t chunk_index) {
   memset(entry, 0xFF, sizeof(*entry));
@@ -1117,7 +1136,7 @@ static void fat32_fill_lfn_entry(fat32_lfn_entry_t* entry,
     size_t pos = start + i;
     uint16_t code;
     if(pos < name_len) {
-      code = (uint16_t)(uint8_t)name[pos];
+      code = name[pos];
     } else if(pos == name_len) {
       code = 0x0000u;
     } else {
@@ -1709,80 +1728,94 @@ done:
   return ok;
 }
 
-static void fat32_reset_lfn(char* buffer, size_t length) {
-  if(buffer && length > 0) {
-    buffer[0] = '\0';
-  }
-}
-
 static void fat32_decode_sfn(const uint8_t name[11], char* out, size_t out_capacity) {
-  size_t pos = 0;
-  size_t max_name = 8;
-  while(pos < max_name && name[pos] != ' ') {
-    if(pos + 1 < out_capacity) {
-      out[pos] = (char)name[pos];
-    }
-    pos++;
+  /* The short alias has no encoding tag. Use OEM code page 437. */
+  static const uint16_t cp437[128] = {
+    0xc7, 0xfc, 0xe9, 0xe2, 0xe4, 0xe0, 0xe5, 0xe7,
+    0xea, 0xeb, 0xe8, 0xef, 0xee, 0xec, 0xc4, 0xc5,
+    0xc9, 0xe6, 0xc6, 0xf4, 0xf6, 0xf2, 0xfb, 0xf9,
+    0xff, 0xd6, 0xdc, 0xa2, 0xa3, 0xa5, 0x20a7, 0x192,
+    0xe1, 0xed, 0xf3, 0xfa, 0xf1, 0xd1, 0xaa, 0xba,
+    0xbf, 0x2310, 0xac, 0xbd, 0xbc, 0xa1, 0xab, 0xbb,
+    0x2591, 0x2592, 0x2593, 0x2502, 0x2524, 0x2561, 0x2562, 0x2556,
+    0x2555, 0x2563, 0x2551, 0x2557, 0x255d, 0x255c, 0x255b, 0x2510,
+    0x2514, 0x2534, 0x252c, 0x251c, 0x2500, 0x253c, 0x255e, 0x255f,
+    0x255a, 0x2554, 0x2569, 0x2566, 0x2560, 0x2550, 0x256c, 0x2567,
+    0x2568, 0x2564, 0x2565, 0x2559, 0x2558, 0x2552, 0x2553, 0x256b,
+    0x256a, 0x2518, 0x250c, 0x2588, 0x2584, 0x258c, 0x2590, 0x2580,
+    0x3b1, 0xdf, 0x393, 0x3c0, 0x3a3, 0x3c3, 0xb5, 0x3c4,
+    0x3a6, 0x398, 0x3a9, 0x3b4, 0x221e, 0x3c6, 0x3b5, 0x2229,
+    0x2261, 0xb1, 0x2265, 0x2264, 0x2320, 0x2321, 0xf7, 0x2248,
+    0xb0, 0x2219, 0xb7, 0x221a, 0x207f, 0xb2, 0x25a0, 0xa0
+  };
+  size_t used = 0;
+  if(!out_capacity) return;
+  for(size_t i = 0; i < 11; ++i) {
+    if(name[i] == ' ') continue;
+    if(i == 8 && used + 1 < out_capacity) out[used++] = '.';
+    uint8_t ch = i == 0 && name[i] == 5 ? 0xe5 : name[i];
+    char encoded[4];
+    size_t n = utf8_encode(ch < 128 ? ch : cp437[ch - 128], encoded);
+    if(used + n >= out_capacity) break;
+    memcpy(out + used, encoded, n);
+    used += n;
   }
-
-  size_t end = pos;
-  if(name[8] != ' ') {
-    if(end < out_capacity) {
-      out[end++] = '.';
-    }
-    for(size_t i = 8; i < 11 && name[i] != ' '; i++) {
-      if(end < out_capacity) {
-        out[end++] = (char)name[i];
-      }
-    }
-  }
-
-  if(end < out_capacity) {
-    out[end] = '\0';
-  } else if(out_capacity > 0) {
-    out[out_capacity - 1] = '\0';
-  }
+  out[used] = 0;
 }
 
-static void fat32_append_lfn_segment(char* target,
-                                     size_t target_size,
-                                     const fat32_lfn_entry_t* lfn) {
-  if(target_size == 0) {
+typedef struct {
+  uint16_t units[20 * 13];
+  uint8_t count, next, checksum;
+} fat32_lfn_chain_t;
+
+static void fat32_append_lfn_segment(fat32_lfn_chain_t *chain, const fat32_lfn_entry_t *entry) {
+  unsigned n = entry->order & 0x1f;
+  if(entry->order & 0x40) {
+    chain->count = chain->next = n;
+    chain->checksum = entry->checksum;
+  }
+  if(!n || n > 20 || (entry->order & 0xa0) || n != chain->next ||
+     entry->checksum != chain->checksum || entry->type || entry->first_cluster_low) {
+    chain->count = chain->next = 0;
     return;
   }
+  uint16_t *dst = chain->units + (n - 1) * 13;
+  memcpy(dst, entry->name1, 10);
+  memcpy(dst + 5, entry->name2, 12);
+  memcpy(dst + 11, entry->name3, 4);
+  chain->next--;
+}
 
-  uint8_t order = lfn->order & 0x1Fu;
-  if(order == 0) {
-    return;
+/* 1 = representable, 0 = corrupt chain, -1 = valid but needs the short alias. */
+static int fat32_decode_lfn(const fat32_lfn_chain_t *chain, const uint8_t sfn[11],
+                             char *out, size_t capacity) {
+  if(!chain->count || chain->next || fat32_compute_sfn_checksum(sfn) != chain->checksum)
+    return false;
+  size_t bytes = 0, limit = chain->count * 13;
+  for(size_t i = 0; i < limit; i++) {
+    uint32_t cp = chain->units[i];
+    if(!cp) {
+      if(i < limit - 13 || i > 255) return false;
+      while(++i < limit) if(chain->units[i] != 0xffff) return false;
+      break;
+    }
+    if(cp == 0xffff || i >= 255 || cp < 32 ||
+       (cp < 128 && strchr("\\/:*?\"<>|", (int)cp))) return false;
+    if(cp >= 0xd800 && cp <= 0xdbff) {
+      if(++i >= limit || i >= 255) return false;
+      uint16_t low = chain->units[i];
+      if(low < 0xdc00 || low > 0xdfff) return false;
+      cp = 0x10000 + ((cp - 0xd800) << 10) + low - 0xdc00;
+    }
+    char encoded[4];
+    size_t n = utf8_encode(cp, encoded);
+    if(!n) return 0;
+    if(bytes + n < capacity) memcpy(out + bytes, encoded, n);
+    bytes += n;
   }
-
-  size_t base_index = (size_t)(order - 1u) * 13u;
-  const uint16_t segments[13] = {
-    lfn->name1[0], lfn->name1[1], lfn->name1[2], lfn->name1[3], lfn->name1[4],
-    lfn->name2[0], lfn->name2[1], lfn->name2[2], lfn->name2[3], lfn->name2[4], lfn->name2[5],
-    lfn->name3[0], lfn->name3[1]
-  };
-
-  for(size_t i = 0; i < 13; i++) {
-    uint16_t code = segments[i];
-    size_t dst = base_index + i;
-
-    if(dst >= target_size) {
-      target[target_size - 1] = '\0';
-      return;
-    }
-
-    if(code == 0xFFFFu) {
-      continue;
-    }
-
-    if(code == 0x0000u) {
-      target[dst] = '\0';
-      return;
-    }
-
-    target[dst] = (char)(code & 0xFFu);
-  }
+  if(bytes >= capacity) return -1;
+  out[bytes] = 0;
+  return bytes != 0;
 }
 
 static uint32_t fat32_entry_first_cluster(const fat32_dir_entry_raw_t* raw) {
@@ -1806,9 +1839,7 @@ static bool fat32_iterate_directory(const fat32_fs_t* fs,
   uint32_t current_cluster = start_cluster;
   bool result = false;
   // LFN entries and their short entry may span multiple directory clusters.
-  char lfn[256];
-  fat32_reset_lfn(lfn, sizeof(lfn));
-  size_t lfn_count = 0;
+  fat32_lfn_chain_t lfn = {0};
 
   while(current_cluster >= 2u && current_cluster < fs->max_cluster_index) {
     if(!fat32_read_cluster(fs, current_cluster, cluster_buffer)) {
@@ -1826,26 +1857,19 @@ static bool fat32_iterate_directory(const fat32_fs_t* fs,
       }
 
       if(entry->name[0] == 0xE5) {
-        fat32_reset_lfn(lfn, sizeof(lfn));
-        lfn_count = 0;
+        lfn.count = lfn.next = 0;
         continue;
       }
 
       if(entry->attr == 0x0F) {
         const fat32_lfn_entry_t* lfn_entry = (const fat32_lfn_entry_t*)entry;
-        if(lfn_entry->order & 0x40u) {
-          fat32_reset_lfn(lfn, sizeof(lfn));
-          lfn_count = 0;
-        }
-        fat32_append_lfn_segment(lfn, sizeof(lfn), lfn_entry);
-        lfn_count++;
+        fat32_append_lfn_segment(&lfn, lfn_entry);
         continue;
       }
 
       if(entry->attr & 0x08u) {
         // Volume label
-        fat32_reset_lfn(lfn, sizeof(lfn));
-        lfn_count = 0;
+        lfn.count = lfn.next = 0;
         continue;
       }
 
@@ -1857,27 +1881,28 @@ static bool fat32_iterate_directory(const fat32_fs_t* fs,
       info.is_directory = (entry->attr & 0x10u) != 0;
       info.first_cluster = fat32_entry_first_cluster(entry);
       info.size = entry->file_size;
-      info.lfn_entries = (uint8_t)lfn_count;
 
       if(info.first_cluster == 0 && info.is_directory) {
         info.first_cluster = fs->root_cluster;
       }
 
-      if(lfn[0] != '\0') {
-        strncpy(info.name, lfn, sizeof(info.name) - 1u);
-        info.name[sizeof(info.name) - 1u] = '\0';
-      } else {
-        fat32_decode_sfn(entry->name, info.name, sizeof(info.name));
-      }
-
-      fat32_reset_lfn(lfn, sizeof(lfn));
-      lfn_count = 0;
+      int decoded = fat32_decode_lfn(&lfn, entry->name, info.name, sizeof(info.name));
+      if(decoded) info.lfn_entries = lfn.count;
+      if(decoded != 1) fat32_decode_sfn(entry->name, info.name, sizeof(info.name));
+      lfn.count = lfn.next = 0;
 
       if(match_name != NULL) {
         if(match_directory_only && !info.is_directory) {
           continue;
         }
-        if(fat32_equals_ignore_case(info.name, match_name)) {
+        int order;
+        if(fat32_name_compare(info.name, match_name, &order)) goto cleanup;
+        if(order && decoded == 1) {
+          char alias[40]; /* 11 OEM characters, at most three UTF-8 bytes each */
+          fat32_decode_sfn(entry->name, alias, sizeof(alias));
+          if(fat32_name_compare(alias, match_name, &order)) goto cleanup;
+        }
+        if(!order) {
           if(single_match) {
             *single_match = info;
           }
@@ -1949,12 +1974,6 @@ static bool fat32_find_entry(const fat32_fs_t* fs,
   if(tmp.name[0] == '\0') {
     return false;
   }
-  if(name != NULL && !fat32_equals_ignore_case(tmp.name, name)) {
-    serial_printf("fat32_find_entry: mismatch after lookup wanted=%s actual=%s\n",
-                  name ? name : "(null)",
-                  tmp.name);
-    return false;
-  }
   *out_info = tmp;
   return true;
 }
@@ -1994,11 +2013,9 @@ static bool fat32_traverse_path(const fat32_fs_t* fs,
       break;
     }
 
-    size_t copy_len = len < (sizeof(component) - 1u) ? len : (sizeof(component) - 1u);
-    for(size_t i = 0; i < copy_len; i++) {
-      component[i] = iter[i];
-    }
-    component[copy_len] = '\0';
+    if(len >= sizeof(component)) return false;
+    memcpy(component, iter, len);
+    component[len] = 0;
 
     fat32_dir_entry_info_t info;
     if(!fat32_find_entry(fs, current_cluster, component, &info, false)) {
@@ -2385,8 +2402,9 @@ static bool fat32_create_entry(fat32_fs_t* fs,
                 dir_info.dir_cluster,
                 dir_info.first_cluster);
 
-  fat32_dir_entry_info_t existing;
-  if(fat32_find_entry(fs, dir_info.first_cluster, name, &existing, false)) {
+  fat32_dir_entry_info_t existing = {0};
+  if(!fat32_iterate_directory(fs, dir_info.first_cluster, NULL, NULL, &existing, name, false)) return false;
+  if(existing.name[0]) {
     if(exclusive) {
       serial_printf("fat32_create_entry: entry exists path=%s\n", printable_path);
       return false;
@@ -2409,7 +2427,9 @@ static bool fat32_create_entry(fat32_fs_t* fs,
     return false;
   }
 
-  size_t name_len = strlen(name);
+  uint16_t units[255];
+  size_t name_len;
+  if(!fat32_encode_lfn(name, units, &name_len)) return false;
   size_t lfn_entries = requires_lfn ? ((name_len + 12u) / 13u) : 0u;
   size_t total_entries = lfn_entries + 1u;
 
@@ -2456,7 +2476,7 @@ static bool fat32_create_entry(fat32_fs_t* fs,
         order |= 0x40u;
       }
       fat32_lfn_entry_t* lfn_entry = (fat32_lfn_entry_t*)(entry_bytes + i * sizeof(fat32_dir_entry_raw_t));
-      fat32_fill_lfn_entry(lfn_entry, order, checksum, name, name_len, chunk_index);
+      fat32_fill_lfn_entry(lfn_entry, order, checksum, units, name_len, chunk_index);
     }
   }
 
@@ -2834,8 +2854,12 @@ static int fat32_rename_path(fat32_fs_t* fs, const char* old_path, const char* n
     return 0;
   }
 
-  fat32_dir_entry_info_t dst_existing;
-  if(fat32_find_entry(fs, dst_parent_cluster, dst_name, &dst_existing, false)) {
+  fat32_dir_entry_info_t dst_existing = {0};
+  if(!fat32_iterate_directory(fs, dst_parent_cluster, NULL, NULL, &dst_existing, dst_name, false))
+    return -EIO;
+  if(dst_existing.name[0]) {
+    if(src_info.dir_cluster == dst_existing.dir_cluster &&
+       src_info.dir_entry_index == dst_existing.dir_entry_index) return 0;
     if(dst_existing.is_directory) {
       return -EISDIR;
     }

@@ -293,19 +293,20 @@ static bool stdin_buffer_pop(uint8_t* ch) {
   return result;
 }
 
-static bool stdin_buffer_push(uint8_t ch) {
-  bool was_empty;
+void stdin_enqueue_bytes(const uint8_t *bytes, size_t length) {
+  if(!length) return;
+  if(!stdin_initialized) stdin_buffer_initialize();
   uint64_t flags = stdin_lock();
-  was_empty = (stdin_buffer.head == stdin_buffer.tail);
-  size_t next = (stdin_buffer.head + 1) % STDIN_BUFFER_SIZE;
-  if(next == stdin_buffer.tail) {
-    stdin_buffer.tail = (stdin_buffer.tail + 1) % STDIN_BUFFER_SIZE;
+  size_t available = (stdin_buffer.tail + STDIN_BUFFER_SIZE - stdin_buffer.head - 1) % STDIN_BUFFER_SIZE;
+  if(length > available) { stdin_unlock(flags); return; }
+  bool empty = stdin_buffer.head == stdin_buffer.tail;
+  for(size_t i = 0; i < length; ++i) {
+    stdin_buffer.data[stdin_buffer.head] = bytes[i];
+    stdin_buffer.head = (stdin_buffer.head + 1) % STDIN_BUFFER_SIZE;
   }
-  stdin_buffer.data[stdin_buffer.head] = ch;
-  stdin_buffer.head = next;
-  if(was_empty) { poll_device_notify(stdin_files, POLLIN); }
+  if(empty) poll_device_notify(stdin_files, POLLIN);
   stdin_unlock(flags);
-  return was_empty;
+  kcondvar_signal(&stdin_buffer.waiters);
 }
 
 void stdin_release_owner(uint32_t pid) {
@@ -377,11 +378,7 @@ static int64_t stdin_read_impl(file_t* file, void* buffer, size_t length) {
 }
 
 void stdin_enqueue_char(uint8_t ch) {
-  if(!stdin_initialized) {
-    stdin_buffer_initialize();
-  }
-  (void)stdin_buffer_push(ch);
-  kcondvar_signal(&stdin_buffer.waiters);
+  stdin_enqueue_bytes(&ch, 1);
 }
 
 file_t* file_create(const file_ops_t* ops, void* private_data, uint32_t mode) {

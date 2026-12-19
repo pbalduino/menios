@@ -11,6 +11,7 @@
 #include <kernel/tsc.h>
 #include <kernel/arch/x86_64/idt.h>
 #include <menios/input.h>
+#include <kernel/drivers/input/keytext.h>
 #include <sys/stat.h>
 
 #include <uacpi/acpi.h>
@@ -104,14 +105,30 @@ static inline bool buffer_empty(void) {
   return buffer_head == buffer_tail;
 }
 
-static void buffer_push(uint8_t ch) {
-  uint8_t next = (buffer_head + 1) % KB_BUFFER_SIZE;
-  if(next == buffer_tail) {
-    buffer_tail = (buffer_tail + 1) % KB_BUFFER_SIZE;
+static keytext_t keytext;
+
+static void queue_text(const char *bytes, unsigned n) {
+  if(!n) return;
+  /* Drop a new sequence as a unit if this consumer is behind. */
+  unsigned available = (buffer_tail + KB_BUFFER_SIZE - buffer_head - 1) % KB_BUFFER_SIZE;
+  if(n <= available) {
+    for(unsigned i = 0; i < n; ++i) {
+      key_buffer[buffer_head] = bytes[i];
+      buffer_head = (buffer_head + 1) % KB_BUFFER_SIZE;
+    }
   }
-  key_buffer[buffer_head] = ch;
-  buffer_head = next;
-  stdin_enqueue_char(ch);
+  stdin_enqueue_bytes((const uint8_t *)bytes, n);
+}
+
+static void buffer_push(uint8_t byte) {
+  queue_text((const char *)&byte, 1);
+}
+
+static void input_text(uint8_t code, bool extended, bool pressed, uint8_t ascii) {
+  char bytes[8];
+  unsigned n = keytext_event(&keytext, code, extended, pressed,
+                             left_ctrl || right_ctrl, left_alt, ascii, bytes);
+  queue_text(bytes, n);
 }
 
 static uint8_t buffer_pop(void) {
@@ -308,6 +325,7 @@ void ps2kb_handler() {
       irq_eoi();
       return;
     }
+    input_text(code, true, !release, 0);
     if(!release) {
       switch(code) {
         case 0x48: // Up
@@ -354,6 +372,7 @@ void ps2kb_handler() {
       irq_eoi();
       return;
     case 0x38: // Left Alt
+      input_text(code, false, !release, 0);
       left_alt = !release;
       emit_key_event(code, !release, false, 0);
       irq_eoi();
@@ -374,8 +393,8 @@ void ps2kb_handler() {
     serial_printf("ps2kb: translated '%c' (code=0x%02x)\n", ch ? ch : '?', code);
     if(code == 0x0F && (left_shift || right_shift)) {
       buffer_push('\x1b'); buffer_push('['); buffer_push('Z');
-    } else if(ch != 0) {
-      buffer_push((uint8_t)ch);
+    } else {
+      input_text(code, false, true, (uint8_t)ch);
     }
     emit_key_event(code, true, false, (uint8_t)ch);
   } else {
@@ -472,6 +491,7 @@ static char_device_t ps2kb_char_device = {
 };
 
 void ps2kb_start(void) {
+  keytext = (keytext_t){0};
   buffer_head = buffer_tail = 0;
   left_shift = right_shift = left_ctrl = right_ctrl = left_alt = right_alt = caps_lock = false;
   extended_code = false;

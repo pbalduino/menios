@@ -179,3 +179,5 @@ Define a session-local shortcut with `alias ping='netctl ping'`. Running `ping 1
 Mosh expands the command word at the beginning of each sequence and pipeline stage before resolving functions, built-ins or executable names. Explicit paths and ordinary arguments keep their spelling. Redirection and background markers belong on the invocation. A definition accepts command words separated by whitespace inside matching single or double quotes. Shell operators and embedded quotes are rejected in a value. Mosh stores up to 32 aliases, each with a 31-byte identifier and a 127-byte value. Expansion must fit the 255-byte command line. Cycles fail with status 1.
 
 The default startup file invokes `motd`. Separate messages in `/etc/motd` with a line containing `---`. The command chooses one of the messages, reads up to 64 KiB, and skips output when `$HOME/.hushlogin` exists. Init gives Mosh a console stderr. Mosh writes debug traces on a separate close-on-exec serial descriptor, so `2>file` captures command errors.
+
+The line editor moves and deletes by UTF-8 scalar and counts display columns when redrawing. See [international keyboard input](unicode.md).

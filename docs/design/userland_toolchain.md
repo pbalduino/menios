@@ -70,8 +70,23 @@ make build unicode-check-payload
 python3 scripts/qemu_iso_validation.py --unicode
 ```
 
-Console glyph rendering, keyboard input, normalization and locale-specific
-collation have separate trackers (#129, #130, #131 and #133).
+Use `<menios/unicode.h>` for NFC, NFD, simple upper/lower/title case,
+character properties, and canonical comparison. The kernel and SDK use
+utf8proc 2.11.3 with Unicode 17.0.0 data. Normalization and case conversion
+return the required UTF-8 byte length for a NULL output pointer. Supply
+one more byte for the terminator. A short buffer or malformed input returns
+`(size_t)-1` and leaves the destination untouched.
+
+`unicode_compare(a, b, ignore_case, &order)` returns zero on success.
+It compares folded base letters, then canonically ordered accents, then
+case when requested. For example, `Straße` and `STRASSE` compare equal
+with `ignore_case`. This ordering is locale-neutral. Regional collation,
+locale switching and message catalogs are tracked in #133.
+
+Run `unicode-demo` for a multilingual rendering sample and scalar widths.
+`unicode-demo --bench` times 1,000 canonical caseless comparisons using
+the guest monotonic clock. See [the Unicode console guide](../userspace/unicode.md)
+for keyboard shortcuts, font coverage and test commands.
 
 ## Floating-point math
 

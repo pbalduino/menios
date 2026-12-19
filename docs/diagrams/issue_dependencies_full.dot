@@ -123,11 +123,11 @@ digraph Issues {
     issue125 [label="#125  open\nImplement USB HID class driver for\nkeyboards and mice", fillcolor="#fff0c5"];
     issue126 [label="#126  open\nImplement USB mass storage class\ndriver", fillcolor="#fff0c5"];
     issue127 [label="#127  closed\nImplement UTF-8 decoding and\nencoding utilities", fillcolor="#d7eddf"];
-    issue128 [label="#128  open\nConvert BDF fonts to Unicode-\ncapable font system", fillcolor="#fff0c5"];
-    issue129 [label="#129  open\nImplement Unicode text rendering\nin framebuffer", fillcolor="#fff0c5"];
-    issue130 [label="#130  open\nAdd Unicode support to keyboard\ninput processing", fillcolor="#fff0c5"];
-    issue131 [label="#131  open\nAdd Unicode normalization and text\nprocessing utilities", fillcolor="#fff0c5"];
-    issue132 [label="#132  open\nUpdate filesystem and VFS for\nUnicode filename support", fillcolor="#fff0c5"];
+    issue128 [label="#128  closed\nConvert BDF fonts to Unicode-\ncapable font system", fillcolor="#d7eddf"];
+    issue129 [label="#129  closed\nImplement Unicode text rendering\nin framebuffer", fillcolor="#d7eddf"];
+    issue130 [label="#130  closed\nAdd Unicode support to keyboard\ninput processing", fillcolor="#d7eddf"];
+    issue131 [label="#131  closed\nAdd Unicode normalization and text\nprocessing utilities", fillcolor="#d7eddf"];
+    issue132 [label="#132  closed\nUpdate filesystem and VFS for\nUnicode filename support", fillcolor="#d7eddf"];
     issue133 [label="#133  open\nAdd locale and\ninternationalization (i18n)\nframework", fillcolor="#fff0c5"];
     issue134 [label="#134  open\nCreate comprehensive Unicode test\nsuite and validation", fillcolor="#fff0c5"];
     issue135 [label="#135  closed\nAdd code coverage reporting to\nunit tests with Gcov integration", fillcolor="#d7eddf"];

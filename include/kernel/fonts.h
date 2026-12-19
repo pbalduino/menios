@@ -1,27 +1,7 @@
-#ifndef _KERNEL_FONTS_H
-#define _KERNEL_FONTS_H 1
-
-#include <types.h>
-
-typedef struct {
-  char value;
-  uint8_t points[16];
-} glypht_t;
-
-typedef struct {
-  glypht_t glyphs[0x100];
-} font_t;
-
-typedef struct {
-  uint8_t code;
-  uint8_t bits[0x10];
-} glyph_t;
-typedef struct {
-  uint8_t glyph_count;
-  glyph_t glyphs[192];
-} font2_t;
-
-void font_initialize(void);
-glypht_t font_glyph(uint8_t ascii);
-
+#ifndef MENIOS_KERNEL_FONTS_H
+#define MENIOS_KERNEL_FONTS_H
+#include <stdint.h>
+typedef enum { FONT_NORMAL, FONT_BOLD, FONT_ALTERNATE_BOLD } font_face_t;
+/* Sixteen bitmap rows, most significant bit at the left edge. */
+const uint8_t *font_glyph(uint32_t code, font_face_t face);
 #endif

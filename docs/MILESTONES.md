@@ -343,7 +343,7 @@ It is independent of the graphical editor planned in #410.
 
 #### Related Issues (Supporting Infrastructure)
 - [ ] #143 - PS/2 Mouse Driver (CRITICAL - blocks input stack)
-- [ ] #129 - Unicode text rendering (complements Cairo text)
+- [x] #129 - Unicode text rendering in the framebuffer console
 - [ ] #109 - pthread API (needed for compositor threading)
 - [ ] #339 - Thread-safe libc (needed for multi-threaded apps)
 - [ ] #394 - Terminal scrollback with mouse wheel (will use in GUI terminal)

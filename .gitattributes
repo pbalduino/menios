@@ -1,2 +1,4 @@
 # Preserve the upstream Terminus license byte-for-byte, including CRLF endings.
 fonts/OFL.TXT -text whitespace=cr-at-eol
+# Keep the generated Unicode property database identical to its upstream release.
+vendor/utf8proc/utf8proc_data.c whitespace=-blank-at-eol,-blank-at-eof

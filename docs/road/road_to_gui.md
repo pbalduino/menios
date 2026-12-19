@@ -576,7 +576,7 @@ void compositor_render(struct compositor *comp) {
 - #339 - Thread-safe libc (needed for multi-threaded apps)
 
 ### Related
-- #129 - Unicode text rendering (complements Cairo text)
+- #129 - The framebuffer console renders UTF-8 using Terminus bitmaps. GUI text shaping belongs to the graphics stack.
 - #394 - Terminal scrollback (will use in GUI terminal)
 - #170 - Character device infrastructure (input devices)
 

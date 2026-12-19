@@ -22,8 +22,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <menios/unicode.h>
 #include <types.h>
 
+#ifndef MENIOS_CONSOLE_FONT_SCALE
+#define MENIOS_CONSOLE_FONT_SCALE 1
+#endif
+_Static_assert(MENIOS_CONSOLE_FONT_SCALE >= 1 && MENIOS_CONSOLE_FONT_SCALE <= 4,
+               "console bitmap scale must be 1 through 4");
 #define FB_MARGIN_X 10
 #define FB_MARGIN_Y 10
 #define MAX_COLS 200
@@ -38,7 +44,7 @@ typedef enum {
 } ansi_parser_state_t;
 
 typedef struct {
-  char ch;
+  uint32_t ch;
   ansi_style_t style;
 } console_cell_t;
 
@@ -47,6 +53,11 @@ static volatile struct limine_framebuffer_request framebuffer_request = {
   .revision = 0
 };
 
+/* A wide scalar owns its following cell. */
+#define WIDE_TAIL UINT32_MAX
+static char pending_utf8[4];
+static size_t pending_len;
+static bool just_wrapped;
 static bool active;
 static uint32_t char_line_height;
 static uint32_t char_line_width;
@@ -108,6 +119,8 @@ static bool csi_private_sequence;
 static void clear_line_segment(uint64_t row, uint32_t start_col, uint32_t end_col, const ansi_style_t* style);
 static void render_viewport(void);
 static void fb_console_set_enabled(bool enable) {
+  pending_len = 0;
+  just_wrapped = false;
   framebuffer_console_enabled = enable;
 }
 
@@ -301,19 +314,14 @@ static void draw_cell(uint64_t row, uint32_t col) {
   int x = FB_MARGIN_X + (int)(col * char_line_width);
   int y = FB_MARGIN_Y + (int)(screen_row * char_line_height);
 
-  glypht_t glyph = font_glyph(cell->ch ? cell->ch : ' ');
+  uint32_t code = cell->ch && cell->ch != WIDE_TAIL ? cell->ch : ' ';
+  const uint8_t *glyph = font_glyph(code, cell->style.attrs & ANSI_ATTR_BOLD ? FONT_BOLD : FONT_NORMAL);
 
-  for(uint32_t gx = 0; gx < char_line_width; gx++) {
-    for(uint32_t gy = 0; gy < char_line_height; gy++) {
-      fb_putpixel((uint32_t)(x + gx), (uint32_t)(y + gy), bg_color);
-    }
-  }
-
-  for(uint32_t gx = 0; gx < 8; gx++) {
-    for(uint32_t gy = 0; gy < 16 && gy < char_line_height; gy++) {
-      if((glyph.points[gy] >> (7 - gx)) & 0x01) {
-        fb_putpixel((uint32_t)(x + gx), (uint32_t)(y + gy), fg_color);
-      }
+  for(uint32_t gy = 0; gy < char_line_height; ++gy) {
+    uint8_t row_bits = glyph[gy / MENIOS_CONSOLE_FONT_SCALE];
+    for(uint32_t gx = 0; gx < char_line_width; ++gx) {
+      bool ink = row_bits & (0x80u >> (gx / MENIOS_CONSOLE_FONT_SCALE));
+      fb_putpixel((uint32_t)(x + gx), (uint32_t)(y + gy), ink ? fg_color : bg_color);
     }
   }
 
@@ -384,8 +392,8 @@ void framebuffer_initialize(void) {
     framebuffer_buffer_size_aligned = fb_align_up(framebuffer_buffer_size);
   }
 
-  char_line_width = 8;
-  char_line_height = 16;
+  char_line_width = 8 * MENIOS_CONSOLE_FONT_SCALE;
+  char_line_height = 16 * MENIOS_CONSOLE_FONT_SCALE;
 
   visible_cols = (framebuffer->width > (FB_MARGIN_X * 2))
                    ? (uint32_t)((framebuffer->width - (FB_MARGIN_X * 2)) / char_line_width)
@@ -495,6 +503,8 @@ static void clear_range(uint64_t start_row, uint32_t start_col, uint64_t end_row
     uint32_t begin_col = (row == start_row) ? start_col : 0;
     uint32_t finish_col = (row == end_row) ? end_col : (visible_cols - 1);
     console_cell_t* cells = cell_at(row, 0);
+    if(begin_col && cells[begin_col].ch == WIDE_TAIL) begin_col--;
+    if(finish_col + 1 < visible_cols && cells[finish_col + 1].ch == WIDE_TAIL) finish_col++;
     for(uint32_t col = begin_col; col <= finish_col && col < visible_cols; col++) {
       cells[col].ch = ' ';
       cells[col].style = style ? *style : default_style;
@@ -508,6 +518,8 @@ static void clear_line_segment(uint64_t row, uint32_t start_col, uint32_t end_co
   console_cell_t* cells = cell_at(row, 0);
   ansi_style_t fill_style = style ? *style : default_style;
 
+  if(start_col && cells[start_col].ch == WIDE_TAIL) start_col--;
+  if(end_col + 1 < visible_cols && cells[end_col + 1].ch == WIDE_TAIL) end_col++;
   for(uint32_t col = start_col; col <= end_col && col < visible_cols; col++) {
     cells[col].ch = ' ';
     cells[col].style = fill_style;
@@ -542,26 +554,51 @@ static void tab_forward(void) {
 
 static void backspace(void) {
   if(cursor_col == 0) {
-    return;
+    if(!just_wrapped || !cursor_row) return;
+    cursor_row--;
+    cursor_col = visible_cols;
+    sync_viewport_to_cursor();
   }
+  just_wrapped = false;
   cursor_col--;
   ensure_row(cursor_row, &default_style);
-  console_cell_t* cell = cell_at(cursor_row, cursor_col);
-  cell->ch = ' ';
-  draw_cell(cursor_row, cursor_col);
+  if(cursor_col && cell_at(cursor_row, cursor_col)->ch == WIDE_TAIL) cursor_col--;
+  clear_line_segment(cursor_row, cursor_col, cursor_col, &current_style);
 }
 
-static void write_char(int c) {
-  ensure_row(cursor_row, &current_style);
-  console_cell_t* cell = cell_at(cursor_row, cursor_col);
-  cell->ch = (char)c;
+static void put_cell(uint32_t col, uint32_t cp) {
+  console_cell_t *cell = cell_at(cursor_row, col);
+  cell->ch = cp;
   cell->style = current_style;
-  draw_cell(cursor_row, cursor_col);
+  draw_cell(cursor_row, col);
+}
 
-  cursor_col++;
-  if(cursor_col >= visible_cols) {
-    advance_line();
+static void write_char(uint32_t cp) {
+  int width = cp < 127 ? 1 : unicode_width(cp);
+  if(width == 0) {
+    if(cursor_col || (just_wrapped && cursor_row)) {
+      uint64_t row = cursor_col ? cursor_row : cursor_row - 1;
+      uint32_t col = cursor_col ? cursor_col - 1 : visible_cols - 1;
+      if(col && cell_at(row, col)->ch == WIDE_TAIL) col--;
+      console_cell_t *base = cell_at(row, col);
+      uint32_t composed = unicode_compose_pair(base->ch, cp);
+      if(composed) { base->ch = composed; draw_cell(row, col); }
+    }
+    return;
   }
+  if(width == 2 && visible_cols < 2) { cp = 0xfffd; width = 1; }
+  if(cursor_col + width > visible_cols) advance_line();
+  ensure_row(cursor_row, &current_style);
+  if(cursor_col && cell_at(cursor_row, cursor_col)->ch == WIDE_TAIL)
+    put_cell(cursor_col - 1, ' ');
+  uint32_t end = cursor_col + width;
+  if(end < visible_cols && cell_at(cursor_row, end)->ch == WIDE_TAIL)
+    put_cell(end, ' ');
+  put_cell(cursor_col, cp);
+  if(width == 2) put_cell(cursor_col + 1, WIDE_TAIL);
+  cursor_col = end;
+  just_wrapped = cursor_col == visible_cols;
+  if(just_wrapped) advance_line();
 }
 
 static void cursor_move_vertical(int delta) {
@@ -798,6 +835,25 @@ int fb_putchar(int c) {
     return 0;
   }
 
+  c = (uint8_t)c;
+  if(ansi_state == ANSI_STATE_NORMAL) {
+    if(pending_len && (c & 0xc0) != 0x80) {
+      pending_len = 0;
+      write_char(0xfffd);
+    }
+    if(c >= 0x80) {
+      pending_utf8[pending_len++] = (char)c;
+      uint32_t cp;
+      size_t used;
+      int rc = utf8_decode_n(pending_utf8, pending_len, &cp, &used);
+      if(rc != -2) {
+        pending_len = 0;
+        write_char(rc ? 0xfffd : cp);
+      }
+      return 0;
+    }
+  }
+  if(c < ' ' && c != '\b') just_wrapped = false;
   switch(ansi_state) {
     case ANSI_STATE_NORMAL: {
       switch(c) {

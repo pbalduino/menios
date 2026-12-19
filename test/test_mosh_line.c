@@ -459,8 +459,26 @@ static void test_alias_lifecycle(void) {
   TEST_ASSERT_EQUAL_INT(0,alias_command("short",true));
   TEST_ASSERT_EQUAL_INT(0,alias_command("other",true));
 }
+static void test_unicode_line_editing(void) {
+  char buffer[32];
+  line_state_t state;
+  line_state_init(&state, "", buffer, sizeof(buffer));
+  TEST_ASSERT_TRUE(line_replace_range(&state, 0, 0, "A猫é"));
+  TEST_ASSERT_EQUAL_UINT(4, state.rendered_length);
+  line_cursor_left(&state);
+  TEST_ASSERT_EQUAL_UINT(4, state.cursor);
+  line_backspace(&state);
+  TEST_ASSERT_EQUAL_STRING("Aé", buffer);
+  line_cursor_right(&state);
+  TEST_ASSERT_EQUAL_UINT(3, state.cursor);
+  line_cursor_left(&state);
+  line_delete_at_cursor(&state);
+  TEST_ASSERT_EQUAL_STRING("A", buffer);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_unicode_line_editing);
   RUN_TEST(test_alias_lifecycle);
   RUN_TEST(test_command_completion_searches_all_path_entries_and_deduplicates);
   RUN_TEST(test_command_completion_after_operators_preserves_prefix);

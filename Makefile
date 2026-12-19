@@ -119,7 +119,7 @@ KERNEL_SRC = src/libc/qsort.c src/kernel/fs/ext2/ext2.c $(EXT2_SOURCES) $(TINYCR
 	src/kernel/drivers/bus/pciroot/pci.c \
 	src/kernel/drivers/bus/pciroot/pciroot.c \
 	src/kernel/drivers/core/driver.c \
-	src/kernel/drivers/input/ps2kb/ps2kb.c \
+	src/kernel/drivers/input/ps2kb/ps2kb.c src/kernel/drivers/input/ps2kb/keytext.c \
 	src/kernel/drivers/net/e1000.c \
 	src/kernel/drivers/net/netdev.c \
 	src/kernel/drivers/net/selftest.c \
@@ -185,7 +185,7 @@ KERNEL_SRC = src/libc/qsort.c src/kernel/fs/ext2/ext2.c $(EXT2_SOURCES) $(TINYCR
 	src/libc/ctype.c \
 	src/libc/errno.c \
 	src/libc/itoa.c \
-	src/libc/string.c \
+	src/libc/string.c src/libc/unicode.c src/libc/utf8proc.c \
 	src/libc/time.c
 
 KERNEL_ASM = \
@@ -260,7 +260,7 @@ NET_CHECK_ELF = $(OBJDIR)/usermode/net_check.elf
 NETCTL_ELF = $(OBJDIR)/usermode/netctl.elf
 NET_STACK_CHECK_ELF = $(OBJDIR)/usermode/net_stack_check.elf
 
-SIMPLE_UTILS = mount umount ln readlink lsh less grep xargs motd gzip tar uptime crond crontab date tzselect tcc tlsclock
+SIMPLE_UTILS = unicode-demo mount umount ln readlink lsh less grep xargs motd gzip tar uptime crond crontab date tzselect tcc tlsclock
 SIMPLE_UTIL_ELFS = $(addprefix $(OBJDIR)/usermode/,$(addsuffix .elf,$(SIMPLE_UTILS)))
 USER_PROGRAM_ELFS = $(SIMPLE_UTIL_ELFS) $(MOE_ELF) $(NETCTL_ELF) $(NET_STACK_CHECK_ELF) $(NET_CHECK_ELF) $(SHELL_CHECK_ELF) $(MOSH_ELF) $(ECHO_ELF) $(CAT_ELF) $(ENV_ELF) $(TRUE_ELF) $(FALSE_ELF) $(LS_ELF) $(KILL_ELF) $(PS_ELF) $(STAT_ELF) $(REALPATH_ELF) $(MALLOC_STRESS_ELF) $(MEM_ELF) $(ALARM_DEMO_ELF) $(TOUCH_ELF) $(MKNOD_ELF) $(SHUTDOWN_ELF)
 USERLAND_BINS = jq curl $(SIMPLE_UTILS) moe netctl net_stack_check net_check shell_check mosh echo cat env true false ls kill ps stat realpath malloc_stress mem alarm_demo touch mknod shutdown
@@ -326,7 +326,7 @@ USERLIBC_SOURCES = user/libc/multibyte.c user/libc/wideio.c user/libc/dirname.c 
 	src/libc/mman.c \
 	src/libc/brk.c \
 	src/libc/sysv_ipc.c \
-	src/libc/string.c \
+	src/libc/string.c src/libc/unicode.c src/libc/utf8proc.c \
 	src/libc/time.c \
 	src/libc/signal.c \
 	src/libc/unistd.c \
@@ -1073,7 +1073,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-ext2 test-random test-vm-region test-ahci-dma test-scheduler test-percpu test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl test-cron
+	$(MAKE) test-unicode test-ext2 test-random test-vm-region test-ahci-dma test-scheduler test-percpu test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl test-cron
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -1105,7 +1105,7 @@ endif
 		test/stubs_framebuffer.c \
 		test/stubs_fat32.c \
 		src/libc/itoa.c \
-		src/libc/string.c \
+		src/libc/string.c src/libc/unicode.c src/libc/utf8proc.c \
 		src/libc/time.c \
 		src/libc/errno.c \
 		-o "$$file".bin ; \
@@ -1983,4 +1983,27 @@ ifeq ($(OS_NAME),linux)
 	$(BUILD_DIR)/test/test_poll
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-poll"
+endif
+
+src/libc/utf8proc.o $(SDK_OBJ_DIR)/src/libc/utf8proc.o: vendor/utf8proc/utf8proc.c vendor/utf8proc/utf8proc_data.c vendor/utf8proc/utf8proc.h
+
+$(BUILD_DIR)/generated/terminus.inc: scripts/compile_terminus.py fonts/ter-u16n.bdf fonts/ter-u16b.bdf fonts/ter-u16v.bdf
+	@mkdir -p $(@D)
+	python3 $^ > $@.tmp && mv $@.tmp $@
+
+src/kernel/framebuffer/fonts.o: $(BUILD_DIR)/generated/terminus.inc
+src/kernel/framebuffer/fonts.o: override CFLAGS += -I$(BUILD_DIR)/generated
+
+.PHONY: test-unicode
+test-unicode: $(BUILD_DIR)/generated/terminus.inc
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -fno-builtin \
+		-ffunction-sections -fdata-sections -Iinclude -I$(BUILD_DIR)/generated -Wl,--gc-sections \
+		test/test_unicode_console.c test/unity.c src/kernel/framebuffer/fonts.c src/kernel/console/ansi.c \
+		src/kernel/drivers/input/ps2kb/keytext.c src/libc/string.c src/libc/errno.c src/libc/unicode.c src/libc/utf8proc.c \
+		-o $(BUILD_DIR)/test/test_unicode_console
+	$(BUILD_DIR)/test/test_unicode_console
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) --platform linux/amd64 -v "$$(pwd):/mnt" -w /mnt $(DOCKER_IMAGE) make test-unicode
 endif

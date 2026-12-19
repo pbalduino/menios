@@ -65,7 +65,16 @@ Each independent open records the disk's error counter. Its next `fsync` or expl
 - **LFN support** – Long File Name entries are reconstructed so callers can use
   the human-readable names present on the EFI system partition (e.g.,
   `limine.conf`, `EFI/BOOT/BOOTX64.EFI`). The driver falls back to short 8.3
-  aliases when no LFN metadata exists.
+  aliases when LFN metadata is missing, malformed or too large for the VFS.
+  FAT names are limited to 255 UTF-16 units and the VFS entry buffer to
+  255 UTF-8 bytes. The reader verifies LFN sequence numbers, checksum,
+  padding and surrogate pairs across entry and cluster boundaries. On disk,
+  UTF-16 preserves the supplied spelling. Lookups use canonical equivalence
+  and Unicode case folding. Short aliases use OEM code page 437.
+
+The VFS validates UTF-8 before resolving a path. On ext2, the original
+bytes determine the directory entry, so composed and decomposed spellings
+can name different files.
 
 ## File Metadata (stat family)
 

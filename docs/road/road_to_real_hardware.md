@@ -73,7 +73,7 @@ can boot and cryptographic reads retain their initial wait or return
 
 ### 🚧 **Partially Implemented**
 - **Graphics**: Framebuffer exists but only character-mode, no pixel-addressable mmap (#301)
-- **Input**: PS/2 keyboard works but only ASCII key-down events, no scan codes/key-up (#302)
+- **Input** — The PS/2 keyboard provides scancodes and press/release events. The translated stream supports UTF-8 with US and US-International layouts. Physical keyboard validation remains pending.
 - **Network**: e1000/82540EM (`8086:100e`) validated in QEMU, with IPv4/ARP/ICMP, UDP/TCP sockets, DHCP and DNS; physical NIC support remains unvalidated. See [network architecture](../architecture/network.md).
 - **USB**: None implemented (critical for MacBook)
 - **WiFi**: None implemented
@@ -142,7 +142,7 @@ directory, then reboot and check the contents and filesystem offline.
 ### **Phase 3: Input Devices**
 
 #### **PS/2 Keyboard** ✅ **PARTIAL** (Issue #32)
-- ✅ Basic ASCII key-down events work
+- ✅ US and US-International PS/2 input, dead keys and Compose work in QEMU
 - ❌ **Missing**: Scan codes, key-up events, extended keys (#302)
 - **Compatibility**:
   - ✅ ACER Extensa 5620: Native PS/2 keyboard

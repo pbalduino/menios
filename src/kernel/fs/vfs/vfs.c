@@ -131,6 +131,7 @@ static bool vfs_canonicalize(const char* input, char* out, size_t out_size, size
   }
 
   size_t len = strlen(input);
+  if(!utf8_validate(input, len)) return false;
   if(len == 0) {
     if(out_size < 2) {
       return false;
@@ -596,11 +597,15 @@ int vfs_symlink(const char* target, const char* path) {
 int vfs_walk_path(const char* base, const char* path, char* out, size_t size, bool follow_final) {
   if(!path || !*path) { return -ENOENT; }
   char pending[VFS_PATH_MAX], target[VFS_PATH_MAX];
-  if(strlen(path) >= sizeof(pending)) { return -ENAMETOOLONG; }
+  size_t length = strlen(path);
+  if(length >= sizeof(pending)) { return -ENAMETOOLONG; }
+  if(!utf8_validate(path, length)) { return -EILSEQ; }
   strcpy(pending,path);
   for(char* p = pending; *p; ++p) { if(*p == '\\') { *p = '/'; } }
   if(pending[0] == '/' || !base || !*base) { base = "/"; }
-  if(strlen(base) >= size) { return -ENAMETOOLONG; }
+  size_t base_length = strlen(base);
+  if(base_length >= size) { return -ENAMETOOLONG; }
+  if(!utf8_validate(base, base_length)) { return -EILSEQ; }
   strcpy(out,base);
   unsigned links = 0;
   char* p = pending;
@@ -647,6 +652,7 @@ int vfs_walk_path(const char* base, const char* path, char* out, size_t size, bo
     if(!len) { return -ENOENT; }
     size_t tail = strlen(end);
     if((size_t)len+tail >= sizeof(pending)) { return -ENAMETOOLONG; }
+    if(!utf8_validate(target, (size_t)len)) { return -EILSEQ; }
     memmove(pending+len,end,tail+1);
     memcpy(pending,target,len);
     out[target[0] == '/' ? 1 : parent] = 0;

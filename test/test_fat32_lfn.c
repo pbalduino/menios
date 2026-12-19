@@ -138,7 +138,9 @@ static void write_directory_entry(fat32_test_env_t* env,
   bool requires_lfn = false;
   TEST_ASSERT_TRUE(fat32_generate_sfn(&env->fs, parent_cluster, name, sfn, &requires_lfn));
 
-  size_t name_len = strlen(name);
+  uint16_t units[255];
+  size_t name_len;
+  TEST_ASSERT_TRUE(fat32_encode_lfn(name, units, &name_len));
   size_t lfn_entries = requires_lfn ? ((name_len + 12u) / 13u) : 0u;
   size_t total_entries = lfn_entries + 1u;
 
@@ -166,7 +168,7 @@ static void write_directory_entry(fat32_test_env_t* env,
       }
       fat32_lfn_entry_t* lfn_entry =
         (fat32_lfn_entry_t*)(raw_entries + i * sizeof(fat32_dir_entry_raw_t));
-      fat32_fill_lfn_entry(lfn_entry, order, checksum, name, name_len, chunk_index);
+      fat32_fill_lfn_entry(lfn_entry, order, checksum, units, name_len, chunk_index);
     }
   }
 
@@ -214,11 +216,49 @@ void test_create_long_filename_file(void) {
   TEST_ASSERT_EQUAL_STRING("LONGFILE.TXT", decoded);
 
   char lfn_buffer[256];
-  fat32_reset_lfn(lfn_buffer, sizeof(lfn_buffer));
-  fat32_append_lfn_segment(lfn_buffer, sizeof(lfn_buffer), (const fat32_lfn_entry_t*)&entries[0]);
-  fat32_append_lfn_segment(lfn_buffer, sizeof(lfn_buffer), (const fat32_lfn_entry_t*)&entries[1]);
+  fat32_lfn_chain_t chain = {0};
+  fat32_append_lfn_segment(&chain, (const fat32_lfn_entry_t*)&entries[0]);
+  fat32_append_lfn_segment(&chain, (const fat32_lfn_entry_t*)&entries[1]);
+  TEST_ASSERT_TRUE(fat32_decode_lfn(&chain, entries[2].name, lfn_buffer, sizeof(lfn_buffer)));
   TEST_ASSERT_EQUAL_STRING("LongFileName123.txt", lfn_buffer);
 
+  fat32_test_env_destroy(&env);
+}
+
+static void test_unicode_directory_names(void) {
+  fat32_test_env_t env;
+  fat32_test_env_init(&env, FAT32_TEST_CLUSTER_COUNT);
+  const char *name = "abcdefghijkl🍌-Straße-é";
+  fat32_dir_entry_info_t info;
+  TEST_ASSERT_TRUE(fat32_create_entry(&env.fs, name, true, false, &info));
+  TEST_ASSERT_EQUAL_STRING(name, info.name);
+  TEST_ASSERT_TRUE(fat32_find_entry(&env.fs, env.fs.root_cluster,
+                                   "ABCDEFGHIJKL🍌-STRASSE-e\xcc\x81", &info, false));
+  TEST_ASSERT_FALSE(fat32_create_entry(&env.fs, "ABCDEFGHIJKL🍌-STRASSE-É", true, false, NULL));
+  TEST_ASSERT_FALSE(fat32_create_entry(&env.fs, "bad\xc0\x80", true, false, NULL));
+
+  uint8_t buffer[512];
+  TEST_ASSERT_TRUE(fat32_read_cluster(&env.fs, env.fs.root_cluster, buffer));
+  fat32_lfn_entry_t *entries = (fat32_lfn_entry_t *)buffer;
+  TEST_ASSERT_EQUAL_HEX16(0xd83c, entries[1].name3[1]);
+  TEST_ASSERT_EQUAL_HEX16(0xdf4c, entries[0].name1[0]);
+  fat32_dir_entry_raw_t *short_entry = (fat32_dir_entry_raw_t *)&entries[2];
+  char alias[40];
+  fat32_decode_sfn(short_entry->name, alias, sizeof(alias));
+  TEST_ASSERT_TRUE(fat32_find_entry(&env.fs, env.fs.root_cluster, alias, &info, false));
+  TEST_ASSERT_EQUAL_STRING(name, info.name);
+  fat32_lfn_chain_t chain = {0};
+  fat32_append_lfn_segment(&chain, &entries[0]);
+  fat32_append_lfn_segment(&chain, &entries[1]);
+  char small[8];
+  TEST_ASSERT_EQUAL_INT(-1, fat32_decode_lfn(&chain, short_entry->name, small, sizeof(small)));
+  entries[0].checksum ^= 1;
+  TEST_ASSERT_TRUE(fat32_write_cluster(&env.fs, env.fs.root_cluster, buffer));
+  TEST_ASSERT_FALSE(fat32_find_entry(&env.fs, env.fs.root_cluster, name, &info, false));
+  entries[0].checksum ^= 1;
+  entries[0].name1[0] = 'x';
+  TEST_ASSERT_TRUE(fat32_write_cluster(&env.fs, env.fs.root_cluster, buffer));
+  TEST_ASSERT_FALSE(fat32_find_entry(&env.fs, env.fs.root_cluster, name, &info, false));
   fat32_test_env_destroy(&env);
 }
 
@@ -778,6 +818,7 @@ int main(void) {
   RUN_TEST(test_lfn_short_entry_starts_next_cluster);
   RUN_TEST(test_maximum_lfn_crosses_three_clusters);
   RUN_TEST(test_create_long_filename_file);
+  RUN_TEST(test_unicode_directory_names);
   RUN_TEST(test_create_directory_with_long_name);
   RUN_TEST(test_unique_short_name_generation);
   RUN_TEST(test_remove_file_marks_entries_deleted);

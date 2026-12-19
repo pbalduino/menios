@@ -40,7 +40,6 @@
 #include <kernel/block_device.h>
 #include <kernel/console.h>
 #include <kernel/file.h>
-#include <kernel/fonts.h>
 #include <kernel/core/logo.h>
 #include <kernel/core/services.h>
 #include <kernel/framebuffer.h>
@@ -117,7 +116,6 @@ static void heap_demo(void) {
 
 static void boot_graphics_initialize(void) {
   framebuffer_initialize();
-  font_initialize();
 
   print_logo();
 
