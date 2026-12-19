@@ -34,3 +34,4 @@ usermode
 .zig-cache/
 zig-out/
 com1.log,append=on
+scripts/__pycache__/
