@@ -95,6 +95,7 @@ static bool socket_file(file_t* file) {
 int socket_file_create(int family, int type, int protocol, file_t** out) {
   if(!out) { return -EINVAL; }
   *out = NULL;
+  if(family == AF_UNIX) { return unix_socket_create(type, protocol, out); }
   if(family != AF_INET) { return -EAFNOSUPPORT; }
   unsigned options = type & (SOCK_NONBLOCK | SOCK_CLOEXEC);
   type &= ~(SOCK_NONBLOCK | SOCK_CLOEXEC);
@@ -129,6 +130,7 @@ int socket_file_create(int family, int type, int protocol, file_t** out) {
   return 0;
 }
 int socket_file_flags(file_t* file, int command, unsigned flags) {
+  if(unix_socket_file(file)) { return unix_socket_flags(file, command, flags); }
   if(!socket_file(file)) { return -EINVAL; }
   socket_endpoint_t* socket = file->private_data;
   if(command == F_GETFL) { return O_RDWR | __atomic_load_n(&socket->status_flags, __ATOMIC_ACQUIRE); }
@@ -517,6 +519,7 @@ uint64_t socket_syscall(syscall_frame_t* frame) {
   }
   file = proc_file_get(current, (int)frame->rdi, NULL);
   if(!file) { return (frame->rax = -EBADF); }
+  if(unix_socket_file(file)) { result = unix_socket_call(file, frame); goto done; }
   if(!socket_file(file)) { result = -ENOTSOCK; goto done; }
   socket_endpoint_t* socket = file->private_data;
   struct sockaddr_in address;

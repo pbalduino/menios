@@ -1,8 +1,10 @@
 digraph Issues {
-    graph [label="Userspace libraries and descriptor readiness | 2026-12-19", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
+    graph [label="Userspace libraries and descriptor readiness | 2026-12-29", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
     node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, color="#475569"];
     edge [color="#475569", arrowsize=0.65];
     rankdir=LR;
+    issue105 [label="#105  closed\nUnix domain sockets and descriptor passing", fillcolor="#d7eddf"];
+    issue401 [label="#401  closed\nPOSIX shared memory", fillcolor="#d7eddf"];
     issue71 [label="#71  closed\nTrack BSD socket API and libc\nintegration", fillcolor="#d7eddf"];
     issue96 [label="#96  closed\nImplement file descriptor\nmanagement and pipes", fillcolor="#d7eddf"];
     issue109 [label="#109  closed\nImplement pthread API and POSIX\nthreading support", fillcolor="#d7eddf"];
@@ -68,6 +70,8 @@ digraph Issues {
     issue193 -> issue317;
     issue193 -> issue337;
     issue193 -> issue338;
+    issue71 -> issue105;
+    issue193 -> issue401;
     issue193 -> issue339;
     issue193 -> issue347;
     issue193 -> issue372;

@@ -89,6 +89,7 @@ def main():
     parser.add_argument('--timeout', type=float, default=90)
     parser.add_argument('--hardware', action='store_true', help='also validate lsh with supported and unclaimed PCI NICs')
     parser.add_argument('--jq', action='store_true', help='test packaged jq and upstream filter fixtures')
+    parser.add_argument('--ipc', action='store_true', help='exercise shared pages and Unix sockets across processes')
     parser.add_argument('--unicode', action='store_true', help='exercise Unicode, regional locales, ext2 filenames and wide I/O')
     parser.add_argument('--math', action='store_true', help='exercise SDK libm and fenv in the guest')
     parser.add_argument('--utilities', action='store_true', help='check archives, Mosh aliases and text utilities on ext2')
@@ -120,6 +121,9 @@ def main():
     if args.jq:
         commands, jq_cases, jq_suites = qemu_jq_fixture.start(image, out)
         report += commands
+    if args.ipc:
+        edit(image, '/bin/ipc_check', Path('build/test/ipc_check.elf'))
+        report += '/bin/ipc_check > /dev/ttyS0\n'
     if args.unicode:
         edit(image, '/bin/locale_check', Path('build/test/locale_check.elf'))
         edit(image, '/bin/unicode_check', Path('build/test/unicode_check.elf'))
@@ -211,6 +215,9 @@ def main():
                         print(f'PASS TLS {args.tls}: ' + ', '.join(name for name, _ in tls_cases))
                     if args.jq:
                         qemu_jq_fixture.verify(text, jq_cases, jq_suites)
+                    if args.ipc:
+                        assert '\nIPC_OK\n' in text, f'guest IPC check failed; see {serial}'
+                        print('PASS shared memory, Unix streams and datagrams, credentials and descriptor passing')
                     if args.unicode:
                         months = 'janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro'.split()
                         assert any(f'\nREGIONAL_MES={m}\n' in text for m in months), f'guest date format failed; see {serial}'

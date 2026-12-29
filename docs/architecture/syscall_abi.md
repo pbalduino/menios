@@ -84,6 +84,7 @@ promise.  Below is a summary of the calls that ship in meniOS v0.1.0.
   number.
 - **`SYS_CLOSE` (3)** — `int close(int fd);`
   Releases the descriptor even if it reports a pending storage error.
+- **`SYS_SHM_OPEN` (155)** takes a name, open flags and creation mode and returns a close-on-exec descriptor. **`SYS_SHM_UNLINK` (156)** removes the name. `SYS_FTRUNCATE` sets the object's size and `SYS_MMAP` with `MAP_SHARED` maps its data pages. [Object lifetime and limits](../design/shared_memory.md)
 - **`SYS_TRUNCATE` (153)** and **`SYS_FTRUNCATE` (154)** resize an ext2 regular file by path or writable descriptor. The SDK takes an `off_t` length. Negative lengths return `EINVAL` and sizes beyond the filesystem limit return `EFBIG`.
 - **`SYS_FSYNC` (152)** — `int fsync(int fd)`
   Synchronizes an open ext2 regular file or directory. The SDK returns zero on success or -1 and sets errno. Invalid descriptors produce `EBADF`, unsupported file types produce `EINVAL`, and a failed device write or flush produces `EIO`.
@@ -285,7 +286,7 @@ arena entirely in userspace.
 
 ### IPC status
 
-Pipes, signals, shared memory and IPv4 UDP/TCP sockets are available. Socket
+Pipes, signals, POSIX and System V shared memory, Unix sockets and IPv4 UDP/TCP sockets are available. Socket
 syscalls 107–119 cover creation, addressing, connection/listener lifecycle,
 shutdown, options and datagram/scatter-gather I/O; `SYS_GETSOCKOPT` retains
 number 69. Socket descriptors also support `read`, `write`, `dup`, `close` and
@@ -295,7 +296,7 @@ blocking/nonblocking behavior, deadlines and resource bounds.
 
 DNS resolution is a libc service (`getaddrinfo`/`getnameinfo` in `<netdb.h>`)
 using UDP/TCP sockets and effective settings from `/dev/netctl`; there is no DNS
-syscall. AF_UNIX, message queues and other IPC extensions remain separate work.
+syscall. Unix endpoints share the socket syscall numbers and accept ancillary file descriptors and credentials.
 
 `SYS_STDIN_POLL` and console reads honor the process input reservation exposed
 by `MENIOS_TTY_CLAIM`/`MENIOS_TTY_RELEASE` through ioctl. This lets `moe` receive

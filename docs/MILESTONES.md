@@ -324,8 +324,8 @@ It is independent of the graphical editor planned in #410.
 - Blocked on: #143 - PS/2 Mouse Driver (CRITICAL BLOCKER)
 
 **Phase 3: Shared Memory & IPC** (3-4 weeks)
-- [ ] #401 - Implement shared memory (POSIX shm) for GUI
-- [ ] #402 - Implement Unix domain sockets (AF_UNIX) for IPC
+- [x] #401 - Implement shared memory (POSIX shm) for GUI
+- [x] #105 - Unix domain sockets for IPC (#402 was a duplicate)
 
 **Phase 4: Compositor Core** (6-8 weeks)
 - [ ] #403 - Implement compositor core

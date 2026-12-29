@@ -1,4 +1,33 @@
-# System V shared memory
+# Shared memory
+
+## POSIX objects
+
+Include `<sys/mman.h>` and `<fcntl.h>`. Create an object with
+`shm_open("/name", O_CREAT | O_EXCL | O_RDWR, 0600)`, size it with
+`ftruncate` and map it with `mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, offset)`.
+Offsets are page-aligned. Each name is one component after the leading slash
+and fits in 256 bytes including the slash and terminating NUL. New objects
+have length zero and each new descriptor has `FD_CLOEXEC` set.
+
+Opening the name again or receiving its descriptor through `SCM_RIGHTS` gives
+access to the same pages. An `O_RDONLY` descriptor permits read-only mappings.
+Mappings survive `close` and `fork`. Removing a name with `shm_unlink` lets a
+client immediately create a new object at that name. The old pages remain live
+through open descriptors and mappings. Exec and process exit release mappings.
+
+The kernel allocates contiguous, zero-filled frames at resize time. Changing
+the size while any mapping exists returns `EBUSY`. Allocate a second object
+to resize a live window, hand its descriptor to the compositor and retire
+the old mapping after the compositor acknowledges the switch. Unmap a whole
+view with its original address and length. The SDK accepts readable or
+read/write data mappings. System V segments supply the process-shared futex
+keys used by pthread synchronization.
+
+The guest regression uses two processes, a nonzero mapping offset and a socket
+transfer after unlink. Build with `make build ipc-check-payload` and run
+`python3 scripts/qemu_iso_validation.py --ipc`.
+
+## System V segments
 
 The SDK exports `shmget`, `shmat`, `shmdt` and `shmctl` in `<sys/shm.h>`.
 A segment owns page frames and has a stable ID. The kernel manager indexes

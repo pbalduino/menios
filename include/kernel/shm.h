@@ -9,6 +9,9 @@ extern "C" {
 #include <stdint.h>
 #include <types.h>
 
+int posix_shm_open(const char* name, int flags, unsigned mode);
+int posix_shm_unlink(const char* name);
+
 typedef int32_t shm_key_t;
 
 typedef struct shm_region shm_region_t;

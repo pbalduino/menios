@@ -103,7 +103,8 @@ bool vm_map_physical(proc_info_p proc,
   for(size_t page = 0; page < pages; page++) {
     virt_addr_t vaddr = aligned_base + (page * PAGE_SIZE);
     phys_addr_t paddr = aligned_phys + (page * PAGE_SIZE);
-    if(!pmm_map_page_in_root(proc->address_space_root, vaddr, paddr, writable, user)) {
+    bool executable = !(flags & VM_REGION_FLAG_SHARED_FRAMES);
+    if(!pmm_map_page_with_permissions(proc->address_space_root, vaddr, paddr, writable, user, executable)) {
       for(size_t rollback = 0; rollback < page; rollback++) {
         virt_addr_t r_vaddr = aligned_base + (rollback * PAGE_SIZE);
         pmm_remove_mapping_in_root(proc->address_space_root, r_vaddr);
@@ -246,6 +247,12 @@ static bool clone_region(proc_info_p dst,
                          vm_region_t* region) {
   if(region->type == VM_REGION_SHARED) {
     return true;
+  }
+
+  if(region->flags & VM_REGION_FLAG_SHARED_FRAMES) {
+    phys_addr_t phys;
+    return pmm_get_mapping(src->address_space_root, region->base, &phys, NULL, NULL) &&
+           vm_map_physical(dst, region->base, phys, region->length, region->flags, region->backing);
   }
 
   // Fork preserves the existing private copy of a device view. The child

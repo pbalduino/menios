@@ -7,7 +7,8 @@
 ## Overview
 
 - Limine-based boot, SMP-ready kernel, and uACPI hardware discovery.
-- Preemptive scheduler with fork/exec/wait, signals, shared memory, and fast syscalls.
+- Preemptive scheduler with fork/exec/wait, signals and fast syscalls.
+- Processes can map the same buffer with POSIX shared memory and pass its descriptor over a Unix socket. [Shared memory](docs/design/shared_memory.md) · [Local sockets](docs/architecture/network.md#unix-domain-sockets)
 - Writable ext2 root (`/`) for programs, configuration and home directories. The FAT32 EFI System Partition is mounted read-only at `/boot`. [Disk layout and filesystem support](docs/architecture/filesystem.md)
 - Block cache and device nodes under `/dev`, including `null`, `zero`, `tty0` and `fb0`.
 - Mosh interactive shell (history, completion, job control), moe text editor, and core `/bin` utilities.

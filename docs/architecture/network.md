@@ -346,7 +346,7 @@ getsockname/getpeername, getsockopt/setsockopt and send[to]/recv[from]. Syscalls
 Socket shutdown has its own syscall and does not invoke system shutdown (105).
 UDP and TCP providers are registered at boot: AF_INET/SOCK_DGRAM and
 AF_INET/SOCK_STREAM are available. Their protocol-specific behavior is described
-below; AF_UNIX remains separate work.
+below. Local endpoints use the Unix domain transport.
 Invalid families return EAFNOSUPPORT; invalid types return ESOCKTNOSUPPORT.
 
 Endpoints use `file_t` and the normal process descriptor table. `dup`/fork share
@@ -1019,3 +1019,35 @@ two-NIC source routing with competing default routes, and reloads a changed `/et
 ## TLS client
 
 Mbed TLS runs in the application process. The SDK adapter borrows a connected TCP descriptor, maps nonblocking send/receive to Mbed TLS callbacks and bounds poll waits using monotonic deadlines. X.509 verification uses the original DNS hostname, the locally provisioned trust anchors and UTC confirmed from the QEMU host at boot or manually by the operator. The kernel supplies entropy through getrandom and carries the encrypted TCP stream. libcurl uses its own nonblocking connection filters with Mbed TLS. Its handshake and cryptographic random callbacks use the SDK’s PSA external RNG, which requests fresh bytes from the kernel. [Deployment and SDK contract](../userspace/tls.md)
+
+## Unix domain sockets
+
+Use `socket(AF_UNIX, SOCK_STREAM, 0)` for a connected byte stream or
+`SOCK_DGRAM` for individually addressed messages. Both use `sockaddr_un`
+from `<sys/un.h>`. Pathnames resolve through the VFS. Bind a pathname on
+tmpfs, for example `/tmp/menios-compositor`. Its socket inode survives the
+last close until the application unlinks it. Unlink and rebind leave existing
+connections intact. Connecting to a pathname requires the owner write bit.
+For an abstract address, start `sun_path` with a zero byte and pass the exact
+address length. All following bytes, including embedded zeros, identify the
+endpoint. Its name is released on final close.
+
+Streams support listen/accept, partial reads and writes, shutdown and EOF.
+Datagrams preserve message boundaries, including empty messages. A short
+datagram read consumes one message. `MSG_PEEK` preserves the message and
+`MSG_TRUNC` returns the original length. Both types support `poll`,
+`O_NONBLOCK` and per-operation `MSG_DONTWAIT`. The transport admits 64 live
+endpoints and eight queued messages per endpoint. A stream operation transfers
+up to 8192 bytes and a datagram holds up to 1536 bytes.
+
+Use `sendmsg` and `recvmsg` with `SOL_SOCKET/SCM_RIGHTS` to share up to 16
+open file descriptions per message. Include a payload byte on streams. The
+queue retains the files until receipt or disposal. The receiver gets its own
+descriptor numbers and can request `MSG_CMSG_CLOEXEC`. Check `MSG_CTRUNC`
+before using received metadata. A transfer that would create an ownership
+cycle through queued sockets returns `ELOOP`.
+
+Enable `SO_PASSCRED` to receive `SCM_CREDENTIALS` with the sending process
+group leader's PID. UID and GID are zero in the current single-user kernel.
+`SO_PEERCRED` on a connected stream reports the peer credentials recorded
+at connection establishment. See the [guest IPC check](../../test/user_ipc_check.c).

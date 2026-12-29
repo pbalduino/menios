@@ -143,6 +143,7 @@ KERNEL_SRC = src/libc/qsort.c src/kernel/fs/ext2/ext2.c $(EXT2_SOURCES) $(TINYCR
 	src/kernel/hw/ioport.c \
 	src/kernel/input/keyboard.c \
 	src/kernel/ipc/shm.c \
+	src/kernel/ipc/posix_shm.c \
 	src/kernel/framebuffer/framebuffer.c \
 	src/kernel/framebuffer/fonts.c \
 	src/kernel/mem/compactor.c \
@@ -169,6 +170,7 @@ KERNEL_SRC = src/libc/qsort.c src/kernel/fs/ext2/ext2.c $(EXT2_SOURCES) $(TINYCR
 	src/kernel/ipc/futex.c \
 	src/kernel/syscall/syscall.c \
 	src/kernel/net/socket.c \
+	src/kernel/net/unix_socket.c \
 	src/kernel/net/socket_wait.c \
 	src/kernel/timer/hpet.c \
 	src/kernel/timer/lapic.c \
@@ -1091,6 +1093,7 @@ endif
 		src/kernel/ipc/futex.c \
 		src/kernel/syscall/syscall.c \
 		src/kernel/net/socket.c \
+		src/kernel/net/unix_socket.c \
 		src/kernel/syscall/entry.c \
 			src/kernel/mem/pmm.c \
 			src/kernel/console/vprintk.c \
@@ -1099,6 +1102,7 @@ endif
 		src/kernel/proc/kmutex.c \
 	src/kernel/proc/signal.c \
 	src/kernel/ipc/shm.c \
+	src/kernel/ipc/posix_shm.c \
 			src/kernel/user/vm_region.c \
 		src/kernel/timer/tsc.c \
 			src/kernel/block/block_cache.c \
@@ -1129,6 +1133,7 @@ endif
 		src/kernel/ipc/futex.c \
 		src/kernel/syscall/syscall.c \
 		src/kernel/net/socket.c \
+		src/kernel/net/unix_socket.c \
 			src/kernel/syscall/entry.c \
 		src/kernel/mem/pmm.c \
 		src/kernel/console/vprintk.c \
@@ -1137,6 +1142,7 @@ endif
 		src/kernel/proc/kmutex.c \
 		src/kernel/proc/signal.c \
 		src/kernel/ipc/shm.c \
+		src/kernel/ipc/posix_shm.c \
 		src/kernel/user/vm_region.c \
 		src/kernel/timer/tsc.c \
 		src/kernel/block/block_cache.c \
@@ -1167,6 +1173,7 @@ endif
 		src/kernel/ipc/futex.c \
 		src/kernel/syscall/syscall.c \
 		src/kernel/net/socket.c \
+		src/kernel/net/unix_socket.c \
 			src/kernel/syscall/entry.c \
 		src/kernel/mem/pmm.c \
 		src/kernel/console/vprintk.c \
@@ -1175,6 +1182,7 @@ endif
 	src/kernel/proc/kmutex.c \
 	src/kernel/proc/signal.c \
 	src/kernel/ipc/shm.c \
+	src/kernel/ipc/posix_shm.c \
 	src/kernel/user/vm_region.c \
 	src/kernel/timer/tsc.c \
 	src/kernel/block/block_cache.c \
@@ -1205,6 +1213,7 @@ src/libc/errno.c \
 		src/kernel/ipc/futex.c \
 		src/kernel/syscall/syscall.c \
 		src/kernel/net/socket.c \
+		src/kernel/net/unix_socket.c \
 			src/kernel/syscall/entry.c \
 		src/kernel/mem/pmm.c \
 		src/kernel/console/vprintk.c \
@@ -1213,6 +1222,7 @@ src/libc/errno.c \
 		src/kernel/proc/kmutex.c \
 		src/kernel/proc/signal.c \
 		src/kernel/ipc/shm.c \
+		src/kernel/ipc/posix_shm.c \
 		src/kernel/user/vm_region.c \
 		src/kernel/timer/tsc.c \
 		src/kernel/block/block_cache.c \
@@ -1243,6 +1253,7 @@ src/libc/errno.c \
 		src/kernel/ipc/futex.c \
 		src/kernel/syscall/syscall.c \
 		src/kernel/net/socket.c \
+		src/kernel/net/unix_socket.c \
 			src/kernel/syscall/entry.c \
 		src/kernel/mem/pmm.c \
 		src/kernel/console/vprintk.c \
@@ -1251,6 +1262,7 @@ src/libc/errno.c \
 		src/kernel/proc/kmutex.c \
 		src/kernel/proc/signal.c \
 		src/kernel/ipc/shm.c \
+		src/kernel/ipc/posix_shm.c \
 		src/kernel/user/vm_region.c \
 		src/kernel/timer/tsc.c \
 		src/kernel/block/block_cache.c \
@@ -1281,6 +1293,7 @@ src/libc/errno.c \
 		src/kernel/ipc/futex.c \
 		src/kernel/syscall/syscall.c \
 		src/kernel/net/socket.c \
+		src/kernel/net/unix_socket.c \
 			src/kernel/syscall/entry.c \
 		src/kernel/mem/pmm.c \
 		src/kernel/console/vprintk.c \
@@ -1289,6 +1302,7 @@ src/libc/errno.c \
 		src/kernel/proc/kmutex.c \
 		src/kernel/proc/signal.c \
 		src/kernel/ipc/shm.c \
+		src/kernel/ipc/posix_shm.c \
 		src/kernel/user/vm_region.c \
 		src/kernel/timer/tsc.c \
 		src/kernel/block/block_cache.c \
@@ -1329,6 +1343,7 @@ src/libc/errno.c \
 		src/kernel/ipc/futex.c \
 		src/kernel/syscall/syscall.c \
 		src/kernel/net/socket.c \
+		src/kernel/net/unix_socket.c \
 			src/kernel/syscall/entry.c \
 		src/kernel/mem/pmm.c \
 		src/kernel/console/vprintk.c \
@@ -1337,6 +1352,7 @@ src/libc/errno.c \
 		src/kernel/proc/kmutex.c \
 		src/kernel/proc/signal.c \
 		src/kernel/ipc/shm.c \
+		src/kernel/ipc/posix_shm.c \
 		src/kernel/user/vm_region.c \
 		src/kernel/timer/tsc.c \
 		src/kernel/mem/kmalloc.c \
@@ -1368,6 +1384,7 @@ src/libc/errno.c \
 		src/kernel/ipc/futex.c \
 		src/kernel/syscall/syscall.c \
 		src/kernel/net/socket.c \
+		src/kernel/net/unix_socket.c \
 			src/kernel/syscall/entry.c \
 		src/kernel/mem/pmm.c \
 		src/kernel/console/vprintk.c \
@@ -1376,6 +1393,7 @@ src/libc/errno.c \
 	src/kernel/proc/kmutex.c \
 	src/kernel/proc/signal.c \
 	src/kernel/ipc/shm.c \
+	src/kernel/ipc/posix_shm.c \
 	src/kernel/user/vm_region.c \
 	src/kernel/timer/tsc.c \
 	src/kernel/block/block_cache.c \
@@ -1442,6 +1460,15 @@ check-random: build vm-check-payload
 		python3 scripts/qemu_vm_validation.py --rng $$mode --image $(IMAGE_NAME).hdd --payload $(OUTPUT_DIR)/vm_check.elf || exit 1; \
 	done
 	python3 scripts/qemu_random_snapshot.py --image $(IMAGE_NAME).hdd --payload $(OUTPUT_DIR)/vm_check.elf
+
+.PHONY: ipc-check-payload
+ipc-check-payload: $(SDK_LIB) $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	$(SDK_BIN_DIR)/menios-gcc -fno-builtin test/user_ipc_check.c -o $(BUILD_DIR)/test/ipc_check.elf
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
+endif
 
 .PHONY: unicode-check-payload
 unicode-check-payload: $(SDK_LIB) $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp
@@ -1879,11 +1906,11 @@ test-socket:
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(BUILD_DIR)/test
 	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
-		-ffunction-sections -fdata-sections test/test_socket.c test/unity.c -Wl,--gc-sections \
+		-ffunction-sections -fdata-sections test/test_socket.c src/kernel/net/unix_socket.c test/unity.c -Wl,--gc-sections \
 		-o $(BUILD_DIR)/test/test_socket
 	$(BUILD_DIR)/test/test_socket
 	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
-		-ffunction-sections -fdata-sections test/test_udp.c test/unity.c -Wl,--gc-sections \
+		-ffunction-sections -fdata-sections test/test_udp.c src/kernel/net/unix_socket.c test/unity.c -Wl,--gc-sections \
 		-o $(BUILD_DIR)/test/test_udp
 	$(BUILD_DIR)/test/test_udp
 	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
@@ -1911,7 +1938,7 @@ ifeq ($(OS_NAME),linux)
 		$(LWIP_INCLUDES) test/test_tcp.c $(LWIP_SOURCES) test/unity.c -o $(BUILD_DIR)/test/test_tcp
 	$(BUILD_DIR)/test/test_tcp
 	gcc $(GCOV_FLAGS) -std=gnu11 -Wall -Wextra -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
-		$(LWIP_INCLUDES) -ffunction-sections -fdata-sections test/test_tcp_socket.c $(LWIP_SOURCES) test/unity.c \
+		$(LWIP_INCLUDES) -ffunction-sections -fdata-sections test/test_tcp_socket.c src/kernel/net/unix_socket.c $(LWIP_SOURCES) test/unity.c \
 		-Wl,--gc-sections -o $(BUILD_DIR)/test/test_tcp_socket
 	$(BUILD_DIR)/test/test_tcp_socket
 else
@@ -1979,7 +2006,7 @@ test-poll:
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(BUILD_DIR)/test
 	gcc $(GCOV_FLAGS) -std=gnu11 -Wall -Wextra -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
-		$(LWIP_INCLUDES) -ffunction-sections -fdata-sections test/test_poll.c $(LWIP_SOURCES) test/unity.c \
+		$(LWIP_INCLUDES) -ffunction-sections -fdata-sections test/test_poll.c src/kernel/net/unix_socket.c $(LWIP_SOURCES) test/unity.c \
 		-Wl,--gc-sections -o $(BUILD_DIR)/test/test_poll
 	$(BUILD_DIR)/test/test_poll
 else

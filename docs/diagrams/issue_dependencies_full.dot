@@ -1,5 +1,5 @@
 digraph Issues {
-    graph [label="Project issue map | 2026-12-19", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
+    graph [label="Project issue map | 2026-12-29", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
     node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, color="#475569"];
     edge [color="#475569", arrowsize=0.65];
     graph [layout=sfdp, overlap=prism, pack=true, sep="+12", K=2, start=42];
@@ -100,7 +100,7 @@ digraph Issues {
     issue102 [label="#102  closed\nImplement pipes (pipe/mkfifo) for\ninter-process communication", fillcolor="#d7eddf"];
     issue103 [label="#103  closed\nImplement UNIX signals for process\ncontrol and communication", fillcolor="#d7eddf"];
     issue104 [label="#104  closed\nImplement shared memory\n(shmget/shmat/shmdt) for high-\nperformance IPC", fillcolor="#d7eddf"];
-    issue105 [label="#105  open\nImplement Unix domain sockets for\nlocal IPC", fillcolor="#fff0c5"];
+    issue105 [label="#105  closed\nImplement Unix domain sockets for\nlocal IPC", fillcolor="#d7eddf"];
     issue106 [label="#106  open\nImplement microkernel message\npassing IPC for kernel-server\ncommunication", fillcolor="#fff0c5"];
     issue107 [label="#107  open\nImplement capability-based\nsecurity system for microkernel\nIPC", fillcolor="#fff0c5"];
     issue108 [label="#108  closed\nImplement kernel threading\ninfrastructure", fillcolor="#d7eddf"];
@@ -381,7 +381,7 @@ digraph Issues {
     issue398 [label="#398  open\nPort FreeType font rendering\nlibrary to meniOS", fillcolor="#fff0c5"];
     issue399 [label="#399  open\nImplement GUI input event system", fillcolor="#fff0c5"];
     issue400 [label="#400  open\nImplement mouse cursor rendering", fillcolor="#fff0c5"];
-    issue401 [label="#401  open\nImplement shared memory (POSIX\nshm) for GUI", fillcolor="#fff0c5"];
+    issue401 [label="#401  closed\nImplement shared memory (POSIX\nshm) for GUI", fillcolor="#d7eddf"];
     issue402 [label="#402  closed\nImplement Unix domain sockets\n(AF_UNIX) for IPC", fillcolor="#d7eddf"];
     issue403 [label="#403  open\nImplement compositor core", fillcolor="#fff0c5"];
     issue404 [label="#404  open\nDefine window protocol for client-\ncompositor communication", fillcolor="#fff0c5"];
@@ -905,8 +905,9 @@ digraph Issues {
     issue400 -> issue403;
     issue401 -> issue403;
     issue401 -> issue404;
-    issue402 -> issue403;
-    issue402 -> issue404;
+    issue402 -> issue105 [style=dotted, label="duplicate"];
+    issue105 -> issue403;
+    issue105 -> issue404;
     issue403 -> issue405;
     issue403 -> issue406;
     issue403 -> issue409;

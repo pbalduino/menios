@@ -4,6 +4,21 @@
 #include <stddef.h>
 #include <sys/errno.h>
 #include <sys/shm.h>
+#include <sys/mman.h>
+
+extern mode_t __menios_creation_mode(mode_t mode);
+
+int shm_open(const char* name, int flags, mode_t mode) {
+  long rc = __menios_syscall3(SYS_SHM_OPEN, (long)name, flags, __menios_creation_mode(mode));
+  if(rc < 0) { errno = -rc; return -1; }
+  return rc;
+}
+
+int shm_unlink(const char* name) {
+  long rc = __menios_syscall1(SYS_SHM_UNLINK, (long)name);
+  if(rc < 0) { errno = -rc; return -1; }
+  return rc;
+}
 
 int shmget(key_t key, size_t size, int shmflg) {
   long rc = __menios_syscall3(SYS_SHMGET, (long)key, (long)size, (long)shmflg);

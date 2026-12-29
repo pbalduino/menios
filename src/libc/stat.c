@@ -92,11 +92,14 @@ int chmod(const char* path, mode_t mode) {
 #endif
 }
 
+static mode_t creation_mask = 0022;
+
+mode_t __menios_creation_mode(mode_t mode) {
+  return mode & ~__atomic_load_n(&creation_mask, __ATOMIC_RELAXED);
+}
+
 mode_t umask(mode_t mask) {
-  static mode_t current_mask = 0022;
-  mode_t previous = current_mask;
-  current_mask = mask & 0777;
-  return previous;
+  return __atomic_exchange_n(&creation_mask, mask & 0777, __ATOMIC_RELAXED);
 }
 
 int fchmod(int fd, mode_t mode) {

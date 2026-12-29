@@ -162,7 +162,7 @@ static bool tmpfs_read(void* fs_ctx,
 
   kmutex_lock(&ctx->lock);
   tmpfs_node_t* node = tmpfs_find_node(ctx, name);
-  if(node == NULL || node->deleted || node->is_char_device) {
+  if(node == NULL || node->deleted || node->is_char_device || S_ISSOCK(node->mode)) {
     kmutex_unlock(&ctx->lock);
     return false;
   }
@@ -197,7 +197,7 @@ static bool tmpfs_read_all(void* fs_ctx, const char* path, void** out_buffer, si
 
   kmutex_lock(&ctx->lock);
   tmpfs_node_t* node = tmpfs_find_node(ctx, name);
-  if(node == NULL || node->deleted || node->is_char_device) {
+  if(node == NULL || node->deleted || node->is_char_device || S_ISSOCK(node->mode)) {
     kmutex_unlock(&ctx->lock);
     return false;
   }
@@ -277,7 +277,7 @@ static bool tmpfs_driver_write(void* fs_ctx,
 
   kmutex_lock(&ctx->lock);
   tmpfs_node_t* node = tmpfs_find_node(ctx, name);
-  if(node == NULL || node->deleted || node->is_char_device) {
+  if(node == NULL || node->deleted || node->is_char_device || S_ISSOCK(node->mode)) {
     kmutex_unlock(&ctx->lock);
     return false;
   }
@@ -365,8 +365,8 @@ static bool tmpfs_stat_path(void* fs_ctx, const char* path, fs_path_info_t* out_
   } else {
     out_info->size = node->size;
     out_info->is_read_only = false;
-    out_info->has_rdev = false;
-    out_info->rdev = 0;
+    out_info->has_rdev = S_ISSOCK(node->mode);
+    out_info->rdev = node->rdev;
   }
   kmutex_unlock(&ctx->lock);
   return true;
@@ -691,12 +691,12 @@ static int tmpfs_mknod(void* fs_ctx, const char* path, mode_t mode, dev_t dev) {
     return -EINVAL;
   }
 
-  if(!S_ISCHR(mode)) {
+  if(!S_ISCHR(mode) && !S_ISSOCK(mode)) {
     return -EINVAL;
   }
 
-  char_device_t* device = char_device_lookup(dev);
-  if(device == NULL || device->open == NULL) {
+  char_device_t* device = S_ISCHR(mode) ? char_device_lookup(dev) : NULL;
+  if(S_ISCHR(mode) && (device == NULL || device->open == NULL)) {
     return -ENODEV;
   }
 
@@ -724,13 +724,13 @@ static int tmpfs_mknod(void* fs_ctx, const char* path, mode_t mode, dev_t dev) {
     }
   }
 
-  mode_t final_mode = (mode & 07777) | S_IFCHR;
+  mode_t final_mode = mode;
   tmpfs_node_t* node = tmpfs_create_node(ctx, name, final_mode);
   if(node == NULL) {
     kmutex_unlock(&ctx->lock);
     return -ENOMEM;
   }
-  node->is_char_device = true;
+  node->is_char_device = S_ISCHR(mode);
   node->char_device = device;
   node->rdev = dev;
   node->size = 0;
@@ -781,6 +781,7 @@ static int tmpfs_open(void* fs_ctx, const char* path, int flags, mode_t create_m
     }
     serial_printf("tmpfs_open: created '%s'\n", name);
   } else {
+    if(S_ISSOCK(node->mode)) { kmutex_unlock(&ctx->lock); return -ENXIO; }
     if(S_ISCHR(node->mode)) {
       if(create && exclusive) {
         kmutex_unlock(&ctx->lock);

@@ -78,6 +78,10 @@ vm_backing_t* vm_backing_from_file(file_t* file, size_t offset, size_t length,
   return backing;
 }
 
+bool vm_backing_is_mapped(vm_backing_t* backing) {
+  return backing && __atomic_load_n(&backing->refs, __ATOMIC_ACQUIRE) > 1;
+}
+
 void vm_backing_ref(vm_backing_t* backing) {
   if(backing != NULL) {
     __atomic_fetch_add(&backing->refs, 1, __ATOMIC_RELAXED);

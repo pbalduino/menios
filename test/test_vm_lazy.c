@@ -297,6 +297,24 @@ static void test_detaching_shared_mapping_preserves_other_attachment(void) {
   pmm_free_pages(frame, 1);
 }
 
+static void test_shared_frames_survive_fork_and_last_close(void) {
+  phys_addr_t phys = pmm_alloc_pages(1);
+  vm_backing_t* owner = vm_backing_take_pages(phys, 1);
+  uint32_t flags = VM_REGION_FLAG_USER | VM_REGION_FLAG_READ | VM_REGION_FLAG_SHARED_FRAMES;
+  TEST_ASSERT_TRUE(vm_map_physical(&parent, BASE, phys, PAGE_SIZE, flags, owner));
+  vm_backing_unref(owner);
+  TEST_ASSERT_TRUE(vm_clone(&child, &parent));
+  struct mapping* inherited = find(child.address_space_root, BASE);
+  TEST_ASSERT_NOT_NULL(inherited);
+  TEST_ASSERT_EQUAL_UINT64(phys, inherited->phys);
+  TEST_ASSERT_FALSE(inherited->exec);
+  TEST_ASSERT_FALSE(inherited->write);
+  clear(&parent);
+  TEST_ASSERT_EQUAL_UINT(0, frame_frees);
+  clear(&child);
+  TEST_ASSERT_EQUAL_UINT(1, frame_frees);
+}
+
 static void test_device_mapping_lifetime(void) {
   phys_addr_t device = pmm_alloc_pages(1);
   vm_backing_t* owner = vm_backing_take_pages(device, 1);
@@ -329,6 +347,7 @@ static void test_device_rollback_and_exit_only_detach_unowned_frames(void) {
 
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_shared_frames_survive_fork_and_last_close);
   RUN_TEST(test_device_mapping_lifetime);
   RUN_TEST(test_device_rollback_and_exit_only_detach_unowned_frames);
   RUN_TEST(test_reserve_sparse_clone_and_free_committed_pages_only);

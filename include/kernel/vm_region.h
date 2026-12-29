@@ -30,7 +30,10 @@ typedef enum vm_region_type_t {
 #define VM_REGION_FLAG_GUARDED    (1u << 7)
 #define VM_REGION_FLAG_DEVICE     (1u << 8) // Process borrows these frames.
 
+#define VM_REGION_FLAG_SHARED_FRAMES (1u << 9)
+
 typedef struct vm_backing vm_backing_t;
+bool vm_backing_is_mapped(vm_backing_t* backing);
 
 typedef struct {
   size_t allocated[VM_REGION_TYPE_COUNT];

@@ -381,6 +381,16 @@ static int copy_user_string(const char* source, char* dest, size_t capacity) {
   return -ENAMETOOLONG;
 }
 
+static uint64_t syscall_posix_shm_handler(syscall_frame_t* frame) {
+  char name[256];
+  int rc = copy_user_string((const char*)frame->rdi, name, sizeof(name));
+  if(rc < 0) { return rc; }
+  if(name[0] != '/' || !name[1] || strchr(name + 1, '/') ||
+     !strcmp(name, "/.") || !strcmp(name, "/..")) { return -EINVAL; }
+  return frame->rax == SYS_SHM_OPEN ? posix_shm_open(name, frame->rsi, frame->rdx)
+                                    : posix_shm_unlink(name);
+}
+
 static uint64_t syscall_mount_handler(syscall_frame_t* frame) {
   char target[VFS_PATH_MAX], absolute[VFS_PATH_MAX];
   const char* user_target = (const char*)(frame->rax == SYS_UMOUNT ? frame->rdi : frame->rsi);
@@ -867,6 +877,8 @@ void syscall_initialize(void) {
   syscall_register(SYS_STAT, syscall_stat_handler);
   syscall_register(SYS_FSTAT, syscall_fstat_handler);
   syscall_register(SYS_LSTAT, syscall_lstat_handler);
+  syscall_register(SYS_SHM_OPEN, syscall_posix_shm_handler);
+  syscall_register(SYS_SHM_UNLINK, syscall_posix_shm_handler);
   syscall_register(SYS_TRUNCATE, syscall_resize_handler);
   syscall_register(SYS_FTRUNCATE, syscall_resize_handler);
   syscall_register(SYS_FSYNC, syscall_fsync_handler);
@@ -1277,7 +1289,9 @@ static int64_t map_device_result(const file_mmap_result_t* result, void* hint, s
   bool used_hint;
   if(!mmap_select_base(hint, aligned_len, &base, &used_hint)) { return -ENOMEM; }
   proc_info_p owner = proc_group(current);
-  if(!vm_map_physical(owner, base, result->phys_addr, aligned_len, prot_to_region_flags(prot), result->backing)) {
+  uint32_t flags = prot_to_region_flags(prot);
+  if(result->share_on_fork) { flags |= VM_REGION_FLAG_SHARED_FRAMES; }
+  if(!vm_map_physical(owner, base, result->phys_addr, aligned_len, flags, result->backing)) {
     return -ENOMEM;
   }
   if(!used_hint) {

@@ -134,7 +134,7 @@ cairo_show_text(cr, "meniOS");
 **Purpose:** Central display server managing all windows and screen output
 
 **Responsibilities:**
-- Accept client connections via Unix domain sockets (#402)
+- Accept client connections via Unix domain sockets (#105)
 - Manage window surfaces allocated in shared memory (#401)
 - Composite windows in Z-order to screen framebuffer
 - Route input events to appropriate windows
@@ -551,11 +551,13 @@ cairo_t *cr = cairo_create(surface);
 // ... render content ...
 
 // Send fd to compositor via Unix socket SCM_RIGHTS
-struct msghdr msg = {0};
+char attach = REQ_ATTACH_BUFFER;
+struct iovec iov = {&attach, sizeof(attach)};
+struct msghdr msg = {.msg_iov = &iov, .msg_iovlen = 1};
 struct cmsghdr *cmsg;
-char cmsgbuf[CMSG_SPACE(sizeof(int))];
-msg.msg_control = cmsgbuf;
-msg.msg_controllen = sizeof(cmsgbuf);
+union { struct cmsghdr align; char data[CMSG_SPACE(sizeof(int))]; } control = {0};
+msg.msg_control = control.data;
+msg.msg_controllen = sizeof(control);
 
 cmsg = CMSG_FIRSTHDR(&msg);
 cmsg->cmsg_level = SOL_SOCKET;
@@ -566,13 +568,12 @@ memcpy(CMSG_DATA(cmsg), &fd, sizeof(int));
 sendmsg(compositor_socket, &msg, 0);
 ```
 
-**Compositor maps same buffer:**
-```c
-// Compositor receives fd via SCM_RIGHTS
-int client_fd;
-recvmsg(client_socket, &msg, 0);
-memcpy(&client_fd, CMSG_DATA(cmsg), sizeof(int));
+The compositor reads the request with `recvmsg(..., MSG_CMSG_CLOEXEC)`,
+checks `msg_flags` for truncation and obtains `client_fd` from the
+`SCM_RIGHTS` record. The guest example includes separate space for the
+sender credentials. [Send and receive example](../../test/user_ipc_check.c)
 
+```c
 // Map into compositor's address space
 void *compositor_pixels = mmap(NULL, width * height * 4,
                                PROT_READ,  // Read-only for compositor

@@ -63,6 +63,11 @@ struct socket_endpoint {
   socket_message_t queue[SOCKET_QUEUE_DEPTH];
 };
 
+bool unix_socket_file(file_t* file);
+int unix_socket_create(int type, int protocol, file_t** out);
+int unix_socket_flags(file_t* file, int command, unsigned flags);
+int64_t unix_socket_call(file_t* file, syscall_frame_t* frame);
+
 int socket_protocol_register(const socket_protocol_t* protocol);
 int socket_file_create(int family, int type, int protocol, file_t** out);
 int socket_file_flags(file_t* file, int command, unsigned flags);

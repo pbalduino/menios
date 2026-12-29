@@ -1,7 +1,16 @@
 #include <unity.h>
+#include <sys/un.h>
 #include "../src/kernel/fs/core/file.c"
 #include "../src/kernel/net/socket.c"
 
+int kmutex_lock(kmutex_t* mutex) { mutex->owner=current; return 0; }
+int kmutex_unlock(kmutex_t* mutex) { mutex->owner=NULL; return 0; }
+void kcondvar_wait(kcondvar_t* cv,kmutex_t* m) { (void)cv; (void)m; TEST_FAIL_MESSAGE("unexpected blocking I/O"); }
+int vfs_mknod(const char* path, mode_t mode, dev_t dev) { (void)path; (void)mode; (void)dev; return -ENOSYS; }
+int vfs_walk_path(const char* base, const char* path, char* out, size_t size, bool follow) {
+  (void)base; (void)path; (void)out; (void)size; (void)follow; return -ENOENT;
+}
+bool vfs_path_info(const char* path, fs_path_info_t* info) { (void)path; (void)info; return false; }
 uint64_t interrupts_save_disable(void) { return 0; }
 void interrupts_restore(uint64_t flags) { (void)flags; }
 void kcondvar_broadcast(kcondvar_t* cv) { (void)cv; }
@@ -244,8 +253,53 @@ static void test_options_validation_and_error_consumption(void) {
   TEST_ASSERT_EQUAL_INT(-EINVAL,call(SYS_SETSOCKOPT,fd,SOL_SOCKET,SO_RCVTIMEO,(uintptr_t)&timeout,sizeof(timeout),0));
   TEST_ASSERT_EQUAL_INT(-EINVAL,socket_file_flags(current->files[fd].file,F_SETFL,O_APPEND));
 }
+static void test_unix_listener_backlog_and_pending_close(void) {
+  struct sockaddr_un addr = {.sun_family=AF_UNIX, .sun_path={0,'s'}};
+  socklen_t size = offsetof(struct sockaddr_un, sun_path) + 2;
+  int listener = call(SYS_SOCKET, AF_UNIX, SOCK_STREAM, 0, 0, 0, 0);
+  int a = call(SYS_SOCKET, AF_UNIX, SOCK_STREAM, 0, 0, 0, 0);
+  int b = call(SYS_SOCKET, AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, 0, 0, 0);
+  TEST_ASSERT_TRUE(listener >= 0 && a >= 0 && b >= 0);
+  TEST_ASSERT_EQUAL_INT(0, call(SYS_BIND, listener, (uintptr_t)&addr, size, 0, 0, 0));
+  TEST_ASSERT_EQUAL_INT(0, call(SYS_LISTEN, listener, 1, 0, 0, 0, 0));
+  TEST_ASSERT_EQUAL_INT(0, call(SYS_CONNECT, a, (uintptr_t)&addr, size, 0, 0, 0));
+  TEST_ASSERT_EQUAL_INT(-EAGAIN, call(SYS_CONNECT, b, (uintptr_t)&addr, size, 0, 0, 0));
+  int accepted = call(SYS_ACCEPT, listener, 0, 0, 0, 0, 0);
+  TEST_ASSERT_TRUE(accepted >= 0);
+  TEST_ASSERT_EQUAL_INT(0, call(SYS_CONNECT, b, (uintptr_t)&addr, size, 0, 0, 0));
+  TEST_ASSERT_EQUAL_INT(0, proc_file_close(current, listener));
+  char byte = 'x';
+  TEST_ASSERT_EQUAL_INT(0, call(SYS_RECVFROM, b, (uintptr_t)&byte, 1, 0, 0, 0));
+  TEST_ASSERT_EQUAL_INT(1, call(SYS_SENDTO, a, (uintptr_t)&byte, 1, 0, 0, 0));
+  TEST_ASSERT_EQUAL_INT(1, call(SYS_RECVFROM, accepted, (uintptr_t)&byte, 1, 0, 0, 0));
+}
+
+static void test_unix_discard_queued_rights(void) {
+  struct sockaddr_un addr = {.sun_family=AF_UNIX, .sun_path={0,'d'}};
+  socklen_t size = offsetof(struct sockaddr_un, sun_path) + 2;
+  int receiver = call(SYS_SOCKET, AF_UNIX, SOCK_DGRAM, 0, 0, 0, 0);
+  int sender = call(SYS_SOCKET, AF_UNIX, SOCK_DGRAM, 0, 0, 0, 0);
+  TEST_ASSERT_EQUAL_INT(0, call(SYS_BIND, receiver, (uintptr_t)&addr, size, 0, 0, 0));
+  int fd = open_mock(0);
+  union { struct cmsghdr header; char space[CMSG_SPACE(sizeof(fd))]; } c = {0};
+  c.header = (struct cmsghdr){CMSG_LEN(sizeof(fd)), SOL_SOCKET, SCM_RIGHTS};
+  memcpy(CMSG_DATA(&c.header), &fd, sizeof(fd));
+  struct msghdr send = {.msg_name=&addr, .msg_namelen=size, .msg_control=&c, .msg_controllen=sizeof(c)};
+  TEST_ASSERT_EQUAL_INT(0, call(SYS_SENDMSG, sender, (uintptr_t)&send, 0, 0, 0, 0));
+  TEST_ASSERT_EQUAL_INT(0, call(SYS_SENDMSG, sender, (uintptr_t)&send, 0, 0, 0, 0));
+  TEST_ASSERT_EQUAL_INT(0, proc_file_close(current, fd));
+  struct msghdr recv = {0};
+  TEST_ASSERT_EQUAL_INT(0, call(SYS_RECVMSG, receiver, (uintptr_t)&recv, 0, 0, 0, 0));
+  TEST_ASSERT_TRUE(recv.msg_flags & MSG_CTRUNC);
+  TEST_ASSERT_EQUAL_INT(0, destroys);
+  TEST_ASSERT_EQUAL_INT(0, proc_file_close(current, receiver));
+  TEST_ASSERT_EQUAL_INT(1, destroys);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_unix_listener_backlog_and_pending_close);
+  RUN_TEST(test_unix_discard_queued_rights);
   RUN_TEST(test_protocol_errors_and_descriptor_namespace);
   RUN_TEST(test_close_dup_clone_exec_and_exit_lifetime);
   RUN_TEST(test_failures_and_endpoint_limit);

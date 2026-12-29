@@ -484,11 +484,11 @@ These issues form the backbone of the system and should be prioritized:
 - ~~**#221** - Fast syscall instruction~~ ✅ shipped (syscall/sysret path live)
 
 ### 📋 **Total Open Issues**: ~69 issues (estimated)
-- **IPC**: 2 remaining (#105-#107, #214)
+- **IPC**: Remaining work includes #106, #107 and #214
   - Pipes: ✅ COMPLETE! (#102 + #206-#209 = 5/5) 🎉
   - Signals: 1 remaining (#214) - 5/6 complete! (#103, #210-#213) ✅✅✅✅✅ - Ctrl+C working!
   - Shared Memory: ✅ COMPLETE! (5/5) 🎉🎉🎉
-  - Unix sockets: 1 (#105)
+  - Unix sockets: ✅ complete (#105)
   - Microkernel IPC: 1 (#106)
   - Capability security: 1 (#107)
   - ioctl: ✅ COMPLETE! (1/1) 🎉

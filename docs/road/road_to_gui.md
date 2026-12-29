@@ -247,20 +247,20 @@ int main() {
 **Goal:** Client-server communication infrastructure
 
 #### Issues
-- **#401: Shared Memory Implementation** (2-3 weeks)
+- **#401 Shared memory** (implemented)
   - POSIX shared memory (shm_open, mmap)
   - Shared framebuffers for windows
   - Synchronization primitives
 
-- **#402: Unix Domain Sockets** (1-2 weeks)
+- **#105 Unix domain sockets** (implemented, also tracked by #402)
   - AF_UNIX socket support
   - Compositor protocol transport
-  - Credential passing (SCM_RIGHTS)
+  - Descriptor passing (`SCM_RIGHTS`) and credential passing (`SCM_CREDENTIALS`)
 
 #### Deliverables
-- [ ] Clients can allocate shared memory
-- [ ] Compositor can map client buffers
-- [ ] Socket communication working
+- [x] Clients can allocate shared memory
+- [x] A second process can receive and map a client buffer
+- [x] Socket communication working
 - [ ] Example: Client renders, compositor displays
 
 #### Example Usage
@@ -494,8 +494,8 @@ void compositor_render(struct compositor *comp) {
 - ✅ Framebuffer driver (`/dev/fb0`)
 - ✅ Keyboard driver (#37 - PS/2 keyboard)
 - ⏳ Mouse driver (#143 - PS/2 mouse) - **CRITICAL BLOCKER**
-- ⏳ Shared memory (new)
-- ⏳ Unix domain sockets (new)
+- ✅ POSIX shared memory (#401)
+- ✅ Unix domain sockets (#105)
 - ✅ Process management (fork/exec)
 - ✅ Signals
 - ⏳ Robust IPC

@@ -109,6 +109,7 @@ on physical processors when meniOS supports a hardware test target.
   the display driver or a mapping holds a reference, including across mode
   changes. Hardware display memory stays outside the page allocator. Fork
   retains the existing private copy of the display view for the child.
+* POSIX `MAP_SHARED` mappings retain the same non-executable frames across fork, including after the last descriptor closes.
 * System V shared memory retains its segment-owned frame and attachment lifetimes.
 
 ![Framebuffer mapping lifetime](../diagrams/framebuffer_mapping.png)
