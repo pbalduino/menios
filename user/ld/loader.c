@@ -60,8 +60,11 @@ static void read_dynamic(ld_object_t* o) {
         if(value & ~(uint64_t)0x08000001) { ld_fail(o, "unsupported FLAGS_1"); }
         continue;
       }
+      if(tag == 0x6ffffff9) { continue; } // DT_RELACOUNT is an optional acceleration hint.
       if(tag == 0x6ffffef5) { continue; } // GNU hash, unused by graph discovery.
       switch(tag) {
+        case DT_RELA: case DT_RELASZ: case DT_RELAENT: case DT_JMPREL:
+        case DT_PLTREL: case DT_PLTRELSZ: case DT_PLTGOT:
         case DT_HASH: case DT_STRTAB: case DT_STRSZ: case DT_SYMTAB: case DT_SYMENT:
         case DT_SONAME: case DT_RUNPATH: case DT_DEBUG: case DT_BIND_NOW:
           break;
@@ -220,5 +223,6 @@ uintptr_t ld_start(const uintptr_t* sp) {
     for(size_t j=0; j<o->ndep; ++j) { o->deps[j] = load_dependency(o, ld_string(o, o->needed[j])); }
   }
   visit(0);
+  ld_relocate();
   return entry;
 }

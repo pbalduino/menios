@@ -24,3 +24,20 @@ Build with the normal image target. On the Linux build host run
 `sh test/dynamic_elf/test.sh` to exercise malformed metadata and graph order.
 Use `scripts/qemu_iso_validation.py --elf-graph` for the packaged interpreter
 and `--elf-entry` in a separate run for the kernel startup ABI.
+
+## Eager AMD64 binding
+
+Use PIC and the SysV hash table (`--hash-style=sysv` or `both`). The
+interpreter bounds symbol counts and hash chains using DT_HASH. All referenced
+symbol, string and RELA tables must be in read-only loads. It accepts
+R_X86_64_RELATIVE (B+A), R_X86_64_64 (S+A), GLOB_DAT and JUMP_SLOT (S).
+Targets must be aligned 64-bit slots in writable, non-executable loads.
+Binding completes before page-aligned RELRO protection or application entry.
+
+Lookup begins in the main program, followed by the breadth-first NEEDED
+scope. The first visible global or weak definition wins. Local and nondefault
+visibility references bind inside their defining object. Unresolved weak
+imports resolve to zero. Unresolved strong imports, text relocations, COPY,
+IFUNC, packed relocations, GNU symbol versions and TLS cause startup failure.
+The interpreter exports no application symbols. Run the guest relocation
+fixtures with `scripts/qemu_iso_validation.py --elf-reloc`.

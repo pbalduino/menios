@@ -89,6 +89,7 @@ def main():
     parser.add_argument('--timeout', type=float, default=90)
     parser.add_argument('--hardware', action='store_true', help='also validate lsh with supported and unclaimed PCI NICs')
     parser.add_argument('--jq', action='store_true', help='test packaged jq and upstream filter fixtures')
+    parser.add_argument('--elf-reloc', action='store_true', help='verify eager AMD64 relocation and RELRO')
     parser.add_argument('--elf-graph', action='store_true', help='exercise the installed interpreter dependency graph')
     parser.add_argument('--elf-entry', action='store_true', help='verify dynamic fixed and PIE process entry')
     parser.add_argument('--elf-lifecycle', action='store_true', help='check static ELF startup, termination and archive hooks')
@@ -124,6 +125,15 @@ def main():
     if args.jq:
         commands, jq_cases, jq_suites = qemu_jq_fixture.start(image, out)
         report += commands
+    if args.elf_reloc:
+        directory = Path('build/test/dynamic-elf')
+        for lib in ('symbols', 'imports'):
+            name = f'libld{lib}.so'
+            edit(image, '/lib/' + name, directory / name)
+        for kind in ('fixed', 'pie'):
+            name = 'reloc-' + kind
+            edit(image, '/bin/' + name, directory / name)
+            report += f'/bin/{name} && /bin/echo ELF_RELOC_{kind} > /dev/ttyS0\n'
     if args.elf_graph:
         if args.elf_entry:
             parser.error('--elf-entry uses a different interpreter fixture')
@@ -238,6 +248,10 @@ def main():
                         print(f'PASS TLS {args.tls}: ' + ', '.join(name for name, _ in tls_cases))
                     if args.jq:
                         qemu_jq_fixture.verify(text, jq_cases, jq_suites)
+                    if args.elf_reloc:
+                        for kind in ('fixed', 'pie'):
+                            assert f'\nELF_RELOC_{kind}\n' in text, f'{kind} relocation failed; see {serial}'
+                        print('PASS eager binding, pointers, weak symbols, interposition and RELRO')
                     if args.elf_graph:
                         assert '\nELF_GRAPH_OK\n' in text, f'dynamic graph failed; see {serial}'
                         print('PASS packaged interpreter and transitive diamond dependencies')

@@ -2,8 +2,32 @@
 // The failure paths here use only write(2) and exit(2), shared Linux ABI numbers.
 #include "../../user/ld/loader.c"
 
+static int relocate_fixture(const char* mode) {
+  // Link-time addresses are offsets from this synthetic object's base.
+  struct {
+    ld_rela_t rela;
+    uint64_t dest;
+  } image = {.rela = {.offset=sizeof(ld_rela_t), .info=8, .addend=-7}};
+  ld_object_t* o = objects;
+  strcpy(o->path, "relocation-fixture");
+  o->bias = (uintptr_t)&image - 8;
+  image.rela.offset += 8;
+  o->ph[0] = (Elf64_Phdr){.p_type=PT_LOAD, .p_vaddr=8, .p_memsz=sizeof(ld_rela_t), .p_flags=PF_R};
+  o->ph[1] = (Elf64_Phdr){.p_type=PT_LOAD, .p_vaddr=image.rela.offset, .p_memsz=8, .p_flags=PF_R|PF_W};
+  o->phnum = 2;
+  o->tags[DT_RELA] = 8; o->tags[DT_RELASZ] = o->tags[DT_RELAENT] = sizeof(ld_rela_t);
+  if(!strcmp(mode, "reloc-target")) { image.rela.offset = 8; }
+  if(!strcmp(mode, "reloc-size")) { ++o->tags[DT_RELASZ]; }
+  if(!strcmp(mode, "reloc-index")) { image.rela.info = (1ull<<32) | 1; }
+  if(!strcmp(mode, "reloc-type")) { image.rela.info = 37; }
+  object_count = order_count = 1;
+  ld_relocate();
+  return image.dest != o->bias-7;
+}
+
 int main(int argc, char** argv) {
   if(argc != 2) { return 2; }
+  if(!strncmp(argv[1], "reloc-", 6)) { return relocate_fixture(argv[1]); }
   ld_object_t* root = objects;
   strcpy(root->path, "fixture");
   const char* str = "\0liba.so";

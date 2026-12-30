@@ -16,6 +16,13 @@ enum {
   DT_INIT_ARRAYSZ, DT_FINI_ARRAYSZ, DT_RUNPATH, DT_FLAGS, DT_PREINIT_ARRAY=32,
   DT_PREINIT_ARRAYSZ, LD_TAG_COUNT
 };
+typedef struct {
+  uint32_t name;
+  uint8_t info, other;
+  uint16_t section;
+  uint64_t value, size;
+} ld_symbol_t;
+typedef struct { uint64_t offset, info; int64_t addend; } ld_rela_t;
 typedef struct { int64_t tag; uint64_t value; } ld_dyn_t;
 typedef struct {
   char path[LD_PATH];
@@ -30,10 +37,14 @@ typedef struct {
   dev_t dev;
   ino_t ino;
   unsigned visit;
+  const uint32_t* hash;
+  const ld_symbol_t* symbols;
+  size_t symbol_count;
 } ld_object_t;
 extern ld_object_t objects[LD_OBJECTS];
 extern unsigned object_count, order[LD_OBJECTS], order_count;
 extern size_t ld_pagesize;
+void ld_relocate(void);
 void* ld_range(const ld_object_t* o, uintptr_t va, size_t size, unsigned permissions);
 const char* ld_string(const ld_object_t* o, size_t offset);
 _Noreturn void ld_fail(const ld_object_t* o, const char* reason);
