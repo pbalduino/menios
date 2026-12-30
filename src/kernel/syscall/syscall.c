@@ -195,17 +195,6 @@ static virt_addr_t page_align_down_addr(virt_addr_t value) {
   return value & ~((virt_addr_t)PAGE_SIZE - 1);
 }
 
-static virt_addr_t page_align_up_addr(virt_addr_t value) {
-  if((value & (PAGE_SIZE - 1)) == 0) {
-    return value;
-  }
-  return (value + PAGE_SIZE) & ~((virt_addr_t)PAGE_SIZE - 1);
-}
-
-static bool check_overflow(virt_addr_t base, size_t length) {
-  return length > (size_t)(UINT64_MAX - base);
-}
-
 static uint32_t prot_to_region_flags(int prot) {
   uint32_t flags = VM_REGION_FLAG_USER;
   if(prot & PROT_READ) {
@@ -218,53 +207,6 @@ static uint32_t prot_to_region_flags(int prot) {
     flags |= VM_REGION_FLAG_EXEC;
   }
   return flags;
-}
-
-static bool mmap_select_base(void* addr_hint,
-                             size_t aligned_len,
-                             virt_addr_t* base_out,
-                             bool* used_hint) {
-  if(current == NULL) {
-    return false;
-  }
-
-  virt_addr_t base_hint = proc_group(current)->mmap_next ? proc_group(current)->mmap_next : proc_group(current)->mmap_base;
-  virt_addr_t base = addr_hint ? page_align_down_addr((virt_addr_t)addr_hint)
-                               : page_align_up_addr(base_hint);
-  bool hint = (addr_hint != NULL);
-
-  if(check_overflow(base, aligned_len)) {
-    return false;
-  }
-
-  virt_addr_t end = base + aligned_len;
-  if(base < proc_group(current)->mmap_base || end > proc_group(current)->mmap_limit || base >= end) {
-    return false;
-  }
-
-  if(!hint) {
-    while(end <= proc_group(current)->mmap_limit && vm_range_overlaps(proc_group(current), base, aligned_len)) {
-      base = page_align_up_addr(end);
-      if(check_overflow(base, aligned_len)) {
-        return false;
-      }
-      end = base + aligned_len;
-    }
-
-    if(end > proc_group(current)->mmap_limit || base >= end) {
-      return false;
-    }
-  } else if(vm_range_overlaps(proc_group(current), base, aligned_len)) {
-    return false;
-  }
-
-  if(base_out != NULL) {
-    *base_out = base;
-  }
-  if(used_hint != NULL) {
-    *used_hint = hint;
-  }
-  return true;
 }
 
 static uint64_t realtime_now_us(void) {
@@ -1288,9 +1230,10 @@ static int64_t map_file_result(const file_mmap_result_t* result, void* hint, siz
   if(!length || length > SIZE_MAX - (PAGE_SIZE - 1)) { return -EINVAL; }
   size_t aligned_len = page_align_up_size(length);
   virt_addr_t base;
-  bool used_hint;
-  if(!mmap_select_base(hint, aligned_len, &base, &used_hint)) { return -ENOMEM; }
   proc_info_p owner = proc_group(current);
+  virt_addr_t aligned_hint = page_align_down_addr((virt_addr_t)hint);
+  if(hint && !aligned_hint) { return -ENOMEM; }
+  if(vm_region_place(owner, aligned_hint, aligned_len, 0, &base)) { return -ENOMEM; }
   uint32_t flags = prot_to_region_flags(prot);
   bool mapped;
   if(result->kind == FILE_MMAP_SHARED_PAGES) {
@@ -1299,7 +1242,7 @@ static int64_t map_file_result(const file_mmap_result_t* result, void* hint, siz
     mapped = vm_map_physical(owner, base, result->phys_addr, aligned_len, flags, result->backing);
   }
   if(!mapped) { return -ENOMEM; }
-  if(!used_hint) {
+  if(!hint) {
     virt_addr_t next = base + aligned_len;
     owner->mmap_next = next < owner->mmap_limit ? next : owner->mmap_base;
   }

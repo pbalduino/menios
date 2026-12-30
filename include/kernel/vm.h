@@ -15,6 +15,7 @@ typedef struct {
 } vm_map_params_t;
 
 bool vm_map(proc_info_p proc, const vm_map_params_t* params);
+void vm_unmap_all(proc_info_p proc);
 bool vm_unmap(proc_info_p proc, virt_addr_t base, size_t length);
 bool vm_clone(proc_info_p dst, proc_info_p src);
 bool vm_range_overlaps(proc_info_p proc, virt_addr_t base, size_t length);

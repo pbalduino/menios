@@ -63,7 +63,6 @@ struct syscall_frame_t;
 #define PROC_USER_STACK_SIZE VM_STACK_SIZE
 #define PROC_INITIAL_STACK_PAGES 4
 #define PROC_MAX_USER_SEGMENTS 4096
-#define PROC_MAX_VM_REGIONS 32
 #define PROC_CWD_MAX 256
 
 typedef struct proc_user_segment_t {
@@ -207,8 +206,7 @@ typedef struct proc_info_t {
   size_t       user_segment_count;
   proc_shm_attachment_t shm_attachments[PROC_MAX_SHM_ATTACHMENTS];
   size_t       shm_attachment_count;
-  vm_region_t  vm_regions[PROC_MAX_VM_REGIONS];
-  size_t       vm_region_count;
+  vm_region_map_t regions;
   vm_fault_stats_t vm_fault_stats;
   void(*entrypoint)(void*);
   void*        arguments;

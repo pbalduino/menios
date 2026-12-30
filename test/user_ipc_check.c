@@ -102,18 +102,61 @@ static int send_buffer(int fd, int buffer) {
 #define SURFACE_BYTES (1920 * 1080 * 4)
 #define SURFACE_ROUNDS 4
 
+static int receive_buffer(int peer) {
+  union { struct cmsghdr align; char data[CMSG_SPACE(sizeof(int)) + CMSG_SPACE(sizeof(struct ucred))]; } control;
+  char label[6];
+  struct iovec iov = {label, sizeof(label)};
+  struct msghdr msg = {.msg_iov=&iov, .msg_iovlen=1, .msg_control=control.data, .msg_controllen=sizeof(control)};
+  if(recvmsg(peer, &msg, MSG_CMSG_CLOEXEC) != sizeof(label) || msg.msg_flags) { return -1; }
+  int fd = -1;
+  for(struct cmsghdr* c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
+    if(c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS) { memcpy(&fd, CMSG_DATA(c), sizeof(fd)); }
+  }
+  return fd;
+}
+
+// Keep a view for each client while receiving/replacing the next generation.
+static int window_views(int peer, int sender) {
+  enum { CLIENTS = 32, BYTES = 4096 };
+  unsigned char* views[CLIENTS] = {0};
+  for(unsigned round = 0; round < 2; ++round) {
+    for(unsigned i = 0; i < CLIENTS; ++i) {
+      int fd;
+      if(sender) {
+        fd = shm_open("/ipc-window", O_CREAT | O_EXCL | O_RDWR, 0600);
+        CHECK(fd >= 0 && !shm_unlink("/ipc-window") && !ftruncate(fd, BYTES));
+      } else {
+        fd = receive_buffer(peer);
+        CHECK(fd >= 0);
+      }
+      unsigned char* p = mmap(NULL, BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+      CHECK(p != MAP_FAILED);
+      unsigned char tag = 1 + i + round * CLIENTS;
+      if(sender) {
+        p[0] = tag;
+        CHECK(send_buffer(peer, fd) == 6);
+      }
+      close(fd);
+      if(sender) {
+        char reply;
+        CHECK(read(peer, &reply, 1) == 1 && reply == 'W' && p[BYTES-1] == tag);
+      } else {
+        CHECK(p[0] == tag);
+        p[BYTES-1] = tag;
+        CHECK(write(peer, "W", 1) == 1);
+      }
+      if(views[i]) { CHECK(views[i][0] == i + 1 && !munmap(views[i], BYTES)); }
+      views[i] = p;
+    }
+  }
+  for(unsigned i=0; i<CLIENTS; ++i) { CHECK(!munmap(views[i], BYTES)); }
+  return 0;
+}
+
 static int receive_surfaces(int peer) {
   unsigned char* previous = NULL;
   for(int round = 0; round < SURFACE_ROUNDS; ++round) {
-    union { struct cmsghdr align; char data[CMSG_SPACE(sizeof(int)) + CMSG_SPACE(sizeof(struct ucred))]; } control;
-    char label[6];
-    struct iovec iov = {label, sizeof(label)};
-    struct msghdr msg = {.msg_iov=&iov, .msg_iovlen=1, .msg_control=control.data, .msg_controllen=sizeof(control)};
-    CHECK(recvmsg(peer, &msg, MSG_CMSG_CLOEXEC) == sizeof(label) && !msg.msg_flags);
-    int fd = -1;
-    for(struct cmsghdr* c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
-      if(c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS) { memcpy(&fd, CMSG_DATA(c), sizeof(fd)); }
-    }
+    int fd = receive_buffer(peer);
     CHECK(fd >= 0);
     unsigned char* pixels = mmap(NULL, SURFACE_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     close(fd);
@@ -209,6 +252,7 @@ static int server(int listener, int parent, volatile int* inherited) {
   CHECK(*inherited == 45);
   *inherited = 47;
   CHECK(write(peer, "!", 1) == 1);
+  CHECK(window_views(peer, 0) == 0);
   CHECK(receive_surfaces(peer) == 0);
   close(peer);
   return 0; // Exit releases both mappings.
@@ -278,6 +322,7 @@ static int ipc_workload(void) {
   CHECK(poll(&p, 1, 5000) == 1 && (p.revents & POLLIN));
   char reply;
   CHECK(read(peer, &reply, 1) == 1 && reply == '!' && *pixels == 47);
+  CHECK(window_views(peer, 1) == 0);
   CHECK(replace_surfaces(peer) == 0);
   CHECK(read(peer, &reply, 1) == 0);
   int status = 0;

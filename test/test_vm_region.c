@@ -22,14 +22,30 @@ static bool expected_writable;
 static bool expected_zero;
 static bool executable;
 
+// Alternating occupied extents leave only descriptor-sized holes.
+static vm_region_t extents[256];
+static bool occupied[256], fragmented_heap;
+
 void* kmalloc(size_t length) {
-  void* p = malloc(length);
+  void* p = NULL;
+  if(fragmented_heap) {
+    if(length > sizeof(extents[0])) { return NULL; }
+    for(unsigned i = 0; i < 256; ++i) {
+      if(!occupied[i]) { occupied[i] = true; p = &extents[i]; break; }
+    }
+  } else {
+    p = malloc(length);
+  }
   if(p) { backing_allocations++; }
   return p;
 }
 void kfree(void* p) {
   if(p) { backing_allocations--; }
-  free(p);
+  if(fragmented_heap && p) {
+    size_t i = (vm_region_t*)p - extents;
+    TEST_ASSERT_TRUE(i < 256 && occupied[i] && !(i % 2));
+    occupied[i] = false;
+  } else { free(p); }
 }
 bool pmm_get_mapping(phys_addr_t root, virt_addr_t address, phys_addr_t* out, bool* w, bool* u) {
   (void)root; (void)w; (void)u;
@@ -117,9 +133,7 @@ void setUp(void) {
 }
 
 void tearDown(void) {
-  for(size_t i = 0; i < process.vm_region_count; i++) {
-    vm_backing_unref(process.vm_regions[i].backing);
-  }
+  while(vm_region_first(&process)) { vm_region_remove(&process, vm_region_first(&process)); }
   TEST_ASSERT_EQUAL_UINT(0, backing_allocations);
 }
 
@@ -128,7 +142,7 @@ static void check_growth(uint32_t direction) {
   TEST_ASSERT_TRUE(vm_region_add(&process, base, 2 * PAGE_SIZE,
                                 down ? VM_REGION_STACK : VM_REGION_HEAP,
                                 direction | VM_REGION_FLAG_WRITE | VM_REGION_FLAG_USER));
-  vm_region_t* region = &process.vm_regions[0];
+  vm_region_t* region = vm_region_first(&process);
   virt_addr_t initial_base = region->committed_base;
   virt_addr_t initial_top = region->committed_top;
   bool success = allocation_succeeds && mapping_succeeds && registration_succeeds;
@@ -186,14 +200,14 @@ void test_grow_up_success_keeps_mapping(void) {
 static vm_region_t* lazy_region(vm_region_type_t type, uint32_t access) {
   TEST_ASSERT_TRUE(vm_region_add(&process, base, 3 * PAGE_SIZE, type,
                                  VM_REGION_FLAG_LAZY | VM_REGION_FLAG_USER | access));
-  return &process.vm_regions[process.vm_region_count - 1];
+  return vm_region_find(&process, base);
 }
 
 void test_lazy_region_types_populate_without_segment_registry(void) {
   vm_region_type_t types[] = {VM_REGION_TEXT, VM_REGION_RODATA, VM_REGION_DATA,
                              VM_REGION_BSS, VM_REGION_HEAP, VM_REGION_STACK, VM_REGION_MMAP};
   for(size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
-    process.vm_region_count = 0;
+    vm_region_remove(&process, vm_region_first(&process));
     mapped = false;
     vm_region_t* region = lazy_region(types[i], VM_REGION_FLAG_READ | VM_REGION_FLAG_WRITE);
     TEST_ASSERT_TRUE(vm_region_handle_fault(&process, base + PAGE_SIZE, false, true, true, false));
@@ -264,8 +278,23 @@ void test_region_rejects_overlap_overflow_and_invalid_backing(void) {
   vm_backing_unref(backing);
 }
 
+static void test_individual_region_allocation_in_fragmented_heap(void) {
+  for(unsigned i = 0; i < 256; ++i) { occupied[i] = i % 2; }
+  fragmented_heap = true;
+  for(unsigned i = 0; i < 128; ++i) {
+    TEST_ASSERT_NOT_NULL(vm_region_add(&process, base + i*PAGE_SIZE, PAGE_SIZE, VM_REGION_DATA, 0));
+  }
+  TEST_ASSERT_NULL(vm_region_add(&process, base + 128*PAGE_SIZE, PAGE_SIZE, VM_REGION_DATA, 0));
+  vm_region_remove(&process, vm_region_find(&process, base + 65*PAGE_SIZE));
+  TEST_ASSERT_NOT_NULL(vm_region_add(&process, base + 128*PAGE_SIZE, PAGE_SIZE, VM_REGION_DATA, 0));
+  while(vm_region_first(&process)) { vm_region_remove(&process, vm_region_first(&process)); }
+  for(unsigned i = 0; i < 256; ++i) { TEST_ASSERT_EQUAL_INT(i % 2, occupied[i]); }
+  fragmented_heap = false;
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_individual_region_allocation_in_fragmented_heap);
   RUN_TEST(test_lazy_region_types_populate_without_segment_registry);
   RUN_TEST(test_sparse_hole_is_populated_inside_committed_bounds);
   RUN_TEST(test_guard_protection_and_invalid_faults_do_not_allocate);

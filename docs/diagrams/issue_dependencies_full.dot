@@ -465,7 +465,7 @@ digraph Issues {
     issue486 [label="#486  open\nExpose getpagesize and mprotect for\nPixman guarded-memory tests", fillcolor="#fff0c5"];
     issue487 [label="#487  closed\nRun static ELF constructors\nand destructors in userspace", fillcolor="#d7eddf"];
     issue488 [label="#488  closed\nBack POSIX shared memory with\nnoncontiguous frames", fillcolor="#d7eddf"];
-    issue489 [label="#489  open\nScale per-address-space VM region maps", fillcolor="#fff0c5"];
+    issue489 [label="#489  closed\nScale per-address-space VM region maps", fillcolor="#d7eddf"];
     issue490 [label="#490  closed\nReusable intrusive red-black tree", fillcolor="#d7eddf"];
 
     issue6 -> issue99;

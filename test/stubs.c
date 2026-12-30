@@ -494,22 +494,6 @@ static bool vm_stub_add_region(proc_info_p proc,
   return true;
 }
 
-bool vm_range_overlaps(proc_info_p proc, virt_addr_t base, size_t length) {
-  if(proc == NULL || length == 0) {
-    return false;
-  }
-
-  virt_addr_t end = base + length;
-  for(size_t i = 0; i < proc->vm_region_count; ++i) {
-    vm_region_t* region = &proc->vm_regions[i];
-    virt_addr_t region_end = region->base + region->length;
-    if(!(end <= region->base || base >= region_end)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 bool vm_map(proc_info_p proc, const vm_map_params_t* params) {
   if(proc == NULL || params == NULL || params->length == 0) {
     return false;
@@ -517,22 +501,20 @@ bool vm_map(proc_info_p proc, const vm_map_params_t* params) {
   return vm_stub_add_region(proc, params->base, params->length, params->type, params->flags);
 }
 
+void vm_unmap_all(proc_info_p proc) {
+  vm_region_t* r;
+  while((r = vm_region_first(proc))) { vm_region_remove(proc, r); }
+}
+
 bool vm_unmap(proc_info_p proc, virt_addr_t base, size_t length) {
   if(proc == NULL || length == 0) {
     return false;
   }
 
-  for(size_t i = 0; i < proc->vm_region_count; ++i) {
-    vm_region_t* region = &proc->vm_regions[i];
-    if(region->base == base && region->length == length) {
-      for(size_t j = i + 1; j < proc->vm_region_count; ++j) {
-        proc->vm_regions[j - 1] = proc->vm_regions[j];
-      }
-      proc->vm_region_count--;
-      return true;
-    }
-  }
-  return false;
+  vm_region_t* r = vm_region_find(proc, base);
+  if(!r || r->base != base || r->length != length) { return false; }
+  vm_region_remove(proc, r);
+  return true;
 }
 
 bool vm_map_shared(proc_info_p proc,
@@ -551,8 +533,7 @@ bool vm_clone(proc_info_p dst, proc_info_p src) {
     return false;
   }
 
-  for(size_t i = 0; i < src->vm_region_count; ++i) {
-    vm_region_t* region = &src->vm_regions[i];
+  for(vm_region_t* region = vm_region_first(src); region; region = vm_region_next(region)) {
     if(!vm_stub_add_region(dst, region->base, region->length, region->type, region->flags)) {
       return false;
     }

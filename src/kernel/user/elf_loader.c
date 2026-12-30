@@ -128,11 +128,11 @@ static bool reserve_segment(proc_info_p proc, vm_backing_t* backing,
   vm_region_type_t type = (phdr->p_flags & PF_X) ? VM_REGION_TEXT :
                          !(phdr->p_flags & PF_W) ? VM_REGION_RODATA :
                          phdr->p_filesz == 0 ? VM_REGION_BSS : VM_REGION_DATA;
-  if(!vm_region_add(proc, base, length, type, flags)) { return false; }
-  vm_region_t* region = &proc->vm_regions[proc->vm_region_count - 1];
+  vm_region_t* region = vm_region_add(proc, base, length, type, flags);
+  if(!region) { return false; }
   if(phdr->p_filesz != 0 &&
      !vm_region_set_backing(region, backing, phdr->p_vaddr, phdr->p_offset, phdr->p_filesz)) {
-    proc->vm_region_count--;
+    vm_region_remove(proc, region);
     return false;
   }
   return true;
@@ -149,7 +149,7 @@ bool elf64_load_image(proc_info_p proc, phys_addr_t root_phys, const void* image
   if(!elf_validate(hdr, size)) { return false; }
   vm_backing_t* backing = vm_backing_create(image, size);
   if(backing == NULL) { return false; }
-  size_t original_regions = proc->vm_region_count;
+  size_t processed = 0;
   const Elf64_Phdr* phdrs = (const Elf64_Phdr*)(image + hdr->e_phoff);
   // Earlier SDK binaries place all segments together at 4 MiB.
   bool compact = true;
@@ -160,8 +160,8 @@ bool elf64_load_image(proc_info_p proc, phys_addr_t root_phys, const void* image
     }
   }
   bool valid_entry = false;
-  for(uint16_t i = 0; i < hdr->e_phnum; i++) {
-    const Elf64_Phdr* ph = &phdrs[i];
+  for(; processed < hdr->e_phnum; ++processed) {
+    const Elf64_Phdr* ph = &phdrs[processed];
     if(ph->p_type != PT_LOAD) { continue; }
     if(!reserve_segment(proc, backing, size, ph, compact)) { goto fail; }
     if((ph->p_flags & PF_X) && hdr->e_entry >= ph->p_vaddr &&
@@ -174,9 +174,12 @@ bool elf64_load_image(proc_info_p proc, phys_addr_t root_phys, const void* image
   if(entry_out) { *entry_out = hdr->e_entry; }
   return true;
 fail:
-  while(proc->vm_region_count > original_regions) {
-    vm_region_t* region = &proc->vm_regions[--proc->vm_region_count];
-    vm_backing_unref(region->backing);
+  // Every earlier nonempty LOAD was inserted by this call, in header order.
+  while(processed) {
+    const Elf64_Phdr* ph = &phdrs[--processed];
+    if(ph->p_type == PT_LOAD && ph->p_memsz) {
+      vm_region_remove(proc, vm_region_find(proc, ph->p_vaddr));
+    }
   }
   vm_backing_unref(backing);
   return false;

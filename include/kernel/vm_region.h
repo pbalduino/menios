@@ -2,6 +2,11 @@
 #define MENIOS_INCLUDE_KERNEL_VM_REGION_H
 
 #include <types.h>
+#include <kernel/rbtree.h>
+
+#ifndef CONFIG_VM_REGION_LIMIT
+#define CONFIG_VM_REGION_LIMIT 4096u
+#endif
 
 struct proc_info_t;
 typedef struct proc_info_t* proc_info_p;
@@ -44,6 +49,7 @@ typedef struct {
 } vm_fault_stats_t;
 
 typedef struct vm_region_t {
+    rb_node_t node;
     virt_addr_t base;
     size_t      length;
     vm_region_type_t type;
@@ -73,7 +79,17 @@ bool vm_region_set_backing(vm_region_t* region, vm_backing_t* backing,
 bool vm_region_handle_fault(proc_info_p proc, virt_addr_t address,
                             bool present, bool write, bool user, bool execute);
 
-bool vm_region_add(proc_info_p proc,
+typedef struct {
+  rb_tree_t tree;
+  size_t high_water;
+  size_t limit; // Zero selects CONFIG_VM_REGION_LIMIT.
+} vm_region_map_t;
+
+vm_region_t* vm_region_first(proc_info_p proc);
+vm_region_t* vm_region_next(vm_region_t* region);
+void vm_region_remove(proc_info_p proc, vm_region_t* region);
+int vm_region_place(proc_info_p owner, virt_addr_t hint, size_t length, size_t guard, virt_addr_t* out);
+vm_region_t* vm_region_add(proc_info_p proc,
                    virt_addr_t base,
                    size_t length,
                    vm_region_type_t type,

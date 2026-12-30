@@ -1,5 +1,7 @@
 #include <kernel/vm_region.h>
 #include <kernel/heap.h>
+#include <kernel/vm.h>
+#include <kernel/vm_layout.h>
 #include <kernel/file.h>
 #include <errno.h>
 #include <kernel/pmm.h>
@@ -187,44 +189,101 @@ bool vm_region_is_guard(const vm_region_t* region, virt_addr_t address) {
   return region->type == VM_REGION_GUARD || address < region->base || address - region->base >= region->length;
 }
 
-bool vm_region_add(proc_info_p proc, virt_addr_t base, size_t length,
-                   vm_region_type_t type, uint32_t flags) {
-  if(proc == NULL || length == 0 || base > UINT64_MAX - length ||
-     (unsigned)type >= VM_REGION_TYPE_COUNT || proc->vm_region_count >= PROC_MAX_VM_REGIONS) {
-    return false;
-  }
-  size_t guard = (flags & VM_REGION_FLAG_GUARDED) ? PAGE_SIZE : 0;
-  if(base < guard || base + length > UINT64_MAX - guard) {
-    return false;
-  }
-  for(size_t i = 0; i < proc->vm_region_count; i++) {
-    const vm_region_t* other = &proc->vm_regions[i];
-    if(base - guard < vm_region_reserved_top(other) && vm_region_reserved_base(other) < base + length + guard) {
-      return false;
-    }
-  }
-  vm_region_t* region = &proc->vm_regions[proc->vm_region_count++];
-  memset(region, 0, sizeof(*region));
-  region->base = base;
-  region->length = length;
-  region->type = type;
-  region->flags = flags;
-  region->committed_base = (flags & VM_REGION_FLAG_GROW_DOWN) ? base + length : base;
-  region->committed_top = region->committed_base;
-  return true;
+static vm_region_t* region_of(rb_node_t* n) {
+  return n ? RB_ENTRY(n, vm_region_t, node) : NULL;
+}
+
+static int compare_start(const rb_node_t* a, const rb_node_t* b, void* unused) {
+#ifdef MENIOS_VM_REGION_PROFILE
+  extern void vm_count_region_comparison(void);
+  vm_count_region_comparison();
+#endif
+  virt_addr_t x = vm_region_reserved_base(RB_ENTRY(a, vm_region_t, node));
+  virt_addr_t y = vm_region_reserved_base(RB_ENTRY(b, vm_region_t, node));
+  return (x > y) - (x < y);
+}
+
+vm_region_t* vm_region_first(proc_info_p proc) { return region_of(rb_first(&proc->regions.tree)); }
+vm_region_t* vm_region_next(vm_region_t* region) { return region_of(rb_next(&region->node)); }
+
+// First reservation whose exclusive end exceeds the address: containing or next.
+static vm_region_t* containing_or_next(proc_info_p proc, virt_addr_t address) {
+  vm_region_t probe = {.base=address};
+  rb_tree_t* tree = &proc->regions.tree;
+  rb_node_t* next = rb_lower_bound(tree, &probe.node, compare_start, NULL);
+  vm_region_t* prev = region_of(next ? rb_prev(next) : rb_last(tree));
+  if(prev && vm_region_reserved_top(prev) > address) { return prev; }
+  return region_of(next);
 }
 
 vm_region_t* vm_region_find(proc_info_p proc, virt_addr_t address) {
-  if(proc == NULL) {
-    return NULL;
+  vm_region_t* r = proc ? containing_or_next(proc, address) : NULL;
+  return r && vm_region_reserved_base(r) <= address ? r : NULL;
+}
+
+bool vm_range_overlaps(proc_info_p proc, virt_addr_t base, size_t length) {
+  if(!proc || !length) { return false; }
+  if(length > UINT64_MAX - base) { return true; }
+  vm_region_t* r = containing_or_next(proc, base);
+  return r && vm_region_reserved_base(r) < base + length;
+}
+
+vm_region_t* vm_region_add(proc_info_p proc, virt_addr_t base, size_t length,
+                           vm_region_type_t type, uint32_t flags) {
+  size_t guard = flags & VM_REGION_FLAG_GUARDED ? PAGE_SIZE : 0;
+  if(!proc || !length || (base | length) % PAGE_SIZE || base < guard ||
+     base >= VM_USER_LIMIT - guard || length > VM_USER_LIMIT - guard - base ||
+     (unsigned)type >= VM_REGION_TYPE_COUNT) { return NULL; }
+  vm_region_map_t* map = &proc->regions;
+  size_t limit = map->limit ? map->limit : CONFIG_VM_REGION_LIMIT;
+  if(map->tree.count >= limit || vm_range_overlaps(proc, base - guard, length + 2 * guard)) { return NULL; }
+  vm_region_t* r = kmalloc(sizeof(*r));
+  if(!r) { return NULL; }
+  virt_addr_t initial = (flags & VM_REGION_FLAG_GROW_DOWN) ? base + length : base;
+  *r = (vm_region_t){.base=base, .length=length, .type=type, .flags=flags,
+                     .committed_base=initial, .committed_top=initial};
+  if(!rb_insert(&map->tree, &r->node, compare_start, NULL)) { kfree(r); return NULL; }
+  if(map->tree.count > map->high_water) { map->high_water = map->tree.count; }
+  return r;
+}
+
+void vm_region_remove(proc_info_p proc, vm_region_t* region) {
+  if(region && rb_remove(&proc->regions.tree, &region->node)) {
+    vm_backing_unref(region->backing);
+    kfree(region);
   }
-  for(size_t i = 0; i < proc->vm_region_count; i++) {
-    vm_region_t* region = &proc->vm_regions[i];
-    if(address >= vm_region_reserved_base(region) && address < vm_region_reserved_top(region)) {
-      return region;
-    }
+}
+
+static bool find_gap(proc_info_p proc, virt_addr_t start, virt_addr_t stop,
+                     size_t span, virt_addr_t* reserved) {
+  vm_region_t* r = containing_or_next(proc, start);
+  while(start < stop && start <= proc->mmap_limit - span) {
+    if(!r || start + span <= vm_region_reserved_base(r)) { *reserved = start; return true; }
+    start = vm_region_reserved_top(r);
+    r = vm_region_next(r);
   }
-  return NULL;
+  return false;
+}
+
+int vm_region_place(proc_info_p proc, virt_addr_t hint, size_t length, size_t guard, virt_addr_t* out) {
+  if(!proc || !length || (guard != 0 && guard != PAGE_SIZE) ||
+     length > SIZE_MAX - 2 * guard || (length | hint) % PAGE_SIZE) { return -EINVAL; }
+  size_t span = length + 2 * guard;
+  virt_addr_t low = proc->mmap_base, high = proc->mmap_limit;
+  if(high <= low || span > high - low) { return -ENOMEM; }
+  if(hint) {
+    if(hint < low + guard || hint - guard > high - span) { return -ENOMEM; }
+    if(vm_range_overlaps(proc, hint - guard, span)) { return -EINVAL; }
+    *out = hint;
+    return 0;
+  }
+  virt_addr_t cursor = proc->mmap_next;
+  virt_addr_t start = cursor >= low + guard && cursor < high ? cursor - guard : low;
+  virt_addr_t reserved;
+  if(!find_gap(proc, start, high, span, &reserved) &&
+     (start == low || !find_gap(proc, low, start, span, &reserved))) { return -ENOMEM; }
+  *out = reserved + guard;
+  return 0;
 }
 
 bool vm_region_note_mapping(vm_region_t* region, virt_addr_t base, size_t length) {

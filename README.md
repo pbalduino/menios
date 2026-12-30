@@ -8,6 +8,7 @@
 
 - Limine-based boot, SMP-ready kernel, and uACPI hardware discovery.
 - Preemptive scheduler with fork/exec/wait, signals and fast syscalls.
+- Each address space allocates VM regions on demand. The default ceiling is 4,096 reservations and the guest regression touches 1,024 independent mappings. [Process address spaces](docs/architecture/per_process_vm.md#ordered-region-map)
 - Processes can share a virtually contiguous buffer backed by scattered physical pages and pass its POSIX shared-memory descriptor over a Unix socket. [Shared memory](docs/design/shared_memory.md) · [Local sockets](docs/architecture/network.md#unix-domain-sockets)
 - Writable ext2 root (`/`) for programs, configuration and home directories. The FAT32 EFI System Partition is mounted read-only at `/boot`. [Disk layout and filesystem support](docs/architecture/filesystem.md)
 - Block cache and device nodes under `/dev`, including `null`, `zero`, `tty0` and `fb0`.

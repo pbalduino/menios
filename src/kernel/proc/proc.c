@@ -295,20 +295,7 @@ static void proc_release_user_memory(proc_info_p proc) {
     return;
   }
 
-  while(proc->vm_region_count > 0) {
-    vm_region_t region = proc->vm_regions[proc->vm_region_count - 1];
-    if(!vm_unmap(proc, region.base, region.length)) {
-      serial_printf("proc_release_user_memory: failed to unmap region %lx length %zu\n",
-                    region.base,
-                    region.length);
-      break;
-    }
-  }
-
-  if(proc->vm_region_count != 0) {
-    serial_printf("proc_release_user_memory: leaked %zu regions during teardown\n",
-                  proc->vm_region_count);
-  }
+  vm_unmap_all(proc);
   proc->user_segment_count = 0;
 }
 
@@ -846,6 +833,7 @@ cpu_state_p proc_switch(cpu_state_p frame) {
 
 static void proc_create_with_id(proc_info_p proc, uint32_t pid, const char* name,
                                 void (*entrypoint)(void *), void* arg) {
+  proc->regions = (vm_region_map_t){0};
   memset(proc->name, 0, sizeof(proc->name));
   strncpy(proc->name, name, sizeof(proc->name) - 1);
   proc->first_child = NULL;
@@ -1525,7 +1513,7 @@ proc_info_p proc_fork(proc_info_p parent, const syscall_frame_t* frame, int* err
 
   child->user_segment_count = 0;
   child->shm_attachment_count = 0;
-  child->vm_region_count = 0;
+  child->regions.limit = parent->regions.limit;
 
 #ifdef MENIOS_KERNEL
   smp_user_quiesce(parent);
@@ -1671,6 +1659,7 @@ int proc_exec_image(proc_info_p proc,
   }
 
   memset(staging, 0, sizeof(*staging));
+  staging->regions.limit = owner->regions.limit;
   staging->pid = proc->pid;
   staging->address_space_root = new_root;
 
@@ -1768,10 +1757,9 @@ int proc_exec_image(proc_info_p proc,
          staging->user_segments,
          staging->user_segment_count * sizeof(proc_user_segment_t));
   proc->vm_fault_stats = staging->vm_fault_stats;
-  proc->vm_region_count = staging->vm_region_count;
-  memcpy(proc->vm_regions,
-         staging->vm_regions,
-         staging->vm_region_count * sizeof(vm_region_t));
+  rb_move(&proc->regions.tree, &staging->regions.tree);
+  proc->regions.high_water = staging->regions.high_water;
+  proc->regions.limit = staging->regions.limit;
   proc->shm_attachment_count = 0;
   proc->user_mode = true;
   proc->mmap_base = VM_MMAP_BASE;
@@ -2082,14 +2070,14 @@ static void proc_create_user_with_id(proc_info_p proc, uint32_t pid, const char*
 
   if(!proc_reserve_main_stack(proc)) {
     serial_printf("proc_create_user: failed to register stack region\n");
-    halt();
+    goto fail;
   }
 
   for(size_t page = 0; page < PROC_INITIAL_STACK_PAGES; page++) {
     phys_addr_t phys = pmm_alloc_pages(1);
     if(phys == 0) {
       serial_printf("proc_create_user: failed to allocate stack page %zu\n", page);
-      halt();
+      goto fail;
     }
 
     void* page_ptr = (void*)physical_to_virtual(phys);
@@ -2099,13 +2087,13 @@ static void proc_create_user_with_id(proc_info_p proc, uint32_t pid, const char*
     if(!pmm_map_page_in_root(new_root, page_addr, phys, true, true)) {
       serial_printf("proc_create_user: failed to map stack page %zu\n", page);
       pmm_free_pages(phys, 1);
-      halt();
+      goto fail;
     }
 
     if(!pmm_set_page_executable(new_root, page_addr, false)) {
       serial_printf("proc_create_user: failed to protect stack frame phys=%lx\n", phys);
       pmm_unmap_page_in_root(new_root, page_addr);
-      halt();
+      goto fail;
     }
 
     vm_region_t* stack_region = vm_region_find(proc, page_addr);
@@ -2117,7 +2105,7 @@ static void proc_create_user_with_id(proc_info_p proc, uint32_t pid, const char*
   uint64_t entry = 0;
   if(!elf64_load_image(proc, new_root, code_blob, code_size, &entry)) {
     serial_printf("proc_create_user: ELF loading failed for process %s\n", name);
-    halt();
+    goto fail;
   }
 
   proc->cpu_state->rip = entry;
@@ -2127,6 +2115,12 @@ static void proc_create_user_with_id(proc_info_p proc, uint32_t pid, const char*
   proc->cpu_state->cs = USER_CODE_SEGMENT;
   proc->cpu_state->ss = USER_DATA_SEGMENT;
   proc->cpu_state->rflags = 0x202;
+  return;
+fail:
+  proc_release_user_memory(proc);
+  pmm_free_pages(new_root, 1);
+  proc->address_space_root = pmm_get_kernel_cr3();
+  halt();
 }
 
 void proc_create_init(proc_info_p proc, const void* code_blob, size_t code_size) {

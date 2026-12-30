@@ -72,7 +72,7 @@ on physical processors when meniOS supports a hardware test target.
 
 ## Implementation Snapshot
 
-* `vm_regions[]` records each payload range, type, permissions, backing snapshot,
+* Each dynamically allocated region descriptor records each payload range, type, permissions, backing snapshot,
   and committed-page summary. Page tables are authoritative for sparse mappings.
 * Stacks reserve `PROC_USER_STACK_SIZE` with one unmapped guard page on each side.
   Four top pages are committed initially for startup arguments; additional pages
@@ -89,6 +89,56 @@ on physical processors when meniOS supports a hardware test target.
   The page-fault path performs no filesystem I/O.
 * Lazy user frames are released through their PTEs. They do not consume entries
   in `user_segments[]`; that legacy tracking remains for explicit physical maps.
+
+## Ordered region map
+
+The process-group leader owns a zero-initialized root. Kernel-only tasks allocate
+no region descriptors. Each reservation uses one 112-byte descriptor on x86-64,
+including its intrusive node. The default `CONFIG_VM_REGION_LIMIT` is 4,096
+entries per address space, or 448 KiB of descriptor payload at capacity.
+Allocator overhead is additional. The map records its current count and peak.
+The kernel heap can still fail to grow under fragmentation. A quota or metadata
+allocation failure makes an otherwise valid mmap return `ENOMEM`. Exact unmap,
+rollback and teardown require no additional region allocation.
+
+The ordering key is the inclusive start of the reservation, including a leading
+guard. Ends are exclusive. A lower-bound search and its predecessor identify a
+containing region or the next occupied range in O(log n). Automatic placement
+walks successors past occupied spans and wraps once through the mmap arena.
+Finding a suitable gap costs O(log n + k) for k visited regions. Rotations keep
+other descriptors at stable addresses. Removing a region invalidates that
+pointer. [Tree interface and ownership](../design/rbtree.md)
+
+Syscalls enter with interrupts masked. Remote user CPUs hand kernel entry to
+the BSP, and remote user faults retry there before the region lookup. Validation
+and user-copy hold interrupts disabled. Region mutations and PTE updates run on
+the BSP. Snapshot I/O completes before gap selection and publication. No raw
+region pointer crosses blocking I/O. Fork quiesces peer execution before cloning.
+Unmap detaches PTEs through the PMM, with its existing TLB invalidation, before
+dropping backing and metadata. Exec stops sibling threads, tears down the old
+map and moves the staged root. Failed staging frees only the staged map.
+
+### Validation
+
+`make test-vm-region` compares lookups and gap placement with a page-by-page
+oracle, injects descriptor and mapping failures, and exercises a fragmented
+heap with 128 available descriptor-sized holes. The following measurements
+come from one Linux host-test run. Each lookup probes a payload, guard or hole.
+The final column combines hole selection and retirement of the regions.
+
+| Regions | Mean comparisons per lookup | Mean comparisons per placement | Insert all (µs) | Look up 4n addresses (µs) | Place and retire (µs) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | 4.98 | 4.06 | 9 | 16 | 13 |
+| 128 | 6.95 | 5.77 | 52 | 81 | 49 |
+| 512 | 8.94 | 7.72 | 181 | 389 | 208 |
+| 1024 | 10.03 | 8.66 | 416 | 892 | 445 |
+
+The VM guest touches both ends of 128, 512 and 1,024 independent private pages,
+forks and checks data isolation, then retires every mapping. The exec cases
+exercise both the leader and a worker thread. The IPC guest passes and replaces
+buffers for 32 concurrent client-style views, plus a separate Full HD workload.
+The existing arena, file-descriptor, thread and System V attachment limits
+still apply independently.
 
 ## VM Manager API
 

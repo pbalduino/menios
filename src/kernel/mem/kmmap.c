@@ -32,34 +32,6 @@ void* kmmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset
     return MAP_FAILED;
   }
   size_t aligned_len = (length + PAGE_SIZE - 1) & ~((size_t)PAGE_SIZE - 1);
-  size_t reserved_len = aligned_len + 2 * PAGE_SIZE;
-  virt_addr_t first = owner->mmap_base + PAGE_SIZE;
-  virt_addr_t base = addr ? (virt_addr_t)addr : owner->mmap_next;
-  if(!addr && (base < first || base >= owner->mmap_limit)) { base = first; }
-  current->err_no = ENOMEM;
-  bool wrapped = false;
-  while(true) {
-    if(base < first || base >= owner->mmap_limit ||
-       aligned_len + PAGE_SIZE > owner->mmap_limit - base) {
-      if(addr || wrapped) { return MAP_FAILED; }
-      base = first;
-      wrapped = true;
-      continue;
-    }
-    if(!vm_range_overlaps(owner, base - PAGE_SIZE, reserved_len)) { break; }
-    if(addr) { current->err_no = EINVAL; return MAP_FAILED; }
-    virt_addr_t next = base + PAGE_SIZE;
-    for(size_t i = 0; i < owner->vm_region_count; i++) {
-      vm_region_t* r = &owner->vm_regions[i];
-      if(base - PAGE_SIZE < vm_region_reserved_top(r) &&
-         vm_region_reserved_base(r) < base + aligned_len + PAGE_SIZE) {
-        next = vm_region_reserved_top(r) + PAGE_SIZE;
-        break;
-      }
-    }
-    base = next;
-  }
-
   vm_backing_t* backing = NULL;
   size_t data_length = 0;
   if(!anonymous) {
@@ -74,6 +46,14 @@ void* kmmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset
     backing = vm_backing_from_file(file, (size_t)offset, length, &data_length, &error);
     file_unref(file);
     if(backing == NULL) { current->err_no = error; return MAP_FAILED; }
+  }
+  // Snapshot I/O may block. Select the gap immediately before publication.
+  virt_addr_t base;
+  int rc = vm_region_place(owner, (virt_addr_t)addr, aligned_len, PAGE_SIZE, &base);
+  if(rc) {
+    vm_backing_unref(backing);
+    current->err_no = -rc;
+    return MAP_FAILED;
   }
   vm_map_params_t params = {
     .base = base, .length = aligned_len,
@@ -95,7 +75,7 @@ void* kmmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset
   }
   if(!addr) {
     virt_addr_t next = base + aligned_len + 2 * PAGE_SIZE;
-    owner->mmap_next = next < owner->mmap_limit ? next : first;
+    owner->mmap_next = next < owner->mmap_limit ? next : owner->mmap_base + PAGE_SIZE;
   }
   current->err_no = 0;
   return (void*)base;

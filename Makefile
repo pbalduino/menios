@@ -1104,7 +1104,7 @@ endif
 	src/kernel/proc/signal.c \
 	src/kernel/ipc/shm.c \
 	src/kernel/ipc/posix_shm.c \
-			src/kernel/user/vm_region.c \
+			src/kernel/core/rbtree.c src/kernel/user/vm_region.c \
 		src/kernel/timer/tsc.c \
 			src/kernel/block/block_cache.c \
 		test/stubs_framebuffer.c \
@@ -1144,7 +1144,7 @@ endif
 		src/kernel/proc/signal.c \
 		src/kernel/ipc/shm.c \
 		src/kernel/ipc/posix_shm.c \
-		src/kernel/user/vm_region.c \
+		src/kernel/core/rbtree.c src/kernel/user/vm_region.c \
 		src/kernel/timer/tsc.c \
 		src/kernel/block/block_cache.c \
 		test/stubs_framebuffer.c \
@@ -1184,7 +1184,7 @@ endif
 	src/kernel/proc/signal.c \
 	src/kernel/ipc/shm.c \
 	src/kernel/ipc/posix_shm.c \
-	src/kernel/user/vm_region.c \
+	src/kernel/core/rbtree.c src/kernel/user/vm_region.c \
 	src/kernel/timer/tsc.c \
 	src/kernel/block/block_cache.c \
 	test/stubs_framebuffer.c \
@@ -1224,7 +1224,7 @@ src/libc/errno.c \
 		src/kernel/proc/signal.c \
 		src/kernel/ipc/shm.c \
 		src/kernel/ipc/posix_shm.c \
-		src/kernel/user/vm_region.c \
+		src/kernel/core/rbtree.c src/kernel/user/vm_region.c \
 		src/kernel/timer/tsc.c \
 		src/kernel/block/block_cache.c \
 		src/libc/itoa.c \
@@ -1264,7 +1264,7 @@ src/libc/errno.c \
 		src/kernel/proc/signal.c \
 		src/kernel/ipc/shm.c \
 		src/kernel/ipc/posix_shm.c \
-		src/kernel/user/vm_region.c \
+		src/kernel/core/rbtree.c src/kernel/user/vm_region.c \
 		src/kernel/timer/tsc.c \
 		src/kernel/block/block_cache.c \
 		test/stubs_framebuffer.c \
@@ -1304,7 +1304,7 @@ src/libc/errno.c \
 		src/kernel/proc/signal.c \
 		src/kernel/ipc/shm.c \
 		src/kernel/ipc/posix_shm.c \
-		src/kernel/user/vm_region.c \
+		src/kernel/core/rbtree.c src/kernel/user/vm_region.c \
 		src/kernel/timer/tsc.c \
 		src/kernel/block/block_cache.c \
 		test/stubs_framebuffer.c \
@@ -1354,7 +1354,7 @@ src/libc/errno.c \
 		src/kernel/proc/signal.c \
 		src/kernel/ipc/shm.c \
 		src/kernel/ipc/posix_shm.c \
-		src/kernel/user/vm_region.c \
+		src/kernel/core/rbtree.c src/kernel/user/vm_region.c \
 		src/kernel/timer/tsc.c \
 		src/kernel/mem/kmalloc.c \
 		src/kernel/block/block_cache.c \
@@ -1395,7 +1395,7 @@ src/libc/errno.c \
 	src/kernel/proc/signal.c \
 	src/kernel/ipc/shm.c \
 	src/kernel/ipc/posix_shm.c \
-	src/kernel/user/vm_region.c \
+	src/kernel/core/rbtree.c src/kernel/user/vm_region.c \
 	src/kernel/timer/tsc.c \
 	src/kernel/block/block_cache.c \
 	src/libc/itoa.c \
@@ -1541,12 +1541,12 @@ test-vm-region:
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(BUILD_DIR)/test
 	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
-		test/test_vm_region.c test/unity.c src/kernel/user/vm_region.c \
+		test/test_vm_region.c test/unity.c src/kernel/core/rbtree.c src/kernel/user/vm_region.c \
 		-o $(BUILD_DIR)/test/test_vm_region
 	$(BUILD_DIR)/test/test_vm_region
 	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
-		-ffunction-sections -fdata-sections test/test_vm_lazy.c test/unity.c \
-		src/kernel/user/vm_region.c src/kernel/user/vm.c src/kernel/mem/kmmap.c \
+		-DMENIOS_VM_REGION_PROFILE -ffunction-sections -fdata-sections test/test_vm_lazy.c test/unity.c \
+		src/kernel/core/rbtree.c src/kernel/user/vm_region.c src/kernel/user/vm.c src/kernel/mem/kmmap.c \
 		-Wl,--gc-sections -o $(BUILD_DIR)/test/test_vm_lazy
 	$(BUILD_DIR)/test/test_vm_lazy
 	gcc -std=gnu11 -pthread -c test/host_sync.c -o $(BUILD_DIR)/test/pmm_host_sync.o
@@ -1848,7 +1848,7 @@ ifeq ($(OS_NAME),linux)
 	@mkdir -p $(BUILD_DIR)/test
 	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
 		-ffunction-sections -fdata-sections test/test_scheduler.c test/unity.c src/kernel/proc/tls.c \
-		src/kernel/user/vm.c src/kernel/user/vm_region.c src/kernel/fs/core/file.c -Wl,--gc-sections \
+		src/kernel/user/vm.c src/kernel/core/rbtree.c src/kernel/user/vm_region.c src/kernel/fs/core/file.c -Wl,--gc-sections \
 		-o $(BUILD_DIR)/test/test_scheduler
 	$(BUILD_DIR)/test/test_scheduler
 else

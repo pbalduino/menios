@@ -45,7 +45,7 @@ Other points:
 The [canonical address windows](per_process_vm.md#address-windows) cover ELF segments, guarded stacks and the mmap arena used by libc. The SDK linker, boot and exec use the same layout.
 
 * `proc_create_user()` still clones the kernel PML4 via `pmm_clone_kernel_address_space()`, giving each process the shared higher-half mappings while providing a unique CR3 for user pages.
-* Each process carries `vm_regions[]` metadata. Stacks reserve guarded, non-executable ranges with four top pages initially committed for startup arguments; additional pages are populated on access.
+* Each address space indexes dynamically allocated descriptors in a red-black tree. Worker threads share their leader's map. [Region ownership and placement](per_process_vm.md#ordered-region-map) Stacks reserve guarded, non-executable ranges with four top pages initially committed for startup arguments; additional pages are populated on access.
 * The ELF loader validates PT_LOAD regions and retains an immutable image snapshot. First access populates the region with initialized bytes and zero-filled BSS. Lazy frames are owned by their page-table entries; `user_segments` remains for legacy explicit physical mappings.
 * A userland heap shim (`brk`/`sbrk`) has been implemented via `src/libc/brk.c`. It maintains a locked arena backed by `mmap(MAP_ANONYMOUS)`, providing the brk/sbrk interface without dedicated brk/sbrk syscalls. Native kernel-side heap regions remain planned for future work.
 * `vm_region_handle_fault()` handles lazy ELF, stack, anonymous and private file-snapshot pages, enforcing region permissions and guards. Invalid accesses or allocation failures take the `SIGSEGV` path. Kernel copies validate and populate user ranges before accessing them.

@@ -325,6 +325,8 @@ It is independent of the graphical editor planned in #410.
 
 **Phase 3: Shared Memory & IPC** (3-4 weeks)
 - [x] #401 - Implement shared memory (POSIX shm) for GUI
+- [x] #490 - Implement a reusable intrusive red-black tree for kernel indexes
+- [x] #489 - Index VM reservations dynamically and validate 1,024 independent mappings in the guest
 - [x] #488 - Back POSIX shared buffers with individual frames and validate Full HD replacement under fragmentation
 - [x] #105 - Unix domain sockets for IPC (#402 was a duplicate)
 

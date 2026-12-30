@@ -591,7 +591,66 @@ static int ext2_remount(void) {
 int user_fs_bench(unsigned files);
 int user_random_check(const char* mode);
 
+#define SCALE_HINT ((void*)0x61001000ul)
+static unsigned char* scale_pages[1024];
+
+static void* exec_scale_worker(void* unused) {
+  (void)unused;
+  char* args[] = {"/bin/vm_check", "--scale-exec", NULL};
+  execv(args[0], args);
+  _exit(92);
+}
+
+static int region_scale(void) {
+  const unsigned sizes[] = {128, 512, 1024};
+  for(unsigned k = 0; k < sizeof(sizes)/sizeof(sizes[0]); ++k) {
+    unsigned n = sizes[k];
+    for(unsigned i = 0; i < n; ++i) {
+      scale_pages[i] = mmap(i ? NULL : SCALE_HINT, PAGE, PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE | MAP_ANON, -1, 0);
+      if(scale_pages[i] == MAP_FAILED) { return 0; }
+      scale_pages[i][0] = i % 251;
+      scale_pages[i][PAGE-1] = (i / 251) + 1;
+    }
+    pid_t child = fork();
+    if(child == 0) {
+      for(unsigned i=0; i<n; ++i) {
+        if(scale_pages[i][0] != i % 251 || scale_pages[i][PAGE-1] != (i / 251) + 1) { _exit(1); }
+        scale_pages[i][0] ^= 255;
+      }
+      if(n == 512) { exec_scale_worker(NULL); }
+      if(n == 1024) {
+        char bad_image[512] = {0};
+        char* args[] = {"/tmp/invalid-scale-image", NULL};
+        int fd = open(args[0], O_CREAT | O_WRONLY | O_TRUNC, 0700);
+        if(fd < 0 || write(fd, bad_image, sizeof(bad_image)) != sizeof(bad_image) || close(fd)) { _exit(4); }
+        if(execv(args[0], args) != -1 || unlink(args[0])) { _exit(5); }
+        for(unsigned i = 0; i < n; ++i) {
+          if(scale_pages[i][0] != (unsigned char)((i % 251) ^ 255)) { _exit(6); }
+        }
+        pthread_t thread;
+        if(pthread_create(&thread, NULL, exec_scale_worker, NULL)) { _exit(2); }
+        pthread_join(thread, NULL);
+        _exit(3);
+      }
+      _exit(0);
+    }
+    if(!wait_code(child, 0)) { return 0; }
+    for(unsigned j = 0; j < n; ++j) {
+      unsigned i = (j * 701) % n;
+      if(scale_pages[i][0] != i % 251 || scale_pages[i][PAGE-1] != (i / 251) + 1 ||
+         munmap(scale_pages[i], PAGE)) { return 0; }
+    }
+    printf("VM_MAP touched=%u forked=%u retired=%u\n", n, n, n);
+  }
+  return 1;
+}
+
 int main(int argc, char** argv) {
+  if(argc == 2 && !strcmp(argv[1], "--scale-exec")) {
+    unsigned char* fresh = mmap(SCALE_HINT, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    return fresh != SCALE_HINT || fresh[0] || munmap(fresh, PAGE);
+  }
   if(argc == 3 && strcmp(argv[1], "--verify-exec-arguments") == 0) {
     const char* value = getenv("VM_EXEC_TEST");
     return !(strcmp(argv[0], "/bin/vm_check") == 0 && argv[2][0] == '\0' && argv[3] == NULL &&
@@ -657,6 +716,7 @@ int main(int argc, char** argv) {
   check(framebuffer_mode_queries(), "framebuffer-mode-queries");
   check(framebuffer_map_cycle(), "framebuffer-map-lifetime");
   check(user_cpu_check(online), "user-cpu-migration");
+  check(region_scale(), "dynamic-region-scale");
   check(shared_remap_check(), "user-shared-remap");
   check(shared_surface_permissions(), "shared-surface-permissions");
   check(extended_clocks(), "extended-clocks");
