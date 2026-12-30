@@ -14,6 +14,7 @@ readelf -lW /tmp/echo.elf
 | SDK path | Purpose |
 | --- | --- |
 | `include/` | C library and meniOS ABI headers |
+| `lib/crt0-dynamic.o` | AMD64 interpreter handoff and registration of process-wide dynamic lifecycle hooks |
 | `lib/crt0.o` | Entry, libc initialization, call to main and process exit |
 | `lib/libmeniosc.a` | C runtime and syscall wrappers |
 | `lib/libm.a` | Real math functions and the x86-64 floating-point environment |
@@ -65,6 +66,15 @@ image. The SDK-built guest checks priority order, archive hooks, buffered
 output, process and thread exit paths, fork, exec and the parent's observed
 status. Pixman's static build can now enable upstream constructor initialization.
 [Guest fixture](../../test/elf_lifecycle) · [Pixman build](https://github.com/pbalduino/menios/issues/481)
+
+## Interpreted ELF fixtures
+
+`make dynamic-elf-check-payload` builds fixed and PIE mains, a relocation-free
+test interpreter, PIC shared objects and a lifecycle example using the SDK libc.
+The default compiler wrapper continues to select static linkage. The dynamic
+fixture build invokes the linker explicitly with SysV hashing and eager binding.
+[Build recipes](../../test/dynamic_elf/build.sh) ·
+[Target interpreter ABI](../userspace/dynamic_linker.md)
 
 ## UTF-8 and wide characters
 

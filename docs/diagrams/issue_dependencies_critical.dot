@@ -1,5 +1,5 @@
 digraph Issues {
-    graph [label="Native compiler prerequisites | 2026-12-17", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
+    graph [label="Native compiler prerequisites | 2026-12-30", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
     node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, color="#475569"];
     edge [color="#475569", arrowsize=0.65];
     rankdir=LR;
@@ -15,6 +15,15 @@ digraph Issues {
     issue338 [label="#338  closed\nFloating-point parsing and math\nhelpers", fillcolor="#d7eddf"];
     issue371 [label="#371  closed\nBug: ld crashes/freezes on simple\nversion queries", fillcolor="#d7eddf"];
 
+    issue486 [label="#486  closed\nExpose getpagesize and mprotect\nfor upstream Pixman guarded-\nmemory tests", fillcolor="#d7eddf"];
+    issue491 [label="#491  closed\nExtend VM mapping primitives for\nsafely loading ELF shared objects", fillcolor="#d7eddf"];
+    issue492 [label="#492  closed\nExtend the ELF exec loader for\nET_DYN, PT_INTERP and the dynamic\nstartup ABI", fillcolor="#d7eddf"];
+    issue493 [label="#493  closed\nImplement the freestanding\nuserspace ELF dynamic loader and\ndependency graph", fillcolor="#d7eddf"];
+    issue494 [label="#494  closed\nImplement x86-64 ELF eager\nrelocations and dynamic symbol\nresolution", fillcolor="#d7eddf"];
+    issue495 [label="#495  closed\nImplement dynamic ELF shared-\nlibrary initialization and\nfinalization lifecycle", fillcolor="#d7eddf"];
+    issue496 [label="#496  open\nImplement ELF dynamic TLS and\nper-module thread-local storage", fillcolor="#fff0c5"];
+    issue497 [label="#497  open\nBuild shared libc, libm and\ndynamic SDK/toolchain support for\nmeniOS", fillcolor="#fff0c5"];
+
     issue29 -> issue191;
     issue189 -> issue191;
     issue191 -> issue190;
@@ -28,4 +37,23 @@ digraph Issues {
     issue337 -> issue190;
     issue338 -> issue190;
     issue371 -> issue191;
+
+    issue486 -> issue491 [label="VM APIs"];
+    issue491 -> issue492;
+    issue491 -> issue493;
+    issue492 -> issue493;
+    issue191 -> issue493;
+    issue193 -> issue493;
+    issue493 -> issue494;
+    issue191 -> issue494;
+    issue494 -> issue495;
+    issue494 -> issue496;
+    issue495 -> issue496;
+    issue492 -> issue497;
+    issue493 -> issue497;
+    issue494 -> issue497;
+    issue495 -> issue497;
+    issue496 -> issue497;
+    issue191 -> issue497;
+    issue193 -> issue497;
 }

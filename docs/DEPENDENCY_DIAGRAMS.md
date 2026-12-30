@@ -1,5 +1,12 @@
 # Project diagrams
 
+The 2026-12-30 snapshot includes all 488 GitHub issues through #514. The
+compiler, libc and full views show the completed sequence from private mmap
+protection (#486) through dynamic ELF lifecycle (#495). The edge from #486
+to #491 refers to the VM API. The default image now includes the interpreter.
+Per-module TLS (#496) and the shared SDK (#497) remain open.
+[Interpreter ABI and regressions](userspace/dynamic_linker.md)
+
 The full view includes the intrusive tree (#490), its VM region-map consumer (#489) and downstream GUI scale validation. The full and libc views include the 2026-12-29 local IPC and shared-surface backing updates (#105, #401 and #488) and the completed SDK lifecycle prerequisite (#487) for the Pixman build (#481). They were updated on 2026-12-19 for the Unicode console, keyboard, filenames, text processing and regional locales (#128–#133), UTF-8 codec (#127) and wide-character libc support (#343). The other focused views were last checked on 2026-12-17. Green boxes are closed issues
 and yellow boxes are open issues. A solid arrow runs from a prerequisite to
 the issue that uses it. Dashed blue arrows connect a subtask to its tracker.

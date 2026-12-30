@@ -1,10 +1,11 @@
 # Userland ELF loader
 
 The kernel starts the embedded init image with `proc_create_init` and loads
-filesystem executables through `proc_exec_image`. Both use `elf64_load_image`
-and the [per-process VM layout](per_process_vm.md#address-windows).
+filesystem executables through `proc_exec_image`. Exec selects the static or
+interpreted path in `elf64_load_exec`. Both use the
+[per-process VM layout](per_process_vm.md#address-windows).
 
-The loader accepts static little-endian x86-64 ET_EXEC images. It validates
+The static loader accepts little-endian x86-64 ET_EXEC images. It validates
 the program header table, file and memory extents, the virtual window of each
 nonempty PT_LOAD and the executable segment containing the entry point.
 The SDK linker script and the loader consume the same window definitions.
@@ -25,3 +26,17 @@ Inspect an SDK executable with `readelf -lW build/bin/vm_check.elf`.
 `make test-vm-region` checks malformed segments, layout boundaries and rollback.
 `make check-vm` exercises the new image, read-only data, guards and lazy BSS
 inside the guest.
+
+## Interpreted executables
+
+The kernel stages a fixed ET_EXEC or PIE main and the target ET_DYN interpreter
+in disjoint guarded reservations. It validates file extents, page congruence,
+entry, PT_INTERP and the program-header address. After both images and the
+initial stack are ready, exec transfers to the interpreter. Startup failures
+leave the caller's executable, descriptors and other threads in place.
+
+The userspace interpreter maps DSOs, resolves symbols, applies RELA entries,
+seals RELRO and validates callbacks. The dynamic startup object initializes
+the process runtime before invoking application code.
+[Initial stack](per_process_vm.md#interpreter-process-entry) ·
+[Interpreter and lifecycle ABI](../userspace/dynamic_linker.md)

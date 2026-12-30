@@ -1,5 +1,5 @@
 digraph Issues {
-    graph [label="Userspace libraries and descriptor readiness | 2026-12-29", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
+    graph [label="Userspace libraries and descriptor readiness | 2026-12-30", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
     node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, color="#475569"];
     edge [color="#475569", arrowsize=0.65];
     rankdir=LR;
@@ -37,7 +37,7 @@ digraph Issues {
     issue343 [label="#343  closed\nImplement wide-character and\nmultibyte string support", fillcolor="#d7eddf"];
     issue344 [label="#344  closed\nImplement extended math library\nfunctions", fillcolor="#d7eddf"];
     issue345 [label="#345  open\nImplement regex and POSIX pattern\nmatching", fillcolor="#fff0c5"];
-    issue346 [label="#346  open\nImplement dynamic loader (dlopen,\ndlsym, dlclose)", fillcolor="#fff0c5"];
+    issue346 [label="#346  open\nELF dynamic linking and shared\nlibraries (umbrella tracker)", fillcolor="#fff0c5"];
     issue347 [label="#347  closed\nImplement TTY helper functions\n(ttyname, isatty, ctermid)", fillcolor="#d7eddf"];
     issue348 [label="#348  closed\nImplement poll() and bounded\ndescriptor readiness", fillcolor="#d7eddf"];
     issue363 [label="#363  closed\nSeparate debug messages from\nstderr using serial port file\ndescriptor", fillcolor="#d7eddf"];
@@ -59,6 +59,17 @@ digraph Issues {
     issue460 [label="#460  closed\nAdd targeted readiness\nsubscriptions for descriptor\nwaiters", fillcolor="#d7eddf"];
     issue461 [label="#461  closed\nAdd epoll interest sets, ready\nqueues and trigger modes", fillcolor="#d7eddf"];
     issue462 [label="#462  closed\nExtend poll readiness to console,\nTTY and raw devices", fillcolor="#d7eddf"];
+
+    issue486 [label="#486  closed\nExpose getpagesize and mprotect\nfor upstream Pixman guarded-\nmemory tests", fillcolor="#d7eddf"];
+    issue491 [label="#491  closed\nExtend VM mapping primitives for\nsafely loading ELF shared objects", fillcolor="#d7eddf"];
+    issue492 [label="#492  closed\nExtend the ELF exec loader for\nET_DYN, PT_INTERP and the dynamic\nstartup ABI", fillcolor="#d7eddf"];
+    issue493 [label="#493  closed\nImplement the freestanding\nuserspace ELF dynamic loader and\ndependency graph", fillcolor="#d7eddf"];
+    issue494 [label="#494  closed\nImplement x86-64 ELF eager\nrelocations and dynamic symbol\nresolution", fillcolor="#d7eddf"];
+    issue495 [label="#495  closed\nImplement dynamic ELF shared-\nlibrary initialization and\nfinalization lifecycle", fillcolor="#d7eddf"];
+    issue496 [label="#496  open\nImplement ELF dynamic TLS and\nper-module thread-local storage", fillcolor="#fff0c5"];
+    issue497 [label="#497  open\nBuild shared libc, libm and\ndynamic SDK/toolchain support for\nmeniOS", fillcolor="#fff0c5"];
+    issue498 [label="#498  open\nExpose dlopen, dlsym, dlclose and\ndlerror in the meniOS SDK", fillcolor="#fff0c5"];
+    issue499 [label="#499  open\nOptimize dynamic linking with\nshared file-backed pages and\noptional lazy binding", fillcolor="#fff0c5"];
 
     issue96 -> issue305;
     issue96 -> issue348;
@@ -107,4 +118,44 @@ digraph Issues {
     issue435 -> issue71 [style=dashed, color="#3b76a0"];
     issue458 -> issue459;
     issue460 -> issue461;
+
+    issue486 -> issue491 [label="VM APIs"];
+    issue491 -> issue346 [style=dashed, color="#3b76a0"];
+    issue491 -> issue492;
+    issue492 -> issue346 [style=dashed, color="#3b76a0"];
+    issue491 -> issue493;
+    issue492 -> issue493;
+    issue193 -> issue493;
+    issue493 -> issue346 [style=dashed, color="#3b76a0"];
+    issue493 -> issue494;
+    issue494 -> issue346 [style=dashed, color="#3b76a0"];
+    issue494 -> issue495;
+    issue487 -> issue495;
+    issue109 -> issue495;
+    issue495 -> issue346 [style=dashed, color="#3b76a0"];
+    issue494 -> issue496;
+    issue495 -> issue496;
+    issue109 -> issue496;
+    issue496 -> issue346 [style=dashed, color="#3b76a0"];
+    issue492 -> issue497;
+    issue493 -> issue497;
+    issue494 -> issue497;
+    issue495 -> issue497;
+    issue496 -> issue497;
+    issue193 -> issue497;
+    issue487 -> issue497;
+    issue497 -> issue346 [style=dashed, color="#3b76a0"];
+    issue493 -> issue498;
+    issue494 -> issue498;
+    issue495 -> issue498;
+    issue496 -> issue498;
+    issue497 -> issue498;
+    issue109 -> issue498;
+    issue487 -> issue498;
+    issue498 -> issue346 [style=dashed, color="#3b76a0"];
+    issue491 -> issue499;
+    issue497 -> issue499;
+    issue498 -> issue499;
+    issue488 -> issue499;
+    issue499 -> issue346 [style=dashed, color="#3b76a0"];
 }
