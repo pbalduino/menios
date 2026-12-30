@@ -22,6 +22,8 @@ typedef enum vm_region_type_t {
     VM_REGION_BSS,
     VM_REGION_GUARD,
     VM_REGION_THREAD_STACK,
+    VM_REGION_IMAGE_SEGMENT,
+    VM_REGION_IMAGE_GAP,
     VM_REGION_TYPE_COUNT
 } vm_region_type_t;
 
@@ -62,6 +64,8 @@ typedef struct vm_region_t {
     size_t      length;
     vm_region_type_t type;
     uint32_t    flags;
+    virt_addr_t image_base;
+    size_t image_span;
     uint32_t max_access; // Zero for regions outside private mmap.
     size_t run_count;
     vm_protection_run_t* runs;

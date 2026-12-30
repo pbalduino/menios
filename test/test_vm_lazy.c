@@ -8,6 +8,7 @@
 #include <kernel/pmm.h>
 #include <kernel/proc.h>
 #include <kernel/mman.h>
+#include <sys/mount.h>
 #include "../src/kernel/user/elf_loader.c"
 
 #define HD_PAGES 2025
@@ -110,8 +111,9 @@ bool proc_register_user_segment(proc_info_p proc, phys_addr_t phys, size_t count
 void proc_unregister_user_segment(proc_info_p proc, phys_addr_t phys, size_t count) {
   (void)proc; (void)phys; (void)count;
 }
+static file_t* test_descriptor;
 file_t* proc_file_get(proc_info_p proc, int fd, uint32_t* flags) {
-  (void)proc; (void)fd; (void)flags; return NULL;
+  (void)proc; (void)flags; return fd == 7 ? test_descriptor : NULL;
 }
 int file_unref(file_t* file) { (void)file; return 0; }
 
@@ -129,6 +131,7 @@ void setUp(void) {
   parent.user_mode = true; parent.mmap_base = 0x40000000; parent.mmap_limit = 0x80000000;
   fail_map_at = 0; expect_private_device_copy = false;
   metadata_ceiling = 0;
+  test_descriptor = NULL;
   current = &parent; fail_alloc = fail_heap = false; fail_frame_at = 0; heap_allocations = frame_allocations = frame_frees = 0;
 }
 static void clear(proc_info_p p) {
@@ -611,6 +614,67 @@ static void test_ordered_map_scale_and_gap_oracle(void) {
   }
 }
 
+static int executable_stat(file_t* file, struct stat* st) {
+  snapshot_stat(file, st);
+  st->st_mode |= 0100;
+  return 0;
+}
+static void test_image_descriptor_permissions(void) {
+  file_ops_t ops = {.stat = snapshot_stat, .read_at = snapshot_read};
+  file_t file = {.ops = &ops, .mode = FILE_MODE_READ};
+  test_descriptor = &file;
+  menios_image_segment_t s = {.memory_size=PAGE_SIZE, .file_size=3, .prot=PROT_READ | PROT_EXEC};
+  TEST_ASSERT_EQUAL_INT(-EACCES, kmap_file_image(7, 0, PAGE_SIZE, PAGE_SIZE, &s, 1));
+  ops.stat = executable_stat;
+  file.mount_flags = MS_NOEXEC;
+  TEST_ASSERT_EQUAL_INT(-EACCES, kmap_file_image(7, 0, PAGE_SIZE, PAGE_SIZE, &s, 1));
+  file.mount_flags = 0;
+  long base = kmap_file_image(7, 0, PAGE_SIZE, PAGE_SIZE, &s, 1);
+  TEST_ASSERT_TRUE(base > 0);
+  TEST_ASSERT_EQUAL_INT(-EACCES, kmprotect((void*)base, PAGE_SIZE, PROT_READ | PROT_WRITE));
+}
+static void test_reserved_images(void) {
+  unsigned char bytes[PAGE_SIZE + 8] = {0};
+  bytes[PAGE_SIZE + 3] = 73;
+  bytes[PAGE_SIZE + 4] = 99;
+  vm_backing_t* backing = vm_backing_create(bytes, sizeof(bytes));
+  menios_image_segment_t parts[] = {
+    {.offset = 0, .memory_size = PAGE_SIZE, .file_size = 1, .prot = PROT_READ | PROT_EXEC},
+    {.offset = 2*PAGE_SIZE + 3, .memory_size = PAGE_SIZE, .file_offset = PAGE_SIZE + 3,
+     .file_size = 1, .prot = PROT_READ | PROT_WRITE}
+  };
+  size_t span = 4 * PAGE_SIZE, align = 8 * PAGE_SIZE;
+  long base = vm_image_map(&parent, 0, span, align, parts, 2, backing, false);
+  TEST_ASSERT_TRUE(base > 0 && base % align == 0);
+  TEST_ASSERT_EQUAL_INT(-EEXIST, vm_image_map(&parent, base, span, align, parts, 2, backing, false));
+  TEST_ASSERT_EQUAL_INT(-EINVAL, vm_image_map(&parent, 0, span, 3*PAGE_SIZE, parts, 2, backing, false));
+  TEST_ASSERT_EQUAL_INT(-EINVAL, kmunmap((void*)base, PAGE_SIZE));
+  TEST_ASSERT_EQUAL_INT(-EACCES, kmprotect((void*)(base + PAGE_SIZE), PAGE_SIZE, PROT_READ));
+  TEST_ASSERT_EQUAL_INT(-EACCES, kmprotect((void*)base, PAGE_SIZE, PROT_READ | PROT_WRITE));
+  TEST_ASSERT_FALSE(vm_region_handle_fault(&parent, base + PAGE_SIZE, false, false, true, false));
+  TEST_ASSERT_TRUE(vm_region_handle_fault(&parent, base, false, false, true, true));
+  uint8_t* data = touch(&parent, base + 2*PAGE_SIZE);
+  TEST_ASSERT_EQUAL_UINT(0, data[2]);
+  TEST_ASSERT_EQUAL_UINT(73, data[3]);
+  TEST_ASSERT_EQUAL_UINT(0, data[4]);
+  TEST_ASSERT_EQUAL_INT(0, kmprotect((void*)(base + 2*PAGE_SIZE), PAGE_SIZE, PROT_READ));
+  long second = vm_image_map(&parent, 0, span, align, parts, 2, backing, false);
+  TEST_ASSERT_TRUE(second > base);
+  TEST_ASSERT_TRUE(vm_clone(&child, &parent));
+  TEST_ASSERT_EQUAL_INT(0, kmunmap((void*)base, span));
+  parts[1].offset = 3;
+  TEST_ASSERT_EQUAL_INT(-EINVAL, vm_image_map(&parent, base, span, align, parts, 2, backing, false));
+  TEST_ASSERT_NULL(vm_region_find(&parent, base - PAGE_SIZE));
+  parts[1].offset = 2*PAGE_SIZE + 3;
+  parent.regions.limit = parent.regions.tree.count + 2;
+  TEST_ASSERT_EQUAL_INT(-ENOMEM, vm_image_map(&parent, base, span, align, parts, 2, backing, false));
+  TEST_ASSERT_NULL(vm_region_find(&parent, base - PAGE_SIZE));
+  parent.regions.limit = 0;
+  TEST_ASSERT_EQUAL_INT(base, vm_image_map(&parent, base, span, align, parts, 2, backing, false));
+  TEST_ASSERT_EQUAL_INT(0, vm_image_release(&child, base, span));
+  vm_backing_unref(backing);
+}
+
 static void test_partial_protect(void) {
   int rw = PROT_READ | PROT_WRITE;
   char* p = kmmap(NULL, 4 * PAGE_SIZE, rw, MAP_ANON | MAP_PRIVATE, -1, 0);
@@ -647,6 +711,8 @@ static void test_partial_protect(void) {
 
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_image_descriptor_permissions);
+  RUN_TEST(test_reserved_images);
   RUN_TEST(test_partial_protect);
   RUN_TEST(test_region_pressure_and_transactional_clone);
   RUN_TEST(test_loader_unwinds_only_its_own_reservations);

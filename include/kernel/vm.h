@@ -4,6 +4,8 @@
 #include <types.h>
 #include <kernel/vm_region.h>
 
+#include <menios/image.h>
+
 struct proc_info_t;
 typedef struct proc_info_t* proc_info_p;
 
@@ -14,6 +16,12 @@ typedef struct {
   vm_region_type_t type;
 } vm_map_params_t;
 
+long vm_image_map(proc_info_p owner, virt_addr_t hint, size_t span, size_t alignment,
+                  const menios_image_segment_t* segments, size_t count,
+                  vm_backing_t* backing, bool fixed_executable);
+int vm_image_release(proc_info_p owner, virt_addr_t base, size_t span);
+long kmap_file_image(int fd, virt_addr_t hint, size_t span, size_t alignment,
+                     const menios_image_segment_t* segments, size_t count);
 bool vm_map(proc_info_p proc, const vm_map_params_t* params);
 void vm_unmap_all(proc_info_p proc);
 bool vm_unmap(proc_info_p proc, virt_addr_t base, size_t length);

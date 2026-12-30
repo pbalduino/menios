@@ -246,3 +246,25 @@ of three batches must restore the same free-page count after both waits. The
 suite also checks 24 short fork/grow-heap/exit/wait cycles against their own warmed baseline.
 `VM_PAGES` records each sample and `VM_BENCH` reports monotonic elapsed time for
 the three measured batches. Timing is informational.
+
+## Private image reservations
+
+The SDK entry point `menios_map_image(fd, hint, span, alignment, segments, count)`
+in `<menios/image.h>` maps up to 64 ordered segments in one operation. The fd
+must be readable and identify a regular file with execute permission bits on
+an executable mount. Snapshot size is limited to 32 MiB. Closing the fd or
+unlinking the file leaves the private mapping valid.
+
+Span is a positive page multiple. Alignment is a power of two at least as large
+as a page. A null hint selects an aligned gap in the mmap arena. A nonzero hint
+requires that exact base, including room for the guards. A collision returns
+EEXIST. Each segment supplies its relative byte offset, memory size, file byte
+offset, file size and R, RW or RX permissions. File-backed displacements must
+be congruent modulo page size. Page-rounded segments must be disjoint. Faults
+copy only the specified bytes and zero the rest of each page.
+
+The region tree records ownership of the two outside guards, all interior
+holes and all payloads. Allocation or validation failure removes the staged
+nodes. Fork preserves the image layout and copies private resident pages.
+Use mprotect within a single segment to reduce or restore its original access.
+Use munmap with the returned base and complete span to release the image.

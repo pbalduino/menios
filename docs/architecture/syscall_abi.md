@@ -408,3 +408,10 @@ execution to the trampoline. Userspace never accesses the kernel task structure.
 in RDX. The result is a byte count of up to 256 or a negative errno. The SDK
 exports `getrandom()` and `GRND_NONBLOCK` in `<sys/random.h>`. Initialization,
 short reads and errors follow the [kernel randomness contract](random.md).
+
+### SYS_MAP_IMAGE (157)
+
+Arguments are a readable executable file descriptor, exact base hint (zero
+for automatic placement), span, alignment, user segment array and count.
+Returns the selected address or a negative errno. The public SDK wrapper is
+`menios_map_image`. See [private image reservations](per_process_vm.md#private-image-reservations).

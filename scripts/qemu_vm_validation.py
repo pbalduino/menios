@@ -302,7 +302,7 @@ def run_guest(args, scratch=None, storage_mode=None):
                 if any(result != 'PASS' for result, _ in cases) or 'VM_CHECK PASS failures=0' not in text:
                     raise AssertionError('VM regression failed; inspect serial.log')
                 names = [name for _, name in cases]
-                for required in (('ext2-symbolic-links', 'boot-files-on-esp', 'ext2-bin-programs') if root_slice(disk) else ()) + ('mount-lifetime', 'tmpfs-symbolic-links', 'process-memory-40-mib', 'signal-handler-mask', 'sigsuspend-handler-mask', 'signal-red-zone', 'exec-user-page-boundaries', 'framebuffer-mode-queries', 'tty-window-size', 'tmpfs-zero-filled-gap', 'framebuffer-map-lifetime', 'file-buffer-permissions', 'user-cpu-migration', 'user-shared-remap', 'shared-surface-permissions', 'private-page-protections', 'dynamic-region-scale', 'futex-cancel-fork-unmap', 'extended-clocks', 'pthread-debug-profile', 'pthread-sync-phases', 'pthread-sync-condition', 'pthread-robust-shared',
+                for required in (('ext2-symbolic-links', 'boot-files-on-esp', 'ext2-bin-programs') if root_slice(disk) else ()) + ('mount-lifetime', 'tmpfs-symbolic-links', 'process-memory-40-mib', 'signal-handler-mask', 'sigsuspend-handler-mask', 'signal-red-zone', 'exec-user-page-boundaries', 'framebuffer-mode-queries', 'tty-window-size', 'tmpfs-zero-filled-gap', 'framebuffer-map-lifetime', 'file-buffer-permissions', 'user-cpu-migration', 'user-shared-remap', 'shared-surface-permissions', 'private-page-protections', 'elf-image-mappings', 'dynamic-region-scale', 'futex-cancel-fork-unmap', 'extended-clocks', 'pthread-debug-profile', 'pthread-sync-phases', 'pthread-sync-condition', 'pthread-robust-shared',
                                  'canonical-image-and-stack', 'image-guard-sigsegv', 'elf-rodata-write-sigsegv',
                                  'init-reaps-orphans', 'futex-wait-requeue', 'libc-threads', 'pthread-lifecycle', 'stack-overflow-sigsegv', 'kernel-text-isolated', 'rapid-heap-growth-and-exit'):
                     if required not in names:
@@ -310,8 +310,8 @@ def run_guest(args, scratch=None, storage_mode=None):
                 if names.count('free-pages-after-waitpid') != 3 or names.count('concurrent-resident-heaps') != 3:
                     raise AssertionError('Expected three measured heap batches')
                 faults = re.findall(r'User page fault at .*terminating pid=(\d+)', text)
-                if len(faults) != 14 or len(set(faults)) != 14:
-                    raise AssertionError('Expected one diagnostic for each of fourteen fatal user faults')
+                if len(faults) != 17 or len(set(faults)) != 17:
+                    raise AssertionError('Expected one diagnostic for each of seventeen fatal user faults')
                 if not re.search(r'User page fault at 0xffffffff80000000 \(present=yes write=no\)', text):
                     raise AssertionError('Expected a supervisor-page protection fault')
                 if args.mutex_timing:

@@ -118,6 +118,7 @@ static uint64_t syscall_fstat_handler(syscall_frame_t* frame);
 static uint64_t syscall_lstat_handler(syscall_frame_t* frame);
 static uint64_t syscall_lseek_handler(syscall_frame_t* frame);
 static uint64_t syscall_mmap_handler(syscall_frame_t* frame);
+static uint64_t syscall_map_image_handler(syscall_frame_t* frame);
 static uint64_t syscall_mprotect_handler(syscall_frame_t* frame);
 static uint64_t syscall_munmap_handler(syscall_frame_t* frame);
 static uint64_t syscall_pipe_handler(syscall_frame_t* frame);
@@ -828,6 +829,7 @@ void syscall_initialize(void) {
   syscall_register(SYS_CLOSE, syscall_close_handler);
   syscall_register(SYS_LSEEK, syscall_lseek_handler);
   syscall_register(SYS_MMAP, syscall_mmap_handler);
+  syscall_register(SYS_MAP_IMAGE, syscall_map_image_handler);
   syscall_register(SYS_MPROTECT, syscall_mprotect_handler);
   syscall_register(SYS_MUNMAP, syscall_munmap_handler);
   syscall_register(SYS_PIPE, syscall_pipe_handler);
@@ -1339,6 +1341,20 @@ static uint64_t syscall_mmap_handler(syscall_frame_t* frame) {
   }
   current->err_no = rc < 0 ? (int)-rc : 0;
   return (frame->rax = (uint64_t)rc);
+}
+
+static uint64_t syscall_map_image_handler(syscall_frame_t* frame) {
+  size_t count = frame->r9;
+  if(!count || count > MENIOS_IMAGE_MAX_SEGMENTS) { return frame->rax = -EINVAL; }
+  size_t bytes = count * sizeof(menios_image_segment_t);
+  menios_image_segment_t* segments = kmalloc(bytes);
+  if(!segments) { return frame->rax = -ENOMEM; }
+  long rc = -EFAULT;
+  if(syscall_copy_from_user(segments, (const void*)frame->r8, bytes)) {
+    rc = kmap_file_image((int)frame->rdi, frame->rsi, frame->rdx, frame->r10, segments, count);
+  }
+  kfree(segments);
+  return frame->rax = rc;
 }
 
 static uint64_t syscall_mprotect_handler(syscall_frame_t* frame) {

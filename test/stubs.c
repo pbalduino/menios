@@ -765,6 +765,12 @@ void* kmmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset
   return MAP_FAILED;
 }
 
+long kmap_file_image(int fd, virt_addr_t hint, size_t span, size_t align,
+                     const menios_image_segment_t* segments, size_t count) {
+  (void)fd; (void)hint; (void)span; (void)align; (void)segments; (void)count;
+  return -ENOSYS;
+}
+
 int kmprotect(void* addr, size_t len, int prot) {
   (void)addr; (void)len; (void)prot;
   return -ENOSYS;

@@ -94,7 +94,7 @@ int kmprotect(void* addr, size_t length, int prot) {
   proc_info_p owner = proc_group(current);
   vm_region_t* r = vm_region_find(owner, start);
   if(!r || start < r->base || length > r->length || start - r->base > r->length - length) { return -ENOMEM; }
-  if(r->type != VM_REGION_MMAP || !(r->flags & VM_REGION_FLAG_LAZY) ||
+  if((r->type != VM_REGION_MMAP && r->type != VM_REGION_IMAGE_SEGMENT) || !(r->flags & VM_REGION_FLAG_LAZY) ||
      (r->flags & (VM_REGION_FLAG_DEVICE | VM_REGION_FLAG_SHARED_FRAMES))) { return -EACCES; }
   uint32_t access = prot_to_region_flags(prot) & VM_REGION_ACCESS;
   if(!pmm_enable_nx()) { return -ENOSYS; }
@@ -121,6 +121,11 @@ int kmunmap(void* addr, size_t len) {
   virt_addr_t base = (virt_addr_t)addr;
   size_t length = (len + PAGE_SIZE - 1) & ~((size_t)PAGE_SIZE - 1);
   vm_region_t* region = vm_region_find(owner, base);
+  if(region && region->image_base) {
+    if(region->image_base != base || region->image_span != length) { return -EINVAL; }
+    smp_user_quiesce(owner);
+    return vm_image_release(owner, base, length);
+  }
   if(region == NULL || region->base != base || region->type != VM_REGION_MMAP || region->length != length) {
     current->err_no = EINVAL;
     return -EINVAL;
@@ -133,4 +138,27 @@ int kmunmap(void* addr, size_t len) {
   if(base + length + guards == owner->mmap_next) { owner->mmap_next = base; }
   current->err_no = 0;
   return 0;
+}
+
+long kmap_file_image(int fd, virt_addr_t hint, size_t span, size_t alignment,
+                     const menios_image_segment_t* segments, size_t count) {
+  if(!current || !current->user_mode) { return -EINVAL; }
+  file_t* file = proc_file_get(current, fd, NULL);
+  if(!file) { return -EBADF; }
+  struct stat st;
+  long rc = file->ops && file->ops->stat ? file->ops->stat(file, &st) : -EINVAL;
+  if(!rc && (!S_ISREG(st.st_mode) || st.st_size <= 0)) { rc = -ENOEXEC; }
+  if(!rc && st.st_size > MENIOS_IMAGE_MAX_FILE) { rc = -EFBIG; }
+  if(!rc && ((file->mount_flags & MS_NOEXEC) || !(st.st_mode & 0111))) { rc = -EACCES; }
+  vm_backing_t* backing = NULL;
+  if(!rc) {
+    int error;
+    size_t loaded;
+    backing = vm_backing_from_file(file, 0, st.st_size, &loaded, &error);
+    if(!backing || loaded != (size_t)st.st_size) { rc = error ? -error : -EIO; }
+  }
+  file_unref(file);
+  if(!rc) { rc = vm_image_map(proc_group(current), hint, span, alignment, segments, count, backing, false); }
+  vm_backing_unref(backing);
+  return rc;
 }

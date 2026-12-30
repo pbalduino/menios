@@ -1,4 +1,6 @@
 #include <kernel/vm.h>
+#include <kernel/mman.h>
+#include <errno.h>
 
 #include <kernel/pmm.h>
 #include <kernel/proc.h>
@@ -120,9 +122,9 @@ static bool unmap_page(proc_info_p proc, virt_addr_t vaddr) {
 }
 
 static void detach_region(proc_info_p proc, vm_region_t* region) {
-  size_t pages = region->length / PAGE_SIZE;
+  size_t pages = region->type == VM_REGION_IMAGE_GAP ? 0 : region->length / PAGE_SIZE;
   for(size_t page = 0; page < pages; page++) {
-    virt_addr_t vaddr = region->base + (page * PAGE_SIZE);
+    virt_addr_t vaddr = region->base + page * PAGE_SIZE;
     if(region->type == VM_REGION_SHARED || (region->flags & VM_REGION_FLAG_DEVICE)) {
       // Segments and devices own their frames independently of these PTEs.
       pmm_remove_mapping_in_root(proc->address_space_root, vaddr);
@@ -223,6 +225,8 @@ static bool clone_region(proc_info_p dst,
   vm_region_t* dst_region = vm_region_add(dst, region->base, region->length, region->type, child_flags);
   if(!dst_region) { return false; }
   if(!vm_region_copy_access(dst_region, region)) { goto rollback; }
+  dst_region->image_base = region->image_base;
+  dst_region->image_span = region->image_span;
   dst_region->backing = (region->flags & VM_REGION_FLAG_DEVICE) ? NULL : region->backing;
   vm_backing_ref(dst_region->backing);
   dst_region->data_start = region->data_start;
@@ -300,4 +304,90 @@ bool vm_clone(proc_info_p dst, proc_info_p src) {
   }
 
   return true;
+}
+
+// Snapshot data is ready before we publish any node. Region updates are
+// serialized on the BSP. No operation below performs VFS I/O or yields.
+static vm_region_t* image_region(proc_info_p owner, virt_addr_t base, size_t span,
+                                 virt_addr_t start, size_t length, uint32_t access) {
+  vm_region_type_t type = access ? VM_REGION_IMAGE_SEGMENT : VM_REGION_IMAGE_GAP;
+  vm_region_t* r = vm_region_add(owner, start, length, type,
+                                 access | VM_REGION_FLAG_USER | VM_REGION_FLAG_LAZY);
+  if(r) {
+    r->image_base = base;
+    r->image_span = span;
+    r->max_access = access;
+  }
+  return r;
+}
+
+int vm_image_release(proc_info_p owner, virt_addr_t base, size_t span) {
+  if(base < PAGE_SIZE) { return -EINVAL; }
+  vm_region_t* r = vm_region_find(owner, base - PAGE_SIZE);
+  if(!r || r->image_base != base || r->image_span != span) { return -EINVAL; }
+  while(r && r->image_base == base) {
+    vm_region_t* next = vm_region_next(r);
+    detach_region(owner, r);
+    r = next;
+  }
+  return 0;
+}
+
+static long image_address(proc_info_p owner, virt_addr_t hint, size_t span,
+                          size_t align, bool fixed_executable) {
+  virt_addr_t low = fixed_executable ? VM_TEXT_BASE - PAGE_SIZE : owner->mmap_base;
+  virt_addr_t high = fixed_executable ? VM_IMAGE_LIMIT : owner->mmap_limit;
+  if(high <= low || span > high - low || high - low - span < 2 * PAGE_SIZE) { return -ENOMEM; }
+  if(hint) {
+    if(hint % align || hint < low + PAGE_SIZE || hint > high - span - PAGE_SIZE) { return -EINVAL; }
+    return vm_range_overlaps(owner, hint - PAGE_SIZE, span + 2 * PAGE_SIZE) ? -EEXIST : (long)hint;
+  }
+  virt_addr_t candidate = (low + PAGE_SIZE + align - 1) & ~(align - 1);
+  for(vm_region_t* r = vm_region_first(owner); r; r = vm_region_next(r)) {
+    if(vm_region_reserved_top(r) <= candidate - PAGE_SIZE) { continue; }
+    if(candidate > high - span - PAGE_SIZE) { return -ENOMEM; }
+    if(candidate + span + PAGE_SIZE <= vm_region_reserved_base(r)) { break; }
+    candidate = (vm_region_reserved_top(r) + PAGE_SIZE + align - 1) & ~(align - 1);
+  }
+  return candidate <= high - span - PAGE_SIZE ? (long)candidate : -ENOMEM;
+}
+
+long vm_image_map(proc_info_p owner, virt_addr_t hint, size_t span, size_t alignment,
+                  const menios_image_segment_t* segments, size_t count,
+                  vm_backing_t* backing, bool fixed_executable) {
+  if(!owner || !segments || !count || count > MENIOS_IMAGE_MAX_SEGMENTS ||
+     !span || span % PAGE_SIZE || alignment < PAGE_SIZE || alignment > VM_MMAP_LIMIT ||
+     (alignment & (alignment - 1)) || (fixed_executable && !hint)) { return -EINVAL; }
+  long address = image_address(owner, hint, span, alignment, fixed_executable);
+  if(address < 0) { return address; }
+  virt_addr_t base = address;
+  if(!image_region(owner, base, span, base - PAGE_SIZE, PAGE_SIZE, 0)) { return -ENOMEM; }
+  size_t cursor = 0;
+  int error = -EINVAL;
+  for(size_t i = 0; i < count; ++i) {
+    const menios_image_segment_t* s = &segments[i];
+    size_t start = s->offset & ~(size_t)(PAGE_SIZE - 1);
+    if(s->reserved || start < cursor || s->offset >= span || !s->memory_size ||
+       s->memory_size > span - s->offset || s->file_size > s->memory_size ||
+       (s->file_size && (s->file_offset ^ s->offset) % PAGE_SIZE)) { goto rollback; }
+    if(s->prot != PROT_READ && s->prot != (PROT_READ | PROT_WRITE) &&
+       s->prot != (PROT_READ | PROT_EXEC)) { error = -EACCES; goto rollback; }
+    size_t end = page_align_up(s->offset + s->memory_size);
+    if(start > cursor && !image_region(owner, base, span, base + cursor, start - cursor, 0)) {
+      error = -ENOMEM; goto rollback;
+    }
+    vm_region_t* r = image_region(owner, base, span, base + start, end - start, s->prot);
+    if(!r) { error = -ENOMEM; goto rollback; }
+    if(s->file_size && !vm_region_set_backing(r, backing, base + s->offset, s->file_offset, s->file_size)) {
+      goto rollback;
+    }
+    cursor = end;
+  }
+  if(!image_region(owner, base, span, base + cursor, span - cursor + PAGE_SIZE, 0)) {
+    error = -ENOMEM; goto rollback;
+  }
+  return address;
+rollback:
+  vm_image_release(owner, base, span);
+  return error;
 }

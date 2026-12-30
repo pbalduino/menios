@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <sys/ioctl.h>
 #include <menios/fb.h>
+#include <menios/image.h>
 #include <sys/wait.h>
 #include <signal.h>
 #include <time.h>
@@ -63,6 +64,36 @@ static int fault_case(unsigned char* p, int kind) {
   int status = 0;
   return pid > 0 && waitpid(pid, &status, 0) == pid && WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV;
 }
+static int image_mappings(void) {
+  const char* path = "/tmp/vm-image";
+  int fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0755);
+  unsigned char sample[] = {0x31, 0x72, 0xff};
+  if(fd < 0 || fchmod(fd, 0755) || lseek(fd, PAGE, SEEK_SET) != PAGE ||
+     write(fd, sample, sizeof(sample)) != sizeof(sample)) { return 0; }
+  menios_image_segment_t parts[] = {
+    {.offset=0, .memory_size=PAGE, .file_size=1, .prot=PROT_READ | PROT_EXEC},
+    {.offset=2*PAGE, .memory_size=PAGE, .file_offset=PAGE, .file_size=2, .prot=PROT_READ | PROT_WRITE}
+  };
+  size_t span = 3 * PAGE;
+  unsigned char* a = menios_map_image(fd, NULL, span, 4*PAGE, parts, 2);
+  unsigned char* b = menios_map_image(fd, NULL, span, 4*PAGE, parts, 2);
+  int ok = a != MAP_FAILED && b != MAP_FAILED && a != b &&
+           menios_map_image(fd, a, span, 4*PAGE, parts, 2) == MAP_FAILED && errno == EEXIST;
+  if(ok) {
+    ok = !munmap(b, span) && menios_map_image(fd, b, span, 4*PAGE, parts, 2) == b;
+  }
+  close(fd);
+  unlink(path);
+  if(ok) {
+    ok = a[2*PAGE] == sample[0] && b[2*PAGE+1] == sample[1] && b[2*PAGE+2] == 0 &&
+         fault_case(a - PAGE, 1) && fault_case(a + PAGE, 1) &&
+         !mprotect(a + 2*PAGE, PAGE, PROT_READ) && fault_case(a + 2*PAGE, 0);
+  }
+  if(a != MAP_FAILED) { munmap(a, span); }
+  if(b != MAP_FAILED) { munmap(b, span); }
+  return ok;
+}
+
 static int private_protections(void) {
   size_t page = getpagesize();
   if(page != PAGE) { return 0; }
@@ -730,6 +761,7 @@ int main(int argc, char** argv) {
   check(framebuffer_mode_queries(), "framebuffer-mode-queries");
   check(framebuffer_map_cycle(), "framebuffer-map-lifetime");
   check(user_cpu_check(online), "user-cpu-migration");
+  check(image_mappings(), "elf-image-mappings");
   check(private_protections(), "private-page-protections");
   check(region_scale(), "dynamic-region-scale");
   check(shared_remap_check(), "user-shared-remap");
