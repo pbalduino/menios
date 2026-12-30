@@ -89,6 +89,7 @@ def main():
     parser.add_argument('--timeout', type=float, default=90)
     parser.add_argument('--hardware', action='store_true', help='also validate lsh with supported and unclaimed PCI NICs')
     parser.add_argument('--jq', action='store_true', help='test packaged jq and upstream filter fixtures')
+    parser.add_argument('--elf-hooks', action='store_true', help='verify dynamic process lifecycle and exit')
     parser.add_argument('--elf-reloc', action='store_true', help='verify eager AMD64 relocation and RELRO')
     parser.add_argument('--elf-graph', action='store_true', help='exercise the installed interpreter dependency graph')
     parser.add_argument('--elf-entry', action='store_true', help='verify dynamic fixed and PIE process entry')
@@ -125,6 +126,13 @@ def main():
     if args.jq:
         commands, jq_cases, jq_suites = qemu_jq_fixture.start(image, out)
         report += commands
+    if args.elf_hooks:
+        directory = Path('build/test/dynamic-elf')
+        for name in ('libldbase.so','libldB.so','libldD.so'):
+            edit(image, '/lib/' + name, directory / name)
+        edit(image, '/bin/ld_life', directory / 'life_main')
+        edit(image, '/bin/ld_life_driver', directory / 'life_driver')
+        report += '/bin/ld_life_driver > /dev/ttyS0\n'
     if args.elf_reloc:
         directory = Path('build/test/dynamic-elf')
         for lib in ('symbols', 'imports'):
@@ -248,6 +256,12 @@ def main():
                         print(f'PASS TLS {args.tls}: ' + ', '.join(name for name, _ in tls_cases))
                     if args.jq:
                         qemu_jq_fixture.verify(text, jq_cases, jq_suites)
+                    if args.elf_hooks:
+                        traces = re.findall(r'^DYNAMIC_TRACE ([A-Za-z0-9!]+)$', text, re.M)
+                        expected = ['PL12BDIM' + marker + 'Aidbbal' for marker in ('','','W','C','F','')]
+                        assert traces == expected, f'dynamic callback order {traces}; see {serial}'
+                        assert '\nDYNAMIC_STATUS_OK\n' in text and text.count('\nDYNAMIC_IMMEDIATE\n') == 1
+                        print('PASS dynamic callback order, atexit, worker exit, fork, exec and immediate exit')
                     if args.elf_reloc:
                         for kind in ('fixed', 'pie'):
                             assert f'\nELF_RELOC_{kind}\n' in text, f'{kind} relocation failed; see {serial}'

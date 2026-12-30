@@ -2,6 +2,13 @@
 
 🎯 **Goal**: Enable native compilation of C programs on meniOS itself, starting with cross-compilation toolchain and eventually running GCC natively.
 
+The native interpreter can load fixed executables and PIEs, resolve AMD64
+RELA entries eagerly, seal RELRO and initialize or finalize a graph of shared
+objects. The SDK's dynamic startup object works with a single libc linked
+into the main executable. The next toolchain stages are per-module TLS (#496)
+and shared libc/libm plus dynamic compiler-driver support (#497).
+[Interpreter ABI and guest fixtures](../userspace/dynamic_linker.md)
+
 ## 📊 **Progress Overview**
 
 ### **Phase 1: Cross-Compiler Toolchain** (Issue #29) ✅ **COMPLETE**

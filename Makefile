@@ -614,7 +614,7 @@ else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
 endif
 
-$(SDK_LIB_DIR)/crt0.o: $(SDK_OBJ_DIR)/user/crt/crt0.o
+$(SDK_LIB_DIR)/crt0.o $(SDK_LIB_DIR)/crt0-dynamic.o: $(SDK_LIB_DIR)/%.o: $(SDK_OBJ_DIR)/user/crt/%.o
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(SDK_LIB_DIR)
 	cp $< $@
@@ -658,7 +658,7 @@ else
 endif
 
 .PHONY: sdk
-sdk: docker $(SDK_LIB_DIR)/libmeniostls.a $(SDK_LIB) $(SDK_LIB_DIR)/libzinflate.a $(SDK_LIB_DIR)/libpthread.a $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp
+sdk: docker $(SDK_LIB_DIR)/crt0-dynamic.o $(SDK_LIB_DIR)/libmeniostls.a $(SDK_LIB) $(SDK_LIB_DIR)/libzinflate.a $(SDK_LIB_DIR)/libpthread.a $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp
 
 .PHONY: timer-selftest-config
 $(BUILD_DIR)/.timer-selftest-config: timer-selftest-config

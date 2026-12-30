@@ -34,8 +34,9 @@ static int install_context(struct pthread_context* ctx) {
   return !__menios_syscall2(SYS_THREAD_SET_CONTEXT, (long)ctx, (long)cancel_thread);
 }
 
-void __menios_pthread_init(void) {
+int __menios_pthread_init(void) {
   runtime_initialized = install_context(&initial_context);
+  return runtime_initialized;
 }
 
 int pthread_cancel(pthread_t thread) { return -__menios_syscall1(SYS_THREAD_CANCEL, thread); }

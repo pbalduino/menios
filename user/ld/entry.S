@@ -3,6 +3,7 @@
 _start:
   mov %rsp,%rdi
   call ld_start
-  xor %edx,%edx
+  lea ld_initialize(%rip),%rdx
+  lea ld_finalize(%rip),%rcx
   jmp *%rax
 .section .note.GNU-stack,"",@progbits

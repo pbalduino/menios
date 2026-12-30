@@ -41,3 +41,33 @@ imports resolve to zero. Unresolved strong imports, text relocations, COPY,
 IFUNC, packed relocations, GNU symbol versions and TLS cause startup failure.
 The interpreter exports no application symbols. Run the guest relocation
 fixtures with `scripts/qemu_iso_validation.py --elf-reloc`.
+
+## Startup and termination
+
+The kernel transfers to the interpreter with a 16-byte aligned stack. After
+eager relocation, RELRO and validation of every callback, the interpreter
+jumps to the main entry with the original stack. RDX and RCX carry the
+initialize and finalize functions respectively. The SDK's `crt0-dynamic.o`
+decodes argc/argv/envp from that stack. Its libc entry establishes the main
+thread context and environment, records the one process-wide finalizer, and
+then calls initialize. Compile TLS-free PIC DSOs against this ABI. The guest
+fixture links one SDK libc into the main ET_EXEC. Shared libc and per-module
+TLS are tracked in #497 and #496.
+
+The main preinit array runs first. In dependency-first order, each module
+runs DT_INIT then its init array in forward order. Normal exit runs atexit
+callbacks, then finalizes completed modules in reverse order (main first).
+Within a module the fini array runs backward before DT_FINI. Libc flushes
+streams and releases the environment afterward. The loader snapshots up to
+128 entries per array, each pointing into executable code owned by the module.
+Cycles, DSO preinit, invalid sizes and invalid callbacks fail before entry.
+
+Initialization and finalization each have a single owner. Re-entry into the
+same phase returns without repeating a callback. Exit during initialization
+finalizes only completed modules. Fork copies this state. Exec replaces the
+graph without finalizing it. Immediate exit and fatal termination bypass
+callbacks. Worker pthread_exit retires the thread; if the last thread uses
+pthread_exit, kernel termination bypasses normal process finalization.
+
+Run the production-CRT and SDK-libc lifecycle regression with
+`scripts/qemu_iso_validation.py --elf-hooks --elf-lifecycle`.

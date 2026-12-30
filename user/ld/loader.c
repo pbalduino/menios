@@ -63,6 +63,9 @@ static void read_dynamic(ld_object_t* o) {
       if(tag == 0x6ffffff9) { continue; } // DT_RELACOUNT is an optional acceleration hint.
       if(tag == 0x6ffffef5) { continue; } // GNU hash, unused by graph discovery.
       switch(tag) {
+        case DT_INIT: case DT_INIT_ARRAY: case DT_INIT_ARRAYSZ:
+        case DT_FINI: case DT_FINI_ARRAY: case DT_FINI_ARRAYSZ:
+        case DT_PREINIT_ARRAY: case DT_PREINIT_ARRAYSZ:
         case DT_RELA: case DT_RELASZ: case DT_RELAENT: case DT_JMPREL:
         case DT_PLTREL: case DT_PLTRELSZ: case DT_PLTGOT:
         case DT_HASH: case DT_STRTAB: case DT_STRSZ: case DT_SYMTAB: case DT_SYMENT:
@@ -224,5 +227,6 @@ uintptr_t ld_start(const uintptr_t* sp) {
   }
   visit(0);
   ld_relocate();
+  ld_prepare_hooks();
   return entry;
 }

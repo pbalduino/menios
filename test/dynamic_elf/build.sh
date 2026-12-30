@@ -26,3 +26,14 @@ for kind in fixed pie; do
   if test "$kind" = fixed; then flags=; fi
   ld $flags -E -z now --hash-style=sysv --dynamic-linker /lib/ld-menios-x86-64.so.1 -e _start -o "$out/reloc-$kind" "$out/reloc_main.o" "$out/libldimports.so" -rpath-link "$out"
 done
+target=build/sdk/bin/menios-gcc
+"$target" test/dynamic_elf/life_driver.c -o "$out/life_driver"
+for unit in life_main life_leaf; do
+  "$target" -fPIC -c "test/dynamic_elf/$unit.c" -o "$out/$unit.o"
+done
+ld -shared --hash-style=sysv -z now -init leaf_init -fini leaf_fini -soname libldbase.so -o "$out/libldbase.so" "$out/life_leaf.o"
+for branch in B D; do
+  "$target" -fPIC "-DBRANCH='$branch'" -c test/dynamic_elf/life_branch.c -o "$out/branch$branch.o"
+  ld -shared --hash-style=sysv -z now -soname "libld$branch.so" -o "$out/libld$branch.so" "$out/branch$branch.o" --no-as-needed "$out/libldbase.so"
+done
+cc -nostdlib -no-pie -Wl,-T,test/dynamic_elf/life.ld -Wl,-E,-z,now,--hash-style=sysv,--dynamic-linker,/lib/ld-menios-x86-64.so.1 -o "$out/life_main" build/sdk/lib/crt0-dynamic.o "$out/life_main.o" -Wl,--no-as-needed "$out/libldB.so" "$out/libldD.so" -Wl,-rpath-link,"$out" -Lbuild/sdk/lib -lmeniosc -lgcc

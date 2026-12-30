@@ -25,8 +25,33 @@ static int relocate_fixture(const char* mode) {
   return image.dest != o->bias-7;
 }
 
+static char hook_trace[10];
+static size_t nhooks;
+static void initialize_one(void) { hook_trace[nhooks++] = 'I'; ld_initialize(); }
+static void finalize_one(void) { hook_trace[nhooks++] = 'F'; ld_finalize(); }
+static int lifecycle_fixture(const char* mode) {
+  ld_object_t* o = objects;
+  strcpy(o->path, "hook-fixture");
+  uintptr_t array[] = {(uintptr_t)initialize_one};
+  o->ph[0] = (Elf64_Phdr){.p_type=PT_LOAD, .p_vaddr=(uintptr_t)array, .p_memsz=sizeof(array), .p_flags=PF_R};
+  o->ph[1] = (Elf64_Phdr){.p_type=PT_LOAD, .p_vaddr=(uintptr_t)initialize_one, .p_memsz=1, .p_flags=PF_R|PF_X};
+  o->ph[2] = (Elf64_Phdr){.p_type=PT_LOAD, .p_vaddr=(uintptr_t)finalize_one, .p_memsz=1, .p_flags=PF_R|PF_X};
+  o->phnum = 3;
+  o->tags[DT_INIT_ARRAY] = (uintptr_t)array;
+  o->tags[DT_INIT_ARRAYSZ] = sizeof(array);
+  o->tags[DT_FINI] = (uintptr_t)finalize_one;
+  o->seen = (1ull<<DT_INIT_ARRAY) | (1ull<<DT_INIT_ARRAYSZ) | (1ull<<DT_FINI);
+  if(!strcmp(mode,"hooks-size")) { ++o->tags[DT_INIT_ARRAYSZ]; }
+  if(!strcmp(mode,"hooks-pointer")) { array[0] = (uintptr_t)array; }
+  object_count = order_count = 1;
+  ld_prepare_hooks();
+  ld_initialize(); ld_initialize(); ld_finalize(); ld_finalize();
+  return strcmp(hook_trace,"IF") != 0;
+}
+
 int main(int argc, char** argv) {
   if(argc != 2) { return 2; }
+  if(!strncmp(argv[1], "hooks-", 6)) { return lifecycle_fixture(argv[1]); }
   if(!strncmp(argv[1], "reloc-", 6)) { return relocate_fixture(argv[1]); }
   ld_object_t* root = objects;
   strcpy(root->path, "fixture");
