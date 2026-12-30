@@ -89,6 +89,7 @@ def main():
     parser.add_argument('--timeout', type=float, default=90)
     parser.add_argument('--hardware', action='store_true', help='also validate lsh with supported and unclaimed PCI NICs')
     parser.add_argument('--jq', action='store_true', help='test packaged jq and upstream filter fixtures')
+    parser.add_argument('--elf-graph', action='store_true', help='exercise the installed interpreter dependency graph')
     parser.add_argument('--elf-entry', action='store_true', help='verify dynamic fixed and PIE process entry')
     parser.add_argument('--elf-lifecycle', action='store_true', help='check static ELF startup, termination and archive hooks')
     parser.add_argument('--ipc', action='store_true', help='exercise shared pages and Unix sockets across processes')
@@ -123,6 +124,15 @@ def main():
     if args.jq:
         commands, jq_cases, jq_suites = qemu_jq_fixture.start(image, out)
         report += commands
+    if args.elf_graph:
+        if args.elf_entry:
+            parser.error('--elf-entry uses a different interpreter fixture')
+        directory = Path('build/test/dynamic-elf')
+        for lib in ('leaf', 'left', 'right'):
+            name = f'libld{lib}.so'
+            edit(image, '/lib/' + name, directory / name)
+        edit(image, '/bin/graph', directory / 'graph')
+        report += '/bin/graph && /bin/echo ELF_GRAPH_OK > /dev/ttyS0\n'
     if args.elf_entry:
         directory = Path('build/test/dynamic-elf')
         edit(image, '/lib/ld-menios-x86-64.so.1', directory / 'inspect.so')
@@ -228,6 +238,9 @@ def main():
                         print(f'PASS TLS {args.tls}: ' + ', '.join(name for name, _ in tls_cases))
                     if args.jq:
                         qemu_jq_fixture.verify(text, jq_cases, jq_suites)
+                    if args.elf_graph:
+                        assert '\nELF_GRAPH_OK\n' in text, f'dynamic graph failed; see {serial}'
+                        print('PASS packaged interpreter and transitive diamond dependencies')
                     if args.elf_entry:
                         for kind in ('fixed', 'pie'):
                             assert f'\nELF_ENTRY_{kind}\n' in text, f'{kind} entry failed; see {serial}'

@@ -965,6 +965,12 @@ $(OBJDIR)/kernel:
 
 
 .PHONY: userland
+ifeq ($(OS_NAME),linux)
+userland: $(OUTPUT_DIR)/ld-menios-x86-64.so.1
+$(OUTPUT_DIR)/ld-menios-x86-64.so.1: $(wildcard user/ld/*) include/menios/elf64.h include/menios/elf_plan.h include/menios/image.h include/menios/syscall.h include/menios/syscall_user.h
+	sh user/ld/build.sh $@
+endif
+
 userland: $(USERLAND_DEPS) doom $(OBJDIR)/usermode/curl.elf $(OBJDIR)/usermode/jq.elf
 ifeq ($(OS_NAME),linux)
 	@$(MAKE) sdk $(USER_ELF) $(USER_PROGRAM_ELFS)
