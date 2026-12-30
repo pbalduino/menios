@@ -116,6 +116,23 @@ static void test_concurrent_page_table_creation_and_reclamation(void) {
   pmm_set_kernel_offset(0);
 }
 
+static void test_page_table_allocation_failure_releases_unpublished_path(void) {
+  memset(ram, 0, sizeof(ram));
+  pmm_set_kernel_offset((virt_addr_t)ram);
+  pmm_page_bitmap_initialize();
+  phys_addr_t root = PAGE_SIZE, data = 2 * PAGE_SIZE;
+  // A fresh root needs three tables; only two frames are available.
+  pmm_free_pages(3 * PAGE_SIZE, 2);
+  TEST_ASSERT_FALSE(pmm_map_page_with_permissions(root, 0x40000000, data, true, true, false));
+  TEST_ASSERT_EQUAL_size_t(2, free_pages());
+  TEST_ASSERT_FALSE(pmm_walk_address(root, 0x40000000).pml4_entry->present);
+  pmm_free_pages(5 * PAGE_SIZE, 1);
+  TEST_ASSERT_TRUE(pmm_map_page_with_permissions(root, 0x40000000, data, true, true, false));
+  TEST_ASSERT_TRUE(pmm_remove_mapping_in_root(root, 0x40000000));
+  TEST_ASSERT_EQUAL_size_t(3, free_pages());
+  pmm_set_kernel_offset(0);
+}
+
 static void test_bitmap_physical_limit(void) {
   const phys_addr_t limit = (uint64_t)PAGE_BITMAP_SIZE * PAGE_ROW_SIZE;
   pmm_page_bitmap_initialize();
@@ -131,6 +148,7 @@ static void test_bitmap_physical_limit(void) {
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_bitmap_physical_limit);
+  RUN_TEST(test_page_table_allocation_failure_releases_unpublished_path);
   RUN_TEST(test_usable_range_counts_only_newly_free_pages);
   RUN_TEST(test_concurrent_reservations_are_disjoint);
   RUN_TEST(test_concurrent_page_table_creation_and_reclamation);

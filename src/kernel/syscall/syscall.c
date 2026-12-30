@@ -1279,8 +1279,10 @@ static uint64_t syscall_lseek_handler(syscall_frame_t* frame) {
   return frame->rax;
 }
 
-static int64_t map_device_result(const file_mmap_result_t* result, void* hint, size_t length, int prot) {
-  if(!result->length || (result->phys_addr & (PAGE_SIZE - 1))) { return -EINVAL; }
+static int64_t map_file_result(const file_mmap_result_t* result, void* hint, size_t length, int prot) {
+  if(result->kind != FILE_MMAP_SHARED_PAGES && result->kind != FILE_MMAP_PHYSICAL) { return -EINVAL; }
+  size_t offset = result->kind == FILE_MMAP_SHARED_PAGES ? result->backing_offset : result->phys_addr;
+  if(!result->length || (offset & (PAGE_SIZE - 1))) { return -EINVAL; }
   if((prot & PROT_WRITE) && !result->writable) { return -EACCES; }
   if(length > result->length) { length = result->length; }
   if(!length || length > SIZE_MAX - (PAGE_SIZE - 1)) { return -EINVAL; }
@@ -1290,10 +1292,13 @@ static int64_t map_device_result(const file_mmap_result_t* result, void* hint, s
   if(!mmap_select_base(hint, aligned_len, &base, &used_hint)) { return -ENOMEM; }
   proc_info_p owner = proc_group(current);
   uint32_t flags = prot_to_region_flags(prot);
-  if(result->share_on_fork) { flags |= VM_REGION_FLAG_SHARED_FRAMES; }
-  if(!vm_map_physical(owner, base, result->phys_addr, aligned_len, flags, result->backing)) {
-    return -ENOMEM;
+  bool mapped;
+  if(result->kind == FILE_MMAP_SHARED_PAGES) {
+    mapped = vm_map_backing_pages(owner, base, aligned_len, flags, result->backing, result->backing_offset);
+  } else {
+    mapped = vm_map_physical(owner, base, result->phys_addr, aligned_len, flags, result->backing);
   }
+  if(!mapped) { return -ENOMEM; }
   if(!used_hint) {
     virt_addr_t next = base + aligned_len;
     owner->mmap_next = next < owner->mmap_limit ? next : owner->mmap_base;
@@ -1384,7 +1389,7 @@ static uint64_t syscall_mmap_handler(syscall_frame_t* frame) {
   int64_t rc = file_mmap(file, &request, &result);
   file_unref(file);
   if(rc == 0) {
-    rc = map_device_result(&result, addr, length, prot);
+    rc = map_file_result(&result, addr, length, prot);
     vm_backing_unref(result.backing);
   }
   current->err_no = rc < 0 ? (int)-rc : 0;

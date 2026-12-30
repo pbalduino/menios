@@ -62,11 +62,8 @@ bool vm_map(proc_info_p proc, const vm_map_params_t* params) {
   return vm_region_add(proc, params->base, length, params->type, flags);
 }
 
-bool vm_map_physical(proc_info_p proc,
-                     virt_addr_t base,
-                     phys_addr_t phys,
-                     size_t length,
-                     uint32_t flags, vm_backing_t* backing) {
+static bool map_frames(proc_info_p proc, virt_addr_t base, phys_addr_t phys, size_t length,
+                       uint32_t flags, vm_backing_t* backing, size_t backing_offset) {
   if(proc == NULL || length == 0) {
     return false;
   }
@@ -78,7 +75,11 @@ bool vm_map_physical(proc_info_p proc,
   if(length > SIZE_MAX - offset - (PAGE_SIZE - 1)) { return false; }
   size_t total_length = length + offset;
   size_t aligned_len = page_align_up(total_length);
-  if(aligned_len - 1 > UINT64_MAX - aligned_phys) { return false; }
+  bool shared = (flags & VM_REGION_FLAG_SHARED_FRAMES) != 0;
+  if(shared) {
+    if(offset || (backing_offset % PAGE_SIZE) || aligned_len - 1 > SIZE_MAX - backing_offset ||
+       !vm_backing_page(backing, (backing_offset + aligned_len - 1) / PAGE_SIZE)) { return false; }
+  } else if(aligned_len - 1 > UINT64_MAX - aligned_phys) { return false; }
 
   if(!mmap_span_fits(aligned_base, aligned_len, 0) || vm_range_overlaps(proc, aligned_base, aligned_len)) {
     return false;
@@ -88,30 +89,21 @@ bool vm_map_physical(proc_info_p proc,
     return false;
   }
 
-  vm_region_t* region = vm_region_find(proc, aligned_base);
-  if(region == NULL) {
-    if(proc->vm_region_count > 0) {
-      proc->vm_region_count--;
-    }
-    return false;
-  }
-
+  vm_region_t* region = &proc->vm_regions[proc->vm_region_count - 1];
   bool writable = (flags & VM_REGION_FLAG_WRITE) != 0;
   bool user = (flags & VM_REGION_FLAG_USER) != 0;
   size_t pages = aligned_len / PAGE_SIZE;
 
   for(size_t page = 0; page < pages; page++) {
     virt_addr_t vaddr = aligned_base + (page * PAGE_SIZE);
-    phys_addr_t paddr = aligned_phys + (page * PAGE_SIZE);
-    bool executable = !(flags & VM_REGION_FLAG_SHARED_FRAMES);
-    if(!pmm_map_page_with_permissions(proc->address_space_root, vaddr, paddr, writable, user, executable)) {
+    phys_addr_t paddr = shared ? vm_backing_page(backing, backing_offset / PAGE_SIZE + page)
+                               : aligned_phys + page * PAGE_SIZE;
+    if(!pmm_map_page_with_permissions(proc->address_space_root, vaddr, paddr, writable, user, !shared)) {
       for(size_t rollback = 0; rollback < page; rollback++) {
         virt_addr_t r_vaddr = aligned_base + (rollback * PAGE_SIZE);
         pmm_remove_mapping_in_root(proc->address_space_root, r_vaddr);
       }
-      if(proc->vm_region_count > 0) {
-        proc->vm_region_count--;
-      }
+      proc->vm_region_count--;
       return false;
     }
 
@@ -120,7 +112,20 @@ bool vm_map_physical(proc_info_p proc,
 
   vm_backing_ref(backing);
   region->backing = backing;
+  region->backing_offset = backing_offset;
   return true;
+}
+
+bool vm_map_physical(proc_info_p proc, virt_addr_t base, phys_addr_t phys, size_t length,
+                     uint32_t flags, vm_backing_t* backing) {
+  if(flags & VM_REGION_FLAG_SHARED_FRAMES) { return false; }
+  return map_frames(proc, base, phys, length, flags, backing, 0);
+}
+
+bool vm_map_backing_pages(proc_info_p proc, virt_addr_t base, size_t length, uint32_t flags,
+                          vm_backing_t* backing, size_t backing_offset) {
+  if(flags & VM_REGION_FLAG_EXEC) { return false; }
+  return map_frames(proc, base, 0, length, flags | VM_REGION_FLAG_SHARED_FRAMES, backing, backing_offset);
 }
 
 static bool unmap_page(proc_info_p proc, virt_addr_t vaddr) {
@@ -250,9 +255,8 @@ static bool clone_region(proc_info_p dst,
   }
 
   if(region->flags & VM_REGION_FLAG_SHARED_FRAMES) {
-    phys_addr_t phys;
-    return pmm_get_mapping(src->address_space_root, region->base, &phys, NULL, NULL) &&
-           vm_map_physical(dst, region->base, phys, region->length, region->flags, region->backing);
+    return vm_map_backing_pages(dst, region->base, region->length, region->flags,
+                                region->backing, region->backing_offset);
   }
 
   // Fork preserves the existing private copy of a device view. The child

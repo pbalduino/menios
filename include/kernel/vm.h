@@ -18,6 +18,8 @@ bool vm_map(proc_info_p proc, const vm_map_params_t* params);
 bool vm_unmap(proc_info_p proc, virt_addr_t base, size_t length);
 bool vm_clone(proc_info_p dst, proc_info_p src);
 bool vm_range_overlaps(proc_info_p proc, virt_addr_t base, size_t length);
+bool vm_map_backing_pages(proc_info_p proc, virt_addr_t base, size_t length, uint32_t flags,
+                         vm_backing_t* backing, size_t backing_offset);
 bool vm_map_physical(proc_info_p proc,
                      virt_addr_t base,
                      phys_addr_t phys,

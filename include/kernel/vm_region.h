@@ -59,6 +59,8 @@ typedef struct vm_region_t {
 
 // Immutable snapshots can be shared by fork; populated user pages stay private.
 // On success the backing owns the PMM allocation until its last reference.
+int vm_backing_resize_pages(vm_backing_t** slot, size_t length);
+phys_addr_t vm_backing_page(vm_backing_t* backing, size_t index);
 vm_backing_t* vm_backing_take_pages(phys_addr_t phys, size_t pages);
 vm_backing_t* vm_backing_create(const void* bytes, size_t length);
 struct file;

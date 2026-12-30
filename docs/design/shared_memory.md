@@ -15,7 +15,18 @@ Mappings survive `close` and `fork`. Removing a name with `shm_unlink` lets a
 client immediately create a new object at that name. The old pages remain live
 through open descriptors and mappings. Exec and process exit release mappings.
 
-The kernel allocates contiguous, zero-filled frames at resize time. Changing
+Each POSIX object owns a vector of individually allocated physical frames.
+A mapping installs those frames at consecutive virtual addresses and retains
+the vector plus its page-aligned byte offset. A fork installs the same slice
+with the original permissions. Every shared view is non-executable. Exact-view
+unmap detaches its PTEs before dropping the reference. The last owner frees
+each frame once.
+
+An unmapped resize reuses the common prefix of frames. It prepares replacement
+metadata and allocates and zeroes any extra frames before transferring ownership.
+If allocation fails, the old size and contents survive. The kernel clears the
+tail of the last retained page on a partial-page boundary, including bytes
+written through mapping padding. Shrinking to zero releases the vector. Changing
 the size while any mapping exists returns `EBUSY`. Allocate a second object
 to resize a live window, hand its descriptor to the compositor and retire
 the old mapping after the compositor acknowledges the switch. Unmap a whole
@@ -23,8 +34,21 @@ view with its original address and length. The SDK accepts readable or
 read/write data mappings. System V segments supply the process-shared futex
 keys used by pthread synchronization.
 
-The guest regression uses two processes, a nonzero mapping offset and a socket
-transfer after unlink. Build with `make build ipc-check-payload` and run
+The host VM suite forces alternating occupied and free frames, injects allocation
+and page-table failures, and checks read-only and writable subviews across fork.
+Two 1920 × 1080 buffers at four bytes per pixel occupy 4,050 frames of 4 KiB.
+The guest sends replacement surfaces with `SCM_RIGHTS` after unlink, checks both
+ends of every page and samples free pages after process teardown. It also checks
+that exec releases the old image's mapping. The guest alternates 16-page runs
+with one-page allocations, frees the runs and keeps the intervening allocations
+live while replacing surfaces. In a QEMU run, the two buffers and mapping overhead
+used 4,064 additional pages at the sampled peak. The slowest measured allocation
+in the first cycle took 8 ms. After warm-up, three cycles each returned to
+519,085 free pages. The guest checks for a loss of free pages between cycles.
+Other boot jobs can return pages to the global counter. The fragmented host
+fixture requires exact allocation/free equality. Timing depends on guest load.
+
+Run `make test-vm-region`. Build with `make build ipc-check-payload` and run
 `python3 scripts/qemu_iso_validation.py --ipc`.
 
 ## System V segments

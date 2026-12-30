@@ -532,7 +532,11 @@ struct window *compositor_window_at(struct compositor *comp, int x, int y) {
 ```
 
 #### 9. Shared Memory (#401)
-**Purpose:** Zero-copy window buffer sharing between clients and compositor
+Clients pass a POSIX shared-memory descriptor to the compositor. Each process
+sees a contiguous pixel array, even when the backing frames are scattered.
+A 1920 × 1080 ARGB surface uses 2,025 pages. To resize a mapped surface,
+allocate a replacement and retire the old one after acknowledgement.
+[Shared memory and lifetime](../design/shared_memory.md)
 
 **POSIX Shared Memory API:**
 ```c

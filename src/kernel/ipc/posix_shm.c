@@ -18,7 +18,6 @@ struct shm_object {
   mode_t mode;
   unsigned opens;
   size_t size;
-  phys_addr_t phys;
   vm_backing_t* backing;
 };
 
@@ -33,27 +32,9 @@ static void release_unused(struct shm_object* obj) {
 }
 
 static int resize_locked(struct shm_object* obj, uint64_t size) {
-  if(size == obj->size) { return 0; }
-  if(size > SIZE_MAX - (PAGE_SIZE - 1)) { return -EFBIG; }
-  if(vm_backing_is_mapped(obj->backing)) { return -EBUSY; }
-  size_t pages = (size + PAGE_SIZE - 1) / PAGE_SIZE;
-  phys_addr_t phys = 0;
-  vm_backing_t* backing = NULL;
-  if(pages) {
-    phys = pmm_alloc_pages(pages);
-    if(!phys) { return -ENOMEM; }
-    backing = vm_backing_take_pages(phys, pages);
-    if(!backing) { pmm_free_pages(phys, pages); return -ENOMEM; }
-    void* dest = (void*)physical_to_virtual(phys);
-    size_t keep = size < obj->size ? size : obj->size;
-    if(keep) { memcpy(dest, (void*)physical_to_virtual(obj->phys), keep); }
-    memset((char*)dest + keep, 0, pages * PAGE_SIZE - keep);
-  }
-  vm_backing_unref(obj->backing);
-  obj->phys = phys;
-  obj->size = size;
-  obj->backing = backing;
-  return 0;
+  int rc = vm_backing_resize_pages(&obj->backing, size);
+  if(!rc) { obj->size = size; }
+  return rc;
 }
 
 static int shm_truncate(file_t* file, uint64_t size) {
@@ -71,9 +52,9 @@ static int shm_map(file_t* file, const file_mmap_request_t* req, file_mmap_resul
   int rc = -EINVAL;
   size_t rounded = (obj->size + PAGE_SIZE - 1) & ~(size_t)(PAGE_SIZE - 1);
   size_t offset = req->offset;
-  if(offset < obj->size && req->length <= rounded - offset) {
-    *result = (file_mmap_result_t){.phys_addr=obj->phys + offset, .length=req->length,
-      .writable=(file->mode & FILE_MODE_WRITE) != 0, .share_on_fork=true, .backing=obj->backing};
+  if(!(offset % PAGE_SIZE) && offset < obj->size && req->length <= rounded - offset) {
+    *result = (file_mmap_result_t){.kind=FILE_MMAP_SHARED_PAGES, .backing_offset=offset, .length=req->length,
+      .writable=(file->mode & FILE_MODE_WRITE) != 0, .backing=obj->backing};
     vm_backing_ref(result->backing);
     rc = 0;
   }

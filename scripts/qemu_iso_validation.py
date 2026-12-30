@@ -226,7 +226,11 @@ def main():
                         print('PASS static ELF startup, archive hooks, termination order and exit status')
                     if args.ipc:
                         assert '\nIPC_OK\n' in text, f'guest IPC check failed; see {serial}'
-                        print('PASS shared memory, Unix streams and datagrams, credentials and descriptor passing')
+                        for marker in ('SHM_SURFACES ', 'SHM_RETIRED '):
+                            sample = next((line for line in text.splitlines() if line.startswith(marker)), None)
+                            assert sample, f'missing {marker.strip()} measurements; see {serial}'
+                            print(sample)
+                        print('PASS shared surfaces, Unix streams and datagrams, credentials and descriptor passing')
                     if args.unicode:
                         months = 'janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro'.split()
                         assert any(f'\nREGIONAL_MES={m}\n' in text for m in months), f'guest date format failed; see {serial}'

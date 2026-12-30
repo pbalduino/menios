@@ -2,6 +2,8 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
+#include <time.h>
+#include "guest_free_pages.h"
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -9,7 +11,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define CHECK(expr) do { if(!(expr)) { printf("IPC_FAIL line %d errno %d\n", __LINE__, errno); return 1; } } while(0)
+#define CHECK(expr) do { if(!(expr)) { printf("IPC_FAIL line %d errno %d\n", __LINE__, errno); fflush(stdout); return 1; } } while(0)
 #define ADDR(x) ((const struct sockaddr*)&(x))
 
 static int named_memory(void) {
@@ -38,6 +40,26 @@ static int named_memory(void) {
   CHECK(*shared == 23 && shm_open("/ipc-named", O_RDONLY, 0) < 0 && errno == ENOENT);
   CHECK(munmap((void*)shared, 4096) == 0);
   return 0;
+}
+
+static int resize_and_permissions(void) {
+  int fd = shm_open("/ipc-resize", O_CREAT | O_EXCL | O_RDWR, 0600);
+  CHECK(fd >= 0 && shm_unlink("/ipc-resize") == 0 && ftruncate(fd, 4097) == 0);
+  unsigned char* data = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  CHECK(data != MAP_FAILED);
+  data[4095] = 7;
+  data[4096] = 11;
+  data[4097] = 23; // Padding written by the old mapping.
+  CHECK(munmap(data, 8192) == 0 && ftruncate(fd, 8193) == 0);
+  volatile unsigned char* ro = mmap(NULL, 12288, PROT_READ, MAP_SHARED, fd, 0);
+  CHECK(ro != MAP_FAILED && ro[4095] == 7 && ro[4096] == 11 && !ro[4097] && !ro[12287]);
+  CHECK(mmap(NULL, 4096, PROT_READ | PROT_EXEC, MAP_SHARED, fd, 0) == MAP_FAILED && errno == EACCES);
+  CHECK(mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, 12288) == MAP_FAILED && errno == EINVAL);
+  CHECK(munmap((void*)ro, 12288) == 0 && ftruncate(fd, 4096) == 0 && ftruncate(fd, 8192) == 0);
+  data = mmap(NULL, 8192, PROT_READ, MAP_SHARED, fd, 0);
+  CHECK(data != MAP_FAILED && data[4095] == 7 && !data[4096]);
+  CHECK(munmap(data, 8192) == 0 && ftruncate(fd, 0) == 0);
+  return close(fd);
 }
 
 static int datagrams(void) {
@@ -77,6 +99,89 @@ static int send_buffer(int fd, int buffer) {
   return sendmsg(fd, &msg, 0);
 }
 
+#define SURFACE_BYTES (1920 * 1080 * 4)
+#define SURFACE_ROUNDS 4
+
+static int receive_surfaces(int peer) {
+  unsigned char* previous = NULL;
+  for(int round = 0; round < SURFACE_ROUNDS; ++round) {
+    union { struct cmsghdr align; char data[CMSG_SPACE(sizeof(int)) + CMSG_SPACE(sizeof(struct ucred))]; } control;
+    char label[6];
+    struct iovec iov = {label, sizeof(label)};
+    struct msghdr msg = {.msg_iov=&iov, .msg_iovlen=1, .msg_control=control.data, .msg_controllen=sizeof(control)};
+    CHECK(recvmsg(peer, &msg, MSG_CMSG_CLOEXEC) == sizeof(label) && !msg.msg_flags);
+    int fd = -1;
+    for(struct cmsghdr* c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
+      if(c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS) { memcpy(&fd, CMSG_DATA(c), sizeof(fd)); }
+    }
+    CHECK(fd >= 0);
+    unsigned char* pixels = mmap(NULL, SURFACE_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    CHECK(pixels != MAP_FAILED);
+    for(size_t i = 0; i < SURFACE_BYTES; i += 4096) {
+      CHECK(pixels[i] == (unsigned char)(round + i / 4096));
+      pixels[i + 4095] = (unsigned char)(i / 4096 + 17);
+    }
+    if(previous) { CHECK(munmap(previous, SURFACE_BYTES) == 0); }
+    previous = pixels;
+    CHECK(write(peer, "R", 1) == 1);
+  }
+  return munmap(previous, SURFACE_BYTES);
+}
+
+// Release 16-page runs while keeping the interleaved allocations alive. The
+// host regression independently checks exact physical frame identities.
+static int fragment_for_surfaces(void) {
+  int holes = shm_open("/ipc-holes", O_CREAT | O_EXCL | O_RDWR, 0600);
+  int pins = shm_open("/ipc-pins", O_CREAT | O_EXCL | O_RDWR, 0600);
+  if(holes < 0 || pins < 0 || shm_unlink("/ipc-holes") || shm_unlink("/ipc-pins")) { return -1; }
+  for(size_t run = 1; run <= (2 * SURFACE_BYTES / 4096 + 15) / 16; ++run) {
+    if(ftruncate(holes, run * 16 * 4096) || ftruncate(pins, run * 4096)) { return -1; }
+  }
+  close(holes);
+  return pins;
+}
+
+static int replace_surfaces(int peer) {
+  unsigned char* previous = NULL;
+  int pins = fragment_for_surfaces();
+  CHECK(pins >= 0);
+  long before = free_pages(), minimum = before, max_ms = 0;
+  for(int round = 0; round < SURFACE_ROUNDS; ++round) {
+    int fd = shm_open("/ipc-surface", O_CREAT | O_EXCL | O_RDWR, 0600);
+    CHECK(fd >= 0 && shm_unlink("/ipc-surface") == 0);
+    struct timespec start, finish;
+    CHECK(clock_gettime(CLOCK_MONOTONIC, &start) == 0 && ftruncate(fd, SURFACE_BYTES) == 0);
+    CHECK(clock_gettime(CLOCK_MONOTONIC, &finish) == 0);
+    long ms = (finish.tv_sec - start.tv_sec) * 1000 + (finish.tv_nsec - start.tv_nsec) / 1000000;
+    if(ms > max_ms) { max_ms = ms; }
+    unsigned char* pixels = mmap(NULL, SURFACE_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    CHECK(pixels != MAP_FAILED);
+    for(size_t i = 0; i < SURFACE_BYTES; i += 4096) {
+      CHECK(!pixels[i] && !pixels[i + 4095]);
+      pixels[i] = (unsigned char)(round + i / 4096);
+    }
+    CHECK(send_buffer(peer, fd) == 6);
+    close(fd);
+    char reply;
+    CHECK(read(peer, &reply, 1) == 1 && reply == 'R');
+    for(size_t i = 0; i < SURFACE_BYTES; i += 4096) {
+      CHECK(pixels[i + 4095] == (unsigned char)(i / 4096 + 17));
+    }
+    long sample = free_pages();
+    CHECK(sample >= 0);
+    if(sample < minimum) { minimum = sample; }
+    if(previous) { CHECK(munmap(previous, SURFACE_BYTES) == 0); }
+    previous = pixels;
+  }
+  CHECK(munmap(previous, SURFACE_BYTES) == 0);
+  close(pins);
+  printf("SHM_SURFACES frames-per-surface=%d peak-pages=%ld max-allocation-ms=%ld\n",
+         SURFACE_BYTES / 4096, before - minimum, max_ms);
+  fflush(stdout);
+  return 0;
+}
+
 static int server(int listener, int parent, volatile int* inherited) {
   int peer = accept(listener, NULL, NULL);
   CHECK(peer >= 0);
@@ -104,11 +209,12 @@ static int server(int listener, int parent, volatile int* inherited) {
   CHECK(*inherited == 45);
   *inherited = 47;
   CHECK(write(peer, "!", 1) == 1);
+  CHECK(receive_surfaces(peer) == 0);
   close(peer);
   return 0; // Exit releases both mappings.
 }
 
-int main(void) {
+static int ipc_workload(void) {
   CHECK(named_memory() == 0);
   CHECK(datagrams() == 0);
   int fd = shm_open("/ipc-test", O_CREAT | O_EXCL | O_RDWR, 0600);
@@ -172,11 +278,55 @@ int main(void) {
   CHECK(poll(&p, 1, 5000) == 1 && (p.revents & POLLIN));
   char reply;
   CHECK(read(peer, &reply, 1) == 1 && reply == '!' && *pixels == 47);
+  CHECK(replace_surfaces(peer) == 0);
   CHECK(read(peer, &reply, 1) == 0);
   int status = 0;
   CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
   CHECK(munmap((void*)pixels, 4096) == 0);
   close(peer);
+  return 0;
+}
+
+static int exec_release(void) {
+  int fd = shm_open("/ipc-exec", O_CREAT | O_EXCL | O_RDWR, 0600);
+  CHECK(fd >= 0 && shm_unlink("/ipc-exec") == 0 && ftruncate(fd, 8192) == 0);
+  pid_t child = fork();
+  CHECK(child >= 0);
+  if(!child) {
+    if(mmap(NULL, 8192, PROT_READ, MAP_SHARED, fd, 0) == MAP_FAILED) { _exit(2); }
+    if(dup2(fd, 12) < 0 || fcntl(12, F_SETFD, 0) < 0) { _exit(3); }
+    char* args[] = {"/bin/ipc_check", "after-exec", NULL};
+    execv(args[0], args);
+    _exit(4);
+  }
+  int status;
+  CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+  struct stat st;
+  CHECK(fstat(fd, &st) == 0 && st.st_size == 4096);
+  return close(fd);
+}
+
+int main(int argc, char** argv) {
+  if(argc == 2 && !strcmp(argv[1], "after-exec")) { return ftruncate(12, 4096) != 0; }
+  CHECK(exec_release() == 0 && resize_and_permissions() == 0);
+  long baseline = -1, previous = -1, after = free_pages();
+  printf("SHM_START free-pages=%ld\n", after);
+  fflush(stdout);
+  for(int round = 0; round < 4; ++round) {
+    pid_t child = fork();
+    CHECK(child >= 0);
+    if(!child) { _exit(ipc_workload()); }
+    int status;
+    CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+    after = free_pages();
+    printf("SHM_CYCLE round=%d free-pages=%ld\n", round, after);
+    fflush(stdout);
+    if(!round) { baseline = after; }
+    // This is a system-wide counter. Boot jobs can finish during a cycle.
+    CHECK(after > 0 && after >= previous);
+    previous = after;
+  }
+  printf("SHM_RETIRED free-before=%ld free-after=%ld\n", baseline, after);
   puts("IPC_OK");
   return 0;
 }

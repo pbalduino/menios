@@ -464,6 +464,7 @@ digraph Issues {
     issue485 [label="#485  open\nValidate optional Pixman SSSE3\nacceleration", fillcolor="#fff0c5"];
     issue486 [label="#486  open\nExpose getpagesize and mprotect for\nPixman guarded-memory tests", fillcolor="#fff0c5"];
     issue487 [label="#487  closed\nRun static ELF constructors\nand destructors in userspace", fillcolor="#d7eddf"];
+    issue488 [label="#488  closed\nBack POSIX shared memory with\nnoncontiguous frames", fillcolor="#d7eddf"];
 
     issue6 -> issue99;
     issue12 -> issue101;
@@ -903,6 +904,14 @@ digraph Issues {
     issue396 -> issue409;
     issue396 -> issue410;
     issue397 -> issue396 [label="Pixman"];
+    issue401 -> issue488;
+    issue105 -> issue488 [label="descriptor transfer test"];
+    issue57 -> issue488;
+    issue89 -> issue488;
+    issue104 -> issue488;
+    issue488 -> issue405 [label="large shared surfaces"];
+    issue488 -> issue409 [label="large shared surfaces"];
+    issue488 -> issue410 [label="large shared surfaces"];
     issue487 -> issue481 [label="upstream constructors"];
     issue481 -> issue484;
     issue484 -> issue396 [label="pixel validation"];

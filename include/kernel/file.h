@@ -24,7 +24,8 @@ typedef struct file_mmap_result_t {
   phys_addr_t phys_addr;
   size_t      length;
   bool        writable;
-  bool        share_on_fork;
+  enum { FILE_MMAP_PHYSICAL, FILE_MMAP_SHARED_PAGES } kind;
+  size_t      backing_offset;
   struct vm_backing* backing; // Retained on success, NULL for permanent device memory.
 } file_mmap_result_t;
 

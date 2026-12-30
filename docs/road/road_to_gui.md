@@ -248,7 +248,7 @@ int main() {
 #### Issues
 - **#401 Shared memory** (implemented)
   - POSIX shared memory (shm_open, mmap)
-  - Shared framebuffers for windows
+  - Window buffers use individually allocated pages (#488). Two processes can replace Full HD surfaces through descriptor passing. Composition and damage tracking (#405) still need validation in the compositor.
   - Synchronization primitives
 
 - **#105 Unix domain sockets** (implemented, also tracked by #402)

@@ -16,6 +16,7 @@
 #include <signal.h>
 #include <time.h>
 #include <kernel/vm_layout.h>
+#include "guest_free_pages.h"
 
 #define PAGE 4096
 static volatile unsigned char bss[4 * PAGE];
@@ -62,6 +63,18 @@ static int fault_case(unsigned char* p, int kind) {
   int status = 0;
   return pid > 0 && waitpid(pid, &status, 0) == pid && WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV;
 }
+static int shared_surface_permissions(void) {
+  int fd = shm_open("/vm-surface-permissions", O_CREAT | O_EXCL | O_RDWR, 0600);
+  if(fd < 0 || shm_unlink("/vm-surface-permissions") || ftruncate(fd, 2 * PAGE)) { return 0; }
+  unsigned char* rw = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, PAGE);
+  unsigned char* ro = mmap(NULL, PAGE, PROT_READ, MAP_SHARED, fd, PAGE);
+  close(fd);
+  if(rw == MAP_FAILED || ro == MAP_FAILED) { return 0; }
+  rw[0] = 0xc3; // x86 ret, so the execution test distinguishes NX from an invalid opcode.
+  int ok = ro[0] == rw[0] && fault_case(ro, 0) && fault_case(rw, 2);
+  return !munmap(ro, PAGE) && !munmap(rw, PAGE) && ok;
+}
+
 static void file_case(const char* path) {
   for(size_t i = 0; i < sizeof(file_data); i++) {
     file_data[i] = (unsigned char)(i * 7 + 3);
@@ -100,23 +113,6 @@ __attribute__((noinline)) static int consume_stack(unsigned depth) {
   if(depth == 0) { return frame[0]; }
   int result = consume_stack(depth - 1);
   return result + frame[0];
-}
-
-static long free_pages(void) {
-  char buffer[256];
-  int fd = open("/proc/meminfo", O_RDONLY);
-  if(fd < 0) { return -1; }
-  ssize_t size = read(fd, buffer, sizeof(buffer) - 1);
-  close(fd);
-  if(size <= 0) { return -1; }
-  buffer[size] = 0;
-  const char prefix[] = "free_pages: ";
-  const char* field = strstr(buffer, prefix);
-  if(!field) { return -1; }
-  const char* value = field + sizeof(prefix) - 1;
-  char* end;
-  long pages = strtol(value, &end, 10);
-  return end != value && *end == '\n' ? pages : -1;
 }
 
 #define WORKER_BYTES (16 * 1024 * 1024)
@@ -662,6 +658,7 @@ int main(int argc, char** argv) {
   check(framebuffer_map_cycle(), "framebuffer-map-lifetime");
   check(user_cpu_check(online), "user-cpu-migration");
   check(shared_remap_check(), "user-shared-remap");
+  check(shared_surface_permissions(), "shared-surface-permissions");
   check(extended_clocks(), "extended-clocks");
   check(orphan_reaping(), "init-reaps-orphans");
   static const char readonly[] = "meniOS";

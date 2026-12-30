@@ -340,6 +340,12 @@ bool vm_map_physical(proc_info_p proc,
   return true;
 }
 
+bool vm_map_backing_pages(proc_info_p proc, virt_addr_t base, size_t length, uint32_t flags,
+                          vm_backing_t* backing, size_t backing_offset) {
+  (void)backing_offset;
+  return vm_map_physical(proc, base, 0, length, flags, backing);
+}
+
 bool proc_user_touch_range(proc_info_p proc,
                            virt_addr_t addr,
                            size_t length,

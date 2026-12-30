@@ -7,6 +7,7 @@ digraph Issues {
     issue401 [label="#401  closed\nPOSIX shared memory", fillcolor="#d7eddf"];
     issue481 [label="#481  open\nConfigure the static Pixman SDK build\nand upstream initialization", fillcolor="#fff0c5"];
     issue487 [label="#487  closed\nRun static ELF constructors\nand destructors in userspace", fillcolor="#d7eddf"];
+    issue488 [label="#488  closed\nBack POSIX shared memory with\nnoncontiguous frames", fillcolor="#d7eddf"];
     issue71 [label="#71  closed\nTrack BSD socket API and libc\nintegration", fillcolor="#d7eddf"];
     issue96 [label="#96  closed\nImplement file descriptor\nmanagement and pipes", fillcolor="#d7eddf"];
     issue109 [label="#109  closed\nImplement pthread API and POSIX\nthreading support", fillcolor="#d7eddf"];
@@ -72,6 +73,8 @@ digraph Issues {
     issue193 -> issue317;
     issue193 -> issue337;
     issue193 -> issue338;
+    issue401 -> issue488;
+    issue105 -> issue488 [label="descriptor transfer test"];
     issue487 -> issue481 [label="upstream constructors"];
     issue71 -> issue105;
     issue193 -> issue401;

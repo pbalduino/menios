@@ -14,6 +14,7 @@
 struct vm_backing {
   size_t refs;
   size_t length;
+  enum { VM_BYTES, VM_CONTIGUOUS, VM_PAGE_VECTOR } kind;
   phys_addr_t owned_phys;
   size_t owned_pages;
   uint8_t bytes[];
@@ -22,8 +23,66 @@ struct vm_backing {
 vm_backing_t* vm_backing_take_pages(phys_addr_t phys, size_t pages) {
   if(!phys || !pages) { return NULL; }
   vm_backing_t* backing = kmalloc(sizeof(*backing));
-  if(backing) { *backing = (vm_backing_t){.refs=1, .owned_phys=phys, .owned_pages=pages}; }
+  if(backing) { *backing = (vm_backing_t){.refs=1, .kind=VM_CONTIGUOUS, .owned_phys=phys, .owned_pages=pages}; }
   return backing;
+}
+
+// Page-vector metadata is stored immediately after the aligned backing header.
+static phys_addr_t* page_vector(vm_backing_t* backing) {
+  return (phys_addr_t*)(backing + 1);
+}
+
+phys_addr_t vm_backing_page(vm_backing_t* backing, size_t index) {
+  if(!backing || backing->kind != VM_PAGE_VECTOR || index >= backing->owned_pages) { return 0; }
+  return page_vector(backing)[index];
+}
+
+// The namespace lock serializes resize with acquisition of the first view reference.
+int vm_backing_resize_pages(vm_backing_t** slot, size_t length) {
+  vm_backing_t* old = *slot;
+  if(old && old->kind != VM_PAGE_VECTOR) { return -EINVAL; }
+  size_t old_length = old ? old->length : 0;
+  if(length == old_length) { return 0; }
+  if(vm_backing_is_mapped(old)) { return -EBUSY; }
+  if(length > SIZE_MAX - (PAGE_SIZE - 1)) { return -EFBIG; }
+  size_t pages = (length + PAGE_SIZE - 1) / PAGE_SIZE;
+  if(pages > (SIZE_MAX - sizeof(vm_backing_t)) / sizeof(phys_addr_t)) { return -EFBIG; }
+
+  vm_backing_t* next = NULL;
+  if(pages) {
+    next = kmalloc(sizeof(*next) + pages * sizeof(phys_addr_t));
+    if(!next) { return -ENOMEM; }
+    *next = (vm_backing_t){.refs=1, .length=length, .kind=VM_PAGE_VECTOR};
+    size_t keep = old ? old->owned_pages : 0;
+    if(keep > pages) { keep = pages; }
+    phys_addr_t* frames = page_vector(next);
+    // Keep the old owner intact until every additional page is ready.
+    for(size_t i = keep; i < pages; ++i) {
+      frames[i] = pmm_alloc_pages(1);
+      if(!frames[i]) {
+        while(i > keep) { pmm_free_pages(frames[--i], 1); }
+        kfree(next);
+        return -ENOMEM;
+      }
+      memset((void*)physical_to_virtual(frames[i]), 0, PAGE_SIZE);
+    }
+    if(keep) {
+      memcpy(frames, page_vector(old), keep * sizeof(*frames));
+      size_t common = length < old_length ? length : old_length;
+      size_t tail = common % PAGE_SIZE;
+      if(tail) {
+        uint8_t* last = (uint8_t*)physical_to_virtual(frames[keep - 1]);
+        memset(last + tail, 0, PAGE_SIZE - tail);
+      }
+      // Move the retained prefix to the new owner; release only the old suffix.
+      for(size_t i = keep; i < old->owned_pages; ++i) { pmm_free_pages(page_vector(old)[i], 1); }
+      old->owned_pages = 0;
+    }
+    next->owned_pages = pages;
+  }
+  *slot = next;
+  vm_backing_unref(old);
+  return 0;
 }
 
 vm_backing_t* vm_backing_create(const void* bytes, size_t length) {
@@ -90,14 +149,17 @@ void vm_backing_ref(vm_backing_t* backing) {
 
 void vm_backing_unref(vm_backing_t* backing) {
   if(backing != NULL && __atomic_fetch_sub(&backing->refs, 1, __ATOMIC_ACQ_REL) == 1) {
-    if(backing->owned_pages) { pmm_free_pages(backing->owned_phys, backing->owned_pages); }
+    if(backing->kind == VM_CONTIGUOUS) { pmm_free_pages(backing->owned_phys, backing->owned_pages); }
+    if(backing->kind == VM_PAGE_VECTOR) {
+      for(size_t i = 0; i < backing->owned_pages; ++i) { pmm_free_pages(page_vector(backing)[i], 1); }
+    }
     kfree(backing);
   }
 }
 
 bool vm_region_set_backing(vm_region_t* region, vm_backing_t* backing,
                           virt_addr_t start, size_t offset, size_t length) {
-  if(region == NULL || backing == NULL || region->backing != NULL ||
+  if(region == NULL || backing == NULL || backing->kind != VM_BYTES || region->backing != NULL ||
      start < region->base || start - region->base > region->length ||
      length > region->length - (start - region->base) ||
      offset > backing->length || length > backing->length - offset ||

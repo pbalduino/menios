@@ -1,5 +1,6 @@
 #include <unity.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <errno.h>
 #include <string.h>
 #include <kernel/vm.h>
@@ -8,7 +9,8 @@
 #include <kernel/mman.h>
 #include "../src/kernel/user/elf_loader.c"
 
-#define MAX_FRAMES 32
+#define HD_PAGES 2025
+#define MAX_FRAMES (4 * HD_PAGES)
 #define MAX_MAPS 64
 #define BASE (VM_MMAP_BASE + PAGE_SIZE)
 static proc_info_t parent, child;
@@ -17,20 +19,26 @@ static unsigned char frames[MAX_FRAMES][PAGE_SIZE];
 static bool used[MAX_FRAMES];
 static struct mapping { phys_addr_t root, phys; virt_addr_t addr; bool write, user, exec; } maps[MAX_MAPS];
 static unsigned heap_allocations, frame_allocations, frame_frees;
-static bool fail_alloc;
+static bool fail_alloc, fail_heap;
+static unsigned fail_frame_at;
 static virt_addr_t fail_map_at;
 static bool expect_private_device_copy;
 
-void* kmalloc(size_t size) { void* p = malloc(size); if(p) { heap_allocations++; } return p; }
+void* kmalloc(size_t size) { void* p = fail_heap ? NULL : malloc(size); if(p) { heap_allocations++; } return p; }
 void kfree(void* p) { if(p) { heap_allocations--; } free(p); }
 phys_addr_t pmm_alloc_pages(size_t count) {
-  TEST_ASSERT_EQUAL_size_t(1, count);
-  if(fail_alloc) { return 0; }
+  if(!count || fail_alloc || (fail_frame_at && frame_allocations == fail_frame_at)) { return 0; }
+  size_t run = 0;
   for(size_t i = 0; i < MAX_FRAMES; i++) {
-    if(!used[i]) {
-      used[i] = true; frame_allocations++;
-      memset(frames[i], 0xaa, PAGE_SIZE);
-      return (i + 1) * PAGE_SIZE;
+    run = used[i] ? 0 : run + 1;
+    if(run == count) {
+      size_t first = i + 1 - count;
+      for(size_t j = first; j <= i; ++j) {
+        used[j] = true;
+        memset(frames[j], 0xaa, PAGE_SIZE);
+      }
+      frame_allocations += count;
+      return (first + 1) * PAGE_SIZE;
     }
   }
   return 0;
@@ -110,7 +118,7 @@ void setUp(void) {
   parent.address_space_root = 0x100000; child.address_space_root = 0x200000;
   parent.user_mode = true; parent.mmap_base = 0x40000000; parent.mmap_limit = 0x80000000;
   fail_map_at = 0; expect_private_device_copy = false;
-  current = &parent; fail_alloc = false; heap_allocations = frame_allocations = frame_frees = 0;
+  current = &parent; fail_alloc = fail_heap = false; fail_frame_at = 0; heap_allocations = frame_allocations = frame_frees = 0;
 }
 static void clear(proc_info_p p) {
   while(p->vm_region_count) {
@@ -297,22 +305,103 @@ static void test_detaching_shared_mapping_preserves_other_attachment(void) {
   pmm_free_pages(frame, 1);
 }
 
-static void test_shared_frames_survive_fork_and_last_close(void) {
-  phys_addr_t phys = pmm_alloc_pages(1);
-  vm_backing_t* owner = vm_backing_take_pages(phys, 1);
-  uint32_t flags = VM_REGION_FLAG_USER | VM_REGION_FLAG_READ | VM_REGION_FLAG_SHARED_FRAMES;
-  TEST_ASSERT_TRUE(vm_map_physical(&parent, BASE, phys, PAGE_SIZE, flags, owner));
+static void fragment_memory(void) {
+  for(size_t i = 1; i < MAX_FRAMES; i += 2) { used[i] = true; }
+  TEST_ASSERT_EQUAL_UINT64(0, pmm_alloc_pages(2));
+}
+
+static void test_fragmented_views_rollback_fork_and_permissions(void) {
+  fragment_memory();
+  vm_backing_t* owner = NULL;
+  TEST_ASSERT_EQUAL_INT(0, vm_backing_resize_pages(&owner, 3 * PAGE_SIZE));
+  uint32_t ro = VM_REGION_FLAG_USER | VM_REGION_FLAG_READ;
+  size_t length = 3 * PAGE_SIZE;
+  virt_addr_t suffix = BASE + length;
+  fail_map_at = BASE + PAGE_SIZE;
+  TEST_ASSERT_FALSE(vm_map_backing_pages(&parent, BASE, length, ro, owner, 0));
+  TEST_ASSERT_NULL(find(parent.address_space_root, BASE));
+  TEST_ASSERT_EQUAL_UINT(0, parent.vm_region_count);
+  TEST_ASSERT_EQUAL_UINT(0, frame_frees);
+  fail_map_at = 0;
+  TEST_ASSERT_FALSE(vm_map_backing_pages(&parent, BASE, length, ro, owner, PAGE_SIZE));
+  TEST_ASSERT_FALSE(vm_map_backing_pages(&parent, BASE, length, ro, owner, SIZE_MAX - PAGE_SIZE + 1));
+  TEST_ASSERT_FALSE(vm_map_backing_pages(&parent, BASE, PAGE_SIZE, ro, owner, 1));
+  TEST_ASSERT_FALSE(vm_map_backing_pages(&parent, BASE, length, ro | VM_REGION_FLAG_EXEC, owner, 0));
+  TEST_ASSERT_TRUE(vm_map_backing_pages(&parent, BASE, length, ro | VM_REGION_FLAG_WRITE, owner, 0));
+  TEST_ASSERT_TRUE(vm_map_backing_pages(&parent, suffix, 2 * PAGE_SIZE, ro, owner, PAGE_SIZE));
+  TEST_ASSERT_EQUAL_INT(-EBUSY, vm_backing_resize_pages(&owner, 1));
   vm_backing_unref(owner);
   TEST_ASSERT_TRUE(vm_clone(&child, &parent));
-  struct mapping* inherited = find(child.address_space_root, BASE);
-  TEST_ASSERT_NOT_NULL(inherited);
-  TEST_ASSERT_EQUAL_UINT64(phys, inherited->phys);
-  TEST_ASSERT_FALSE(inherited->exec);
-  TEST_ASSERT_FALSE(inherited->write);
+  for(unsigned i = 0; i < 3; ++i) {
+    phys_addr_t frame = (1 + 2 * i) * PAGE_SIZE;
+    TEST_ASSERT_EQUAL_UINT64(frame, find(parent.address_space_root, BASE + i * PAGE_SIZE)->phys);
+    struct mapping* full = find(child.address_space_root, BASE + i * PAGE_SIZE);
+    TEST_ASSERT_NOT_NULL(full);
+    TEST_ASSERT_EQUAL_UINT64(frame, full->phys);
+    TEST_ASSERT_TRUE(full->write);
+    TEST_ASSERT_FALSE(full->exec);
+    if(i) {
+      struct mapping* sub = find(child.address_space_root, suffix + (i - 1) * PAGE_SIZE);
+      TEST_ASSERT_NOT_NULL(sub);
+      TEST_ASSERT_EQUAL_UINT64(frame, sub->phys);
+      TEST_ASSERT_FALSE(sub->exec);
+      TEST_ASSERT_FALSE(sub->write);
+    }
+  }
+  TEST_ASSERT_FALSE(vm_unmap(&parent, suffix, PAGE_SIZE));
   clear(&parent);
   TEST_ASSERT_EQUAL_UINT(0, frame_frees);
   clear(&child);
-  TEST_ASSERT_EQUAL_UINT(1, frame_frees);
+  TEST_ASSERT_EQUAL_UINT(3, frame_frees);
+}
+
+static void test_transactional_vector_resize_and_zero_padding(void) {
+  vm_backing_t* owner = NULL;
+  size_t original = PAGE_SIZE + 37;
+  TEST_ASSERT_EQUAL_INT(0, vm_backing_resize_pages(&owner, original));
+  uint8_t* first = (void*)physical_to_virtual(vm_backing_page(owner, 0));
+  uint8_t* last = (void*)physical_to_virtual(vm_backing_page(owner, 1));
+  for(size_t i = 0; i < PAGE_SIZE; ++i) {
+    TEST_ASSERT_EQUAL_UINT8(0, last[i]);
+    first[i] = 11;
+    last[i] = 22;
+  }
+  vm_backing_t* saved = owner;
+  fail_heap = true;
+  TEST_ASSERT_EQUAL_INT(-ENOMEM, vm_backing_resize_pages(&owner, 9 * PAGE_SIZE));
+  fail_heap = false;
+  fail_frame_at = frame_allocations + 3;
+  TEST_ASSERT_EQUAL_INT(-ENOMEM, vm_backing_resize_pages(&owner, 9 * PAGE_SIZE));
+  TEST_ASSERT_EQUAL_PTR(saved, owner);
+  TEST_ASSERT_EQUAL_UINT(3, frame_frees);
+  TEST_ASSERT_EQUAL_UINT64(0, vm_backing_page(owner, 2));
+  TEST_ASSERT_EQUAL_UINT8(22, last[37]);
+  fail_frame_at = 0;
+  TEST_ASSERT_EQUAL_INT(-EFBIG, vm_backing_resize_pages(&owner, SIZE_MAX));
+  TEST_ASSERT_EQUAL_INT(0, vm_backing_resize_pages(&owner, 3 * PAGE_SIZE));
+  TEST_ASSERT_EQUAL_UINT8(11, first[PAGE_SIZE - 1]);
+  TEST_ASSERT_EQUAL_UINT8(22, last[36]);
+  TEST_ASSERT_EQUAL_UINT8(0, last[37]);
+  TEST_ASSERT_EQUAL_INT(0, vm_backing_resize_pages(&owner, 13));
+  TEST_ASSERT_EQUAL_UINT8(11, first[12]);
+  TEST_ASSERT_EQUAL_UINT8(0, first[13]);
+  TEST_ASSERT_EQUAL_INT(0, vm_backing_resize_pages(&owner, 0));
+  TEST_ASSERT_NULL(owner);
+}
+
+static void test_fragmented_full_hd_double_buffers(void) {
+  fragment_memory();
+  vm_backing_t* displayed = NULL;
+  for(unsigned i = 0; i < 4; ++i) {
+    vm_backing_t* next = NULL;
+    TEST_ASSERT_EQUAL_INT(0, vm_backing_resize_pages(&next, HD_PAGES * PAGE_SIZE));
+    TEST_ASSERT_EQUAL_UINT(i ? 2 * HD_PAGES : HD_PAGES, frame_allocations - frame_frees);
+    vm_backing_unref(displayed);
+    displayed = next;
+  }
+  vm_backing_unref(displayed);
+  printf("SHM fragmented free frames before=%u peak-used=%u after=%u\n",
+         MAX_FRAMES / 2, 2 * HD_PAGES, MAX_FRAMES / 2 - frame_allocations + frame_frees);
 }
 
 static void test_device_mapping_lifetime(void) {
@@ -347,7 +436,9 @@ static void test_device_rollback_and_exit_only_detach_unowned_frames(void) {
 
 int main(void) {
   UNITY_BEGIN();
-  RUN_TEST(test_shared_frames_survive_fork_and_last_close);
+  RUN_TEST(test_fragmented_views_rollback_fork_and_permissions);
+  RUN_TEST(test_transactional_vector_resize_and_zero_padding);
+  RUN_TEST(test_fragmented_full_hd_double_buffers);
   RUN_TEST(test_device_mapping_lifetime);
   RUN_TEST(test_device_rollback_and_exit_only_detach_unowned_frames);
   RUN_TEST(test_reserve_sparse_clone_and_free_committed_pages_only);

@@ -365,6 +365,20 @@ bool pmm_enable_nx(void) {
   return true;
 }
 
+// A missing parent needs an entire path down to the leaf. Reserve the path
+// before publishing its first entry so a failed insertion leaves no empty tables.
+static bool reserve_page_tables(phys_addr_t* frames, unsigned count) {
+  for(unsigned i = 0; i < count; ++i) {
+    frames[i] = pmm_alloc_pages(1);
+    if(!frames[i]) {
+      while(i) { pmm_free_pages(frames[--i], 1); }
+      return false;
+    }
+    memset((void*)physical_to_virtual(frames[i]), 0, PAGE_SIZE);
+  }
+  return true;
+}
+
 static bool pmm_map_page_in_root_locked(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t paddr,
                                         bool writable, bool user, bool executable) {
   if((paddr & (PAGE_SIZE - 1)) != 0 || root_phys == 0) {
@@ -376,19 +390,12 @@ static bool pmm_map_page_in_root_locked(phys_addr_t root_phys, virt_addr_t vaddr
   uint16_t pml4_index = (vaddr >> 39) & 0x1ff;
   page_map_l4_entry_t* pml4_entry = &pml4->entries[pml4_index];
 
+  phys_addr_t tables[3] = {0};
   if(!pml4_entry->present) {
-    phys_addr_t new_pdpt_phys = pmm_alloc_pages(1);
-    if(new_pdpt_phys == 0) {
-      return false;
-    }
-    memset((void*)physical_to_virtual(new_pdpt_phys), 0, PAGE_SIZE);
+    if(!tables[2] && !reserve_page_tables(tables, 3)) { return false; }
     page_map_l4_entry_t next = {.present = 1, .writable = 1, .user = user,
-                             .page_directory_base = new_pdpt_phys >> 12};
+                             .page_directory_base = tables[2] >> 12};
     __atomic_store(pml4_entry, &next, __ATOMIC_RELEASE);
-  }
-
-  if(user) {
-    pml4_entry->user = 1;
   }
 
   page_directory_pointer_t* pdpt = (page_directory_pointer_t*)physical_to_virtual(pml4_entry->page_directory_base << 12);
@@ -396,18 +403,10 @@ static bool pmm_map_page_in_root_locked(phys_addr_t root_phys, virt_addr_t vaddr
   page_directory_pointer_entry_t* pdpt_entry = &pdpt->entries[pdpt_index];
 
   if(!pdpt_entry->present) {
-    phys_addr_t new_pd_phys = pmm_alloc_pages(1);
-    if(new_pd_phys == 0) {
-      return false;
-    }
-    memset((void*)physical_to_virtual(new_pd_phys), 0, PAGE_SIZE);
+    if(!tables[1] && !reserve_page_tables(tables, 2)) { return false; }
     page_directory_pointer_entry_t next = {.present = 1, .writable = 1, .user = user,
-                             .page_directory_base = new_pd_phys >> 12};
+                             .page_directory_base = tables[1] >> 12};
     __atomic_store(pdpt_entry, &next, __ATOMIC_RELEASE);
-  }
-
-  if(user) {
-    pdpt_entry->user = 1;
   }
 
   if(pdpt_entry->large_page) {
@@ -419,18 +418,10 @@ static bool pmm_map_page_in_root_locked(phys_addr_t root_phys, virt_addr_t vaddr
   page_directory_entry_t* pd_entry = &pd->entries[pd_index];
 
   if(!pd_entry->present) {
-    phys_addr_t new_pt_phys = pmm_alloc_pages(1);
-    if(new_pt_phys == 0) {
-      return false;
-    }
-    memset((void*)physical_to_virtual(new_pt_phys), 0, PAGE_SIZE);
+    if(!tables[0] && !reserve_page_tables(tables, 1)) { return false; }
     page_directory_entry_t next = {.present = 1, .writable = 1, .user = user,
-                             .page_table_base = new_pt_phys >> 12};
+                             .page_table_base = tables[0] >> 12};
     __atomic_store(pd_entry, &next, __ATOMIC_RELEASE);
-  }
-
-  if(user) {
-    pd_entry->user = 1;
   }
 
   if(pd_entry->large_page) {
@@ -441,6 +432,11 @@ static bool pmm_map_page_in_root_locked(phys_addr_t root_phys, virt_addr_t vaddr
   uint16_t pt_index = (vaddr >> 12) & 0x1ff;
   page_table_entry_t* pt_entry = &pt->entries[pt_index];
 
+  if(user) {
+    pml4_entry->user = 1;
+    pdpt_entry->user = 1;
+    pd_entry->user = 1;
+  }
   bool replacing = pt_entry->present;
   page_table_entry_t leaf = {.present = 1, .writable = writable, .user = user, .no_execute = !executable,
                              .frame = paddr >> 12};
