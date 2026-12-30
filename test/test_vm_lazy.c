@@ -619,6 +619,35 @@ static int executable_stat(file_t* file, struct stat* st) {
   st->st_mode |= 0100;
   return 0;
 }
+static void test_dynamic_header_validation(void) {
+  Elf64_Ehdr* h = make_image();
+  h->e_ident[6] = EV_CURRENT; h->e_ehsize = sizeof(*h);
+  h->e_entry = 32; h->e_type = ET_DYN; h->e_phnum = 2;
+  Elf64_Phdr* ph = (void*)(image + h->e_phoff);
+  ph[0] = (Elf64_Phdr){.p_type=PT_LOAD, .p_flags=PF_R|PF_X, .p_filesz=sizeof(image),
+                        .p_memsz=PAGE_SIZE, .p_align=PAGE_SIZE};
+  ph[1] = (Elf64_Phdr){.p_type=PT_INTERP, .p_offset=256, .p_filesz=sizeof(MENIOS_INTERP)};
+  memcpy(image + 256, MENIOS_INTERP, sizeof(MENIOS_INTERP));
+  elf_plan_t plan;
+  TEST_ASSERT_TRUE(elf_dynamic_plan(image, sizeof(image), PAGE_SIZE, true, &plan));
+  TEST_ASSERT_TRUE(plan.interp);
+  TEST_ASSERT_EQUAL_UINT(h->e_phoff, plan.phdr);
+  ph[1].p_filesz--;
+  TEST_ASSERT_FALSE(elf_dynamic_plan(image, sizeof(image), PAGE_SIZE, true, &plan));
+  ph[1].p_filesz++;
+  h->e_phnum = 3; ph[2] = ph[1];
+  TEST_ASSERT_FALSE(elf_dynamic_plan(image, sizeof(image), PAGE_SIZE, true, &plan));
+  ph[2] = ph[0];
+  TEST_ASSERT_FALSE(elf_dynamic_plan(image, sizeof(image), PAGE_SIZE, true, &plan));
+  h->e_phnum = 2; ph[0].p_align = 5;
+  TEST_ASSERT_FALSE(elf_dynamic_plan(image, sizeof(image), PAGE_SIZE, true, &plan));
+  ph[0].p_align = PAGE_SIZE; h->e_entry = PAGE_SIZE;
+  TEST_ASSERT_FALSE(elf_dynamic_plan(image, sizeof(image), PAGE_SIZE, true, &plan));
+  h->e_entry = 32; ph[0].p_memsz = UINT64_MAX;
+  TEST_ASSERT_FALSE(elf_dynamic_plan(image, sizeof(image), PAGE_SIZE, true, &plan));
+  TEST_ASSERT_FALSE(elf_dynamic_plan(image, 24, PAGE_SIZE, true, &plan));
+}
+
 static void test_image_descriptor_permissions(void) {
   file_ops_t ops = {.stat = snapshot_stat, .read_at = snapshot_read};
   file_t file = {.ops = &ops, .mode = FILE_MODE_READ};
@@ -711,6 +740,7 @@ static void test_partial_protect(void) {
 
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_dynamic_header_validation);
   RUN_TEST(test_image_descriptor_permissions);
   RUN_TEST(test_reserved_images);
   RUN_TEST(test_partial_protect);

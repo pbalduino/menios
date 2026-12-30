@@ -103,7 +103,7 @@ def edit(disk, guest, local=None, operation='write'):
             shutil.copyfile(local, work/'input')
             debug(f'rm "{guest}"')
             debug(f'write input "{guest}"')
-            if guest.startswith('/bin/'):
+            if guest.startswith('/bin/') or (guest.startswith(('/lib/', '/usr/lib/')) and os.access(local, os.X_OK)):
                 debug(f'set_inode_field "{guest}" mode 0100755')
         if operation == 'delete':
             debug(f'rm "{guest}"')

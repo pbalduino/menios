@@ -268,3 +268,21 @@ holes and all payloads. Allocation or validation failure removes the staged
 nodes. Fork preserves the image layout and copies private resident pages.
 Use mprotect within a single segment to reduce or restore its original access.
 Use munmap with the returned base and complete span to release the image.
+
+## Interpreter process entry
+
+Exec stages the program, interpreter and initial stack in a new address space.
+The target interpreter path is `/lib/ld-menios-x86-64.so.1`. An interpreted
+ET_EXEC uses its linked addresses. PIEs and the ET_DYN interpreter receive
+independent aligned spans in the mmap arena. Each image must include the
+program headers in a readable LOAD and the entry in file-backed executable
+bytes. The kernel rejects overlapping pages, W+X, an unexpected interpreter
+path and a recursive PT_INTERP. The static SDK keeps its register startup ABI.
+
+At interpreter entry RSP is 16-byte aligned. The stack holds argc, argv and
+a null pointer, envp and a null pointer, then auxiliary type/value pairs
+terminated by AT_NULL. AT_PHDR, AT_PHENT, AT_PHNUM and AT_ENTRY describe the
+main executable. AT_BASE gives interpreter load bias, AT_MENIOS_BIAS gives
+main load bias and AT_PAGESZ gives the page size. AT_SECURE is zero under the
+current single-user exec model. The ABI omits AT_RANDOM, AT_EXECFN and IDs.
+The interpreter receives control before application code.

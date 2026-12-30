@@ -21,6 +21,7 @@
 #include <kernel/tsc.h>
 #include <kernel/timer.h>
 #include <kernel/shm.h>
+#include <menios/elf64.h>
 #include <kernel/user/elf_loader.h>
 #include <kernel/syscall.h>
 #include <kernel/signal.h>
@@ -1557,7 +1558,7 @@ proc_info_p proc_fork(proc_info_p parent, const syscall_frame_t* frame, int* err
 
 static bool proc_setup_exec_stack(proc_info_p proc,
                                  syscall_frame_t* frame,
-                                 const proc_exec_args_t* args);
+                                 const proc_exec_args_t* args, const elf_startup_t* startup);
 
 // Finish sibling syscalls on their own kernel stacks before replacing the VM.
 static void proc_exec_stop_siblings(proc_info_p owner, proc_info_p caller, syscall_frame_t* frame) {
@@ -1659,6 +1660,8 @@ int proc_exec_image(proc_info_p proc,
   }
 
   memset(staging, 0, sizeof(*staging));
+  staging->mmap_base = VM_MMAP_BASE;
+  staging->mmap_limit = VM_MMAP_LIMIT;
   staging->regions.limit = owner->regions.limit;
   staging->pid = proc->pid;
   staging->address_space_root = new_root;
@@ -1711,19 +1714,15 @@ int proc_exec_image(proc_info_p proc,
   SCHED_TRACE("proc_exec_image: initial stack mapped (%zu pages)\n",
               stack_pages_mapped);
 
-  uint64_t entry = 0;
-  if(!elf64_load_image(staging, new_root, elf_copy, size, &entry)) {
-    serial_printf("proc_exec_image: elf64_load_image failed\n");
-    result = -ENOEXEC;
-    goto fail;
-  }
-  SCHED_TRACE("proc_exec_image: elf loaded entry=%lx\n", entry);
-
+  elf_startup_t startup = {0};
+  result = elf64_load_exec(staging, elf_copy, size, &startup);
+  if(result) { goto fail; }
+  uint64_t entry = startup.entry;
   syscall_frame_t prepared = {
     .rip = entry, .rsp = stack_top, .rbp = stack_top, .cs = USER_CODE_SEGMENT,
     .ss = USER_DATA_SEGMENT, .rflags = 0x202
   };
-  if(!proc_setup_exec_stack(staging, &prepared, args)) { result = -EFAULT; goto fail; }
+  if(!proc_setup_exec_stack(staging, &prepared, args, &startup)) { result = -EFAULT; goto fail; }
   if(!proc->cpu_state) {
     proc->cpu_state = kmalloc(sizeof(cpu_state_t));
     if(!proc->cpu_state) { result = -ENOMEM; goto fail; }
@@ -1856,12 +1855,40 @@ static bool proc_push_args(proc_info_p image, char* const* strings, size_t count
 }
 
 static bool proc_setup_exec_stack(proc_info_p image, syscall_frame_t* frame,
-                                  const proc_exec_args_t* args) {
-  if(!args) { return true; }
+                                  const proc_exec_args_t* args, const elf_startup_t* startup) {
+  proc_exec_args_t empty = {0};
+  if(!args) { args = &empty; }
   uintptr_t sp = frame->rsp;
   uintptr_t envp, argv;
   if(!proc_push_args(image, args->envp, args->envc, &sp, &envp) ||
      !proc_push_args(image, args->argv, args->argc, &sp, &argv)) { return false; }
+  if(startup->dynamic) {
+    const uintptr_t aux[] = {
+      AT_PHDR, startup->phdr, AT_PHENT, sizeof(Elf64_Phdr), AT_PHNUM, startup->phnum,
+      AT_PAGESZ, PAGE_SIZE, AT_ENTRY, startup->main_entry, AT_BASE, startup->interp_bias,
+      AT_MENIOS_BIAS, startup->main_bias, AT_SECURE, 0, AT_NULL, 0
+    };
+    // proc_push_args staged the strings and vectors above sp. Assemble the
+    // contiguous AMD64 entry block below them in the unpublished address space.
+    size_t words = 1 + args->argc + 1 + args->envc + 1;
+    size_t bytes = words * sizeof(uintptr_t) + sizeof(aux);
+    if(bytes > sp - image->user_stack_base_vaddr) { return false; }
+    uintptr_t* block = kmalloc(bytes);
+    if(!block) { return false; }
+    block[0] = args->argc;
+    bool ok = proc_user_copy_in(image, block + 1, argv, (args->argc + 1)*sizeof(uintptr_t)) &&
+              proc_user_copy_in(image, block + args->argc + 2, envp, (args->envc + 1)*sizeof(uintptr_t));
+    memcpy(block + words, aux, sizeof(aux));
+    sp = (sp - bytes) & ~(uintptr_t)15;
+    ok = ok && proc_user_copy_out(image, sp, block, bytes);
+    kfree(block);
+    if(!ok) { return false; }
+    frame->rsp = sp;
+    frame->rdi = args->argc;
+    frame->rsi = sp + sizeof(uintptr_t);
+    frame->rdx = sp + (args->argc + 2)*sizeof(uintptr_t);
+    return true;
+  }
   sp &= ~(uintptr_t)15;
   if(sp < image->user_stack_base_vaddr + sizeof(uintptr_t)) { return false; }
   sp -= sizeof(uintptr_t);

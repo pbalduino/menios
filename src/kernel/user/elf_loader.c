@@ -7,50 +7,11 @@
 #include <kernel/vm.h>
 #include <string.h>
 
-#define ELF_MAGIC0 0x7f
-#define ELF_MAGIC1 'E'
-#define ELF_MAGIC2 'L'
-#define ELF_MAGIC3 'F'
-#define ELFCLASS64 2
-#define ELFDATA2LSB 1
-#define EV_CURRENT 1
-#define ELFOSABI_SYSV 0
-#define ET_EXEC 2
-#define EM_X86_64 62
-
-#define PT_LOAD 1
-
-#define PF_X 0x1
-#define PF_W 0x2
-#define PF_R 0x4
-
-typedef struct {
-  unsigned char e_ident[16];
-  uint16_t e_type;
-  uint16_t e_machine;
-  uint32_t e_version;
-  uint64_t e_entry;
-  uint64_t e_phoff;
-  uint64_t e_shoff;
-  uint32_t e_flags;
-  uint16_t e_ehsize;
-  uint16_t e_phentsize;
-  uint16_t e_phnum;
-  uint16_t e_shentsize;
-  uint16_t e_shnum;
-  uint16_t e_shstrndx;
-} Elf64_Ehdr;
-
-typedef struct {
-  uint32_t p_type;
-  uint32_t p_flags;
-  uint64_t p_offset;
-  uint64_t p_vaddr;
-  uint64_t p_paddr;
-  uint64_t p_filesz;
-  uint64_t p_memsz;
-  uint64_t p_align;
-} Elf64_Phdr;
+#include <menios/elf64.h>
+#include <menios/elf_plan.h>
+#include <errno.h>
+#include <kernel/heap.h>
+#include <kernel/fs/vfs/vfs.h>
 
 static bool elf_validate(const Elf64_Ehdr* hdr, size_t size) {
   if(size < sizeof(Elf64_Ehdr)) {
@@ -71,7 +32,7 @@ static bool elf_validate(const Elf64_Ehdr* hdr, size_t size) {
     return false;
   }
 
-  if(hdr->e_type != ET_EXEC || hdr->e_machine != EM_X86_64 || hdr->e_version != EV_CURRENT) {
+  if((hdr->e_type != ET_EXEC && hdr->e_type != ET_DYN) || hdr->e_machine != EM_X86_64 || hdr->e_version != EV_CURRENT) {
     serial_printf("ELF: unsupported type/machine/version\n");
     return false;
   }
@@ -146,7 +107,7 @@ bool elf64_load_image(proc_info_p proc, phys_addr_t root_phys, const void* image
   }
   const uint8_t* image = image_ptr;
   const Elf64_Ehdr* hdr = (const Elf64_Ehdr*)image;
-  if(!elf_validate(hdr, size)) { return false; }
+  if(!elf_validate(hdr, size) || hdr->e_type != ET_EXEC) { return false; }
   vm_backing_t* backing = vm_backing_create(image, size);
   if(backing == NULL) { return false; }
   size_t processed = 0;
@@ -183,4 +144,51 @@ fail:
   }
   vm_backing_unref(backing);
   return false;
+}
+
+static int load_dynamic(proc_info_p proc, const void* bytes, size_t size, bool interpreter,
+                        elf_startup_t* info) {
+  const Elf64_Ehdr* h = bytes;
+  elf_plan_t plan;
+  if(!elf_dynamic_plan(bytes, size, PAGE_SIZE, true, &plan) || plan.interp == interpreter ||
+     (interpreter && h->e_type != ET_DYN)) { return -ENOEXEC; }
+  vm_backing_t* backing = vm_backing_create(bytes, size);
+  if(!backing) { return -ENOMEM; }
+  bool fixed = h->e_type == ET_EXEC;
+  long base = vm_image_map(proc, fixed ? plan.origin : 0, plan.span, plan.alignment,
+                           plan.segments, plan.count, backing, fixed);
+  vm_backing_unref(backing);
+  if(base < 0) { return base; }
+  uintptr_t bias = (uintptr_t)base - plan.origin;
+  info->entry = bias + plan.entry;
+  if(interpreter) { info->interp_bias = bias; }
+  else {
+    info->main_entry = info->entry;
+    info->main_bias = bias;
+    info->phnum = h->e_phnum;
+    info->phdr = bias + plan.phdr;
+  }
+  return 0;
+}
+
+int elf64_load_exec(proc_info_p proc, const void* bytes, size_t size, elf_startup_t* info) {
+  const Elf64_Ehdr* h = bytes;
+  if(!elf_validate(h, size)) { return -ENOEXEC; }
+  const Elf64_Phdr* ph = (const void*)((const char*)bytes + h->e_phoff);
+  bool dynamic = h->e_type == ET_DYN;
+  for(size_t i = 0; i < h->e_phnum; ++i) {
+    if(ph[i].p_type == PT_INTERP || ph[i].p_type == PT_DYNAMIC) { dynamic = true; }
+  }
+  *info = (elf_startup_t){.dynamic=dynamic};
+  if(!dynamic) {
+    return elf64_load_image(proc, proc->address_space_root, bytes, size, &info->entry) ? 0 : -ENOEXEC;
+  }
+  int rc = load_dynamic(proc, bytes, size, false, info);
+  if(rc) { return rc; }
+  void* interpreter = NULL;
+  size_t length = 0;
+  rc = vfs_read_interpreter(MENIOS_INTERP, MENIOS_IMAGE_MAX_FILE, &interpreter, &length);
+  if(!rc) { rc = load_dynamic(proc, interpreter, length, true, info); }
+  if(interpreter) { kfree(interpreter); }
+  return rc; // The exec staging root owns both images, including on failure.
 }

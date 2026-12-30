@@ -793,7 +793,7 @@ bool vfs_read_all(const char* path, void** out_buffer, size_t* out_size) {
 
 // Read through the offset-based driver hook: opening a buffered handle or
 // calling read_all can allocate the entire file before the caller sees its size.
-int vfs_read_all_bounded(const char* path, size_t limit, void** out_buffer, size_t* out_size) {
+static int read_bounded(const char* path, size_t limit, void** out_buffer, size_t* out_size, bool executable) {
   if(!path || !out_buffer || !out_size) { return -EINVAL; }
   *out_buffer = NULL;
   *out_size = 0;
@@ -808,6 +808,7 @@ int vfs_read_all_bounded(const char* path, size_t limit, void** out_buffer, size
   fs_path_info_t info;
   if(!driver->stat(fs_ctx, relative, &info) || info.is_directory ||
      (info.has_mode && !S_ISREG(info.mode))) { return -ENOENT; }
+  if(executable && info.has_mode && !(info.mode & 0111)) { return -EACCES; }
   if(info.size > limit) { return -EFBIG; }
   if(info.size == 0) { return 0; }
 
@@ -835,6 +836,15 @@ int vfs_read_all_bounded(const char* path, size_t limit, void** out_buffer, size
   *out_size = size;
   return 0;
 }
+
+int vfs_read_all_bounded(const char* path, size_t limit, void** out_buffer, size_t* out_size) {
+  return read_bounded(path, limit, out_buffer, out_size, false);
+}
+
+int vfs_read_interpreter(const char* path, size_t limit, void** data, size_t* size) {
+  return read_bounded(path, limit, data, size, true);
+}
+
 
 static int64_t vfs_file_read_impl(file_t* file, void* buffer, size_t length) {
   if(file == NULL || buffer == NULL || length == 0) {
