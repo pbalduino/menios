@@ -94,6 +94,39 @@ static int image_mappings(void) {
   return ok;
 }
 
+struct permission_change {
+  volatile unsigned char* page;
+  unsigned stage;
+};
+
+static void* read_after_revoke(void* arg) {
+  struct permission_change* change = arg;
+  unsigned char before = *change->page;
+  __atomic_store_n(&change->stage, 1, __ATOMIC_RELEASE);
+  while(__atomic_load_n(&change->stage, __ATOMIC_ACQUIRE) != 2) { asm volatile("pause"); }
+  return (void*)(uintptr_t)(before + *change->page);
+}
+
+static int sibling_protection(void) {
+  pid_t child = fork();
+  if(!child) {
+    struct permission_change change = {
+      .page = mmap(NULL, PAGE, PROT_READ|PROT_WRITE, MAP_ANON|MAP_PRIVATE, -1, 0)
+    };
+    if(change.page == MAP_FAILED) { _exit(1); }
+    *change.page = 7;
+    pthread_t reader;
+    if(pthread_create(&reader,NULL,read_after_revoke,&change)) { _exit(2); }
+    while(!__atomic_load_n(&change.stage,__ATOMIC_ACQUIRE)) { asm volatile("pause"); }
+    if(mprotect((void*)change.page,PAGE,PROT_NONE)) { _exit(3); }
+    __atomic_store_n(&change.stage,2,__ATOMIC_RELEASE);
+    pthread_join(reader,NULL);
+    _exit(4);
+  }
+  int status;
+  return child > 0 && waitpid(child,&status,0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV;
+}
+
 static int private_protections(void) {
   size_t page = getpagesize();
   if(page != PAGE) { return 0; }
@@ -762,6 +795,7 @@ int main(int argc, char** argv) {
   check(framebuffer_map_cycle(), "framebuffer-map-lifetime");
   check(user_cpu_check(online), "user-cpu-migration");
   check(image_mappings(), "elf-image-mappings");
+  check(sibling_protection(), "sibling-page-revocation");
   check(private_protections(), "private-page-protections");
   check(region_scale(), "dynamic-region-scale");
   check(shared_remap_check(), "user-shared-remap");

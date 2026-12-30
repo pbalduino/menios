@@ -89,6 +89,7 @@ def main():
     parser.add_argument('--timeout', type=float, default=90)
     parser.add_argument('--hardware', action='store_true', help='also validate lsh with supported and unclaimed PCI NICs')
     parser.add_argument('--jq', action='store_true', help='test packaged jq and upstream filter fixtures')
+    parser.add_argument('--pixman-fence', action='store_true', help='run upstream Pixman guarded-row and compositing regressions')
     parser.add_argument('--elf-hooks', action='store_true', help='verify dynamic process lifecycle and exit')
     parser.add_argument('--elf-reloc', action='store_true', help='verify eager AMD64 relocation and RELRO')
     parser.add_argument('--elf-graph', action='store_true', help='exercise the installed interpreter dependency graph')
@@ -126,6 +127,13 @@ def main():
     if args.jq:
         commands, jq_cases, jq_suites = qemu_jq_fixture.start(image, out)
         report += commands
+    if args.pixman_fence:
+        directory = Path('build/test/pixman-fence')
+        for mode in ('scalar','sse2'):
+            for test in ('fence','composite'):
+                name = f'{test}-{mode}'
+                edit(image, '/bin/' + name, directory / name)
+                report += f'/bin/{name} && /bin/echo PIXMAN_{name} > /dev/ttyS0\n'
     if args.elf_hooks:
         directory = Path('build/test/dynamic-elf')
         for name in ('libldbase.so','libldB.so','libldD.so'):
@@ -234,7 +242,8 @@ def main():
             deadline = time.monotonic() + args.timeout
             while time.monotonic() < deadline:
                 text = serial.read_text(errors='replace').replace('\r', '') if serial.exists() else ''
-                if re.search(r'User page fault|Page fault caught|General protection|panic|System halted', text, re.I):
+                kernel_error = re.search(r'Page fault caught|General protection|panic|System halted', text, re.I)
+                if kernel_error or ('User page fault' in text and not args.pixman_fence):
                     raise AssertionError('Guest exception; see serial.log')
                 if re.search(r'^ISO_BOOT_OK$', text, re.M):
                     root_type = 'ext2' if root_slice(image) else 'FAT32'
@@ -256,6 +265,13 @@ def main():
                         print(f'PASS TLS {args.tls}: ' + ', '.join(name for name, _ in tls_cases))
                     if args.jq:
                         qemu_jq_fixture.verify(text, jq_cases, jq_suites)
+                    if args.pixman_fence:
+                        for mode in ('scalar','sse2'):
+                            for test in ('fence','composite'):
+                                assert f'\nPIXMAN_{test}-{mode}\n' in text, f'{test}-{mode} failed; see {serial}'
+                        faults = re.findall(r'User page fault at .*terminating pid=(\d+)', text)
+                        assert len(faults) == len(set(faults)) == 96, f'unexpected Pixman fault count; see {serial}'
+                        print('PASS scalar and SSE2 guarded rows, 96 child SIGSEGVs, canaries and exact ARGB pixels')
                     if args.elf_hooks:
                         traces = re.findall(r'^DYNAMIC_TRACE ([A-Za-z0-9!]+)$', text, re.M)
                         expected = ['PL12BDIM' + marker + 'Aidbbal' for marker in ('','','W','C','F','')]

@@ -286,3 +286,24 @@ main executable. AT_BASE gives interpreter load bias, AT_MENIOS_BIAS gives
 main load bias and AT_PAGESZ gives the page size. AT_SECURE is zero under the
 current single-user exec model. The ABI omits AT_RANDOM, AT_EXECFN and IDs.
 The interpreter receives control before application code.
+
+## Upstream Pixman guard regression
+
+On the Linux SDK build host, use Meson, Ninja and the Pixman 0.46.4 release
+archive. The opt-in fixture verifies the archive digest, lets Meson probe the
+target SDK, then builds separate scalar and SSE2 versions of Pixman and its
+upstream fence-image-self-test. The test-only patch checks WIFSIGNALED and
+SIGSEGV after fork because meniOS reports fatal user page faults through
+waitpid. The upstream fence allocator and guarded-row checks run intact.
+
+```sh
+make sdk
+sh test/pixman_fence/build.sh /path/to/pixman-0.46.4.tar.gz
+python3 scripts/qemu_iso_validation.py --pixman-fence
+```
+
+The two guest builds exercised six pixel formats, eight expected faults per
+format and 96 distinct child processes. Valid 33-pixel OVER rows placed at
+the end of accessible pages matched both the independent ARGB oracle and
+canary-padded rows. The broader Pixman port and preemption suite are tracked
+in #481 and #484.
