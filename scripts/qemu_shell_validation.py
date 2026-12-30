@@ -197,12 +197,16 @@ def main():
                     if listing("/tmp/", "tmp") != ["listing-fixture"]:
                         raise AssertionError("tmpfs listing contains unrelated entries")
                     proc = listing("/proc", "proc")
-                    if set(proc) != {"loadavg", "processes", "hardware", "blockcache", "meminfo", "heapinfo", "heap_profile", "devices", "netdev", "cpus", "mounts"}:
-                        raise AssertionError(f"Unexpected procfs entries: {proc}")
+                    expected_proc = [
+                        "blockcache", "cpus", "devices", "hardware", "heap_profile", "heapinfo",
+                        "loadavg", "meminfo", "mounts", "netdev", "processes", "tls_clock",
+                    ]
+                    if proc != expected_proc:
+                        raise AssertionError(f"Expected /proc listing {expected_proc}, got {proc}")
                     dev = listing("/dev", "dev")
                     if not {"zero", "null", "tty0", "eth0"}.issubset(dev) or {"tmp/", "dev/", "proc/"}.intersection(dev):
                         raise AssertionError(f"Unexpected devfs entries: {dev}")
-                    for path, names in (("/", root), ("/proc", proc), ("/dev", dev)):
+                    for path, names in (("/", root), ("/dev", dev)):
                         if names != sorted(names, key=lambda name: name.removesuffix("/")):
                             raise AssertionError(f"Unsorted {path}: {names}")
                     line("touch /tmp/zeta")
