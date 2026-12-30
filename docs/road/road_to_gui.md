@@ -161,9 +161,8 @@ With a complete GUI stack, meniOS will support:
 
 #### Issues
 - **#397: Port Pixman** (3-4 weeks)
-  - Low-level pixel manipulation library
-  - Cairo dependency
-  - SIMD optimizations for x86-64
+  - Prepare the 0.46.4 static SDK build in parallel with the runtime work. Enable Pixman's upstream constructor initialization only after #487 passes its guest lifecycle test. [Runtime contract](../design/userland_toolchain.md#static-elf-startup-and-termination) · [Static build #481](https://github.com/pbalduino/menios/issues/481)
+  - Validate scalar and SSE2 output against exact pixel expectations under guest preemption before accepting the backend for Cairo image surfaces. SSSE3 is a later optimization. [Correctness suite #484](https://github.com/pbalduino/menios/issues/484)
 
 - **#398: Port FreeType** (2-3 weeks)
   - TrueType/OpenType font rendering
@@ -511,8 +510,8 @@ void compositor_render(struct compositor *comp) {
 ### External Libraries to Port
 1. **Pixman** (0.46.4, released 2025-07-20)
    - ~50,000 lines of C
-   - SIMD optimizations (SSE2, SSSE3, AVX2)
-   - No external dependencies
+   - Initial target builds cover scalar C and SSE2.
+   - Upstream initialization depends on the static ELF constructor lifecycle (#487).
 
 2. **FreeType** (2.13.x)
    - ~100,000 lines of C

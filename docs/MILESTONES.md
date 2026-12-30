@@ -314,7 +314,7 @@ It is independent of the graphical editor planned in #410.
 #### Milestone Structure
 
 **Phase 1: Graphics Foundation** (8-10 weeks)
-- [ ] #397 - Port Pixman (pixel manipulation library, Cairo dependency)
+- [ ] #397 - Port Pixman 0.46.4 for Cairo. Acceptance of the static build (#481) depends on the SDK lifecycle regression (#487). The scalar and SSE2 pixel checks follow in #484. [Graphics roadmap](road/road_to_gui.md#milestone-1-graphics-foundation-8-10-weeks)
 - [ ] #398 - Port FreeType (font rendering library, Cairo dependency)
 - [ ] #396 - Port Cairo (2D graphics library, core rendering engine)
 

@@ -77,7 +77,7 @@ The GUI stack follows a **Wayland-style compositor model** rather than the legac
 **Integration:**
 - Renders to image surfaces backed by shared memory or framebuffer
 - Used by both compositor (for window decorations, desktop shell) and applications
-- Located in `vendor/cairo-1.18.0/` with meniOS-specific framebuffer backend
+- The planned Cairo port (#396) starts with image surfaces backed by the validated Pixman build.
 
 **Example:**
 ```c
@@ -107,13 +107,13 @@ cairo_show_text(cr, "meniOS");
 - Porter-Duff compositing operators (SRC, OVER, ADD, etc.)
 - Bilinear and bicubic image filtering
 - Image transformations (rotation, scaling, affine)
-- SIMD optimizations (SSE2, SSSE3, AVX2) for x86-64
+- Planned x86-64 builds use scalar C and SSE2. SSSE3 is tracked separately in #485.
 
 **Integration:**
 - Required by Cairo for all pixel-level operations
 - Handles actual rasterization of vector paths to pixels
 - Optimized fast paths for common operations
-- Located in `vendor/pixman-0.42.2/`
+- The Pixman 0.46.4 port is open. Its upstream constructor initializes the implementation dispatch table before `main`. The static SDK must demonstrate this lifecycle in QEMU before #481 enables the constructor configuration. [SDK contract #487](../design/userland_toolchain.md#static-elf-startup-and-termination) · [Pixman build #481](https://github.com/pbalduino/menios/issues/481)
 
 #### 3. FreeType (#398)
 **Purpose:** Font rendering library (Cairo dependency for text)
@@ -639,7 +639,7 @@ void shell_draw_panel(cairo_t *cr) {
 }
 ```
 
-## Integration Points
+## Planned Integration Points
 
 - **Compositor**: `src/userland/compositor/` - Main display server daemon
   - `compositor.c` - Core compositor logic
@@ -777,7 +777,7 @@ void compositor_wait_vsync(struct compositor *comp) {
 - **Dependency**: #109 (pthread API), #339 (thread-safe libc)
 
 ### GPU Acceleration
-- **Current**: Software rendering via Cairo/Pixman
+- The initial renderer design uses software rendering via Cairo and Pixman.
 - **Performance**: Adequate for basic desktop (aiming for 60fps at 1024x768)
 - **Future**: OpenGL/Vulkan backend for hardware acceleration
 - **Blocker**: Requires GPU driver development (Intel i915, AMD, etc.)

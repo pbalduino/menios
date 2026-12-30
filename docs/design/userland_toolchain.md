@@ -27,10 +27,7 @@ The linker also emits the TLS initialization image for the runtime. Older
 compact SDK binaries remain loadable. See the [ELF loader](../architecture/elf_loader.md)
 and the [address windows](../architecture/per_process_vm.md#address-windows).
 
-`user/crt/crt0.S` preserves argc, argv and envp across libc initialization.
-The runtime initializes the main pthread and environment, calls main, flushes
-streams, runs registered exit functions and exits with the program's return
-code. The SDK includes `getdelim`, `getline`, `popen`/​`pclose`, temporary-file functions, stream buffer selection and descriptor formatting with `dprintf`. The inflate-only static library is `libzinflate.a` (use `Z_SOLO` and supply allocation callbacks). The pthread runtime gives each worker its own thread-local objects and
+The SDK includes `getdelim`, `getline`, `popen`/​`pclose`, temporary-file functions, stream buffer selection and descriptor formatting with `dprintf`. The inflate-only static library is `libzinflate.a` (use `Z_SOLO` and supply allocation callbacks). The pthread runtime gives each worker its own thread-local objects and
 errno. See the [userspace pthread guide](../userspace/pthreads.md).
 
 `make build` stages the in-tree programs and builds the boot image.
@@ -38,6 +35,43 @@ errno. See the [userspace pthread guide](../userspace/pthreads.md).
 `make check-vm` exercises it under QEMU. The shared syscall numbers are in
 `include/menios/syscall.h`. The [ABI reference](../architecture/syscall_abi.md)
 describes calling conventions and supported operations.
+
+## Static ELF startup and termination
+
+Today `crt0` preserves `argc`, `argv` and `envp` while libc initializes the
+main pthread, TLS and environment, then calls `main`. The linker script folds
+`.init_array*` and `.fini_array*` into `.data`. The runtime never walks them,
+so a program with GCC constructor or destructor attributes can link even
+though those functions never run automatically. On return from `main`, both
+`crt0` and `exit` call the libc finalizer. It flushes streams **before**
+draining the LIFO `atexit` list and releasing the environment. An explicit
+`exit` therefore offers no final flush for output buffered by those handlers.
+[Startup assembly](../../user/crt/crt0.S) · [Linker script](../../linker/user_elf.ld.S) · [Libc initialization](../../user/libc/init.c) · [Exit implementation](../../user/libc/stdlib.c)
+
+Issue #487 proposes the following contract for statically linked x86-64
+executables. It is open. [Runtime implementation and acceptance criteria](https://github.com/pbalduino/menios/issues/487)
+
+| Entry point | Planned execution order |
+| --- | --- |
+| New image | Initialize libc, main-thread TLS and environment → walk `.preinit_array` forward → walk `.init_array` forward → call `main(argc, argv, envp)`. Lower constructor priorities run first. |
+| Return from `main` or explicit `exit(status)` | Enter `exit` once → run `atexit` handlers in LIFO order → walk `.fini_array` backward → flush streams → release the environment → call `_exit(status)`. Callbacks retain access to libc, and the parent receives the requested status. |
+| Direct `_exit(status)` | Terminate immediately, bypassing callbacks and buffered I/O. |
+| `fork`, successful `exec`, worker-thread exit | A fork inherits initialized state. Exec replaces the old image without normal finalization and starts the new image's hooks. Ordinary thread exit performs thread-specific cleanup only. |
+
+The proposed linker script gives each array pointer-aligned start/end symbols
+in a non-executable segment. Empty arrays have equal bounds. Priority-suffixed
+entries sort by GCC initialization priority before default entries, so default
+destructors run first on reverse traversal. `KEEP` retains entries from selected
+objects under `--gc-sections`. To include a hook from an otherwise unused
+static archive member, reference a symbol in that member or deliberately use
+`--whole-archive` around that library. Legacy `.ctors`/`.dtors`, standalone
+`.init`/`.fini`, dynamic loading and C++ ABI finalization fall outside #487.
+
+Acceptance requires an SDK-built guest fixture with a referenced archive
+member and section garbage collection. Inspect the ELF ranges with `readelf`,
+then verify hook order, exact-once execution, callback output and the status
+observed by `waitpid` in QEMU. Pixman can enable its upstream constructor
+configuration once this regression passes. [Pixman SDK configuration](https://github.com/pbalduino/menios/issues/481)
 
 ## UTF-8 and wide characters
 

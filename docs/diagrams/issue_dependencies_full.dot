@@ -457,6 +457,13 @@ digraph Issues {
     issue478 [label="#478  closed\nAuthenticated HTTPS in curl", fillcolor="#d7eddf"];
     issue479 [label="#479  closed\nPort the jq JSON processor\nto meniOS userspace", fillcolor="#d7eddf"];
     issue480 [label="#480  closed\nProvision the HTTPS root and\nconfirm QEMU boot time", fillcolor="#d7eddf"];
+    issue481 [label="#481  open\nConfigure the static Pixman SDK build\nand upstream initialization", fillcolor="#fff0c5"];
+    issue482 [label="#482  open\nPreserve x87/XMM/MXCSR across\nasynchronous signal delivery", fillcolor="#fff0c5"];
+    issue483 [label="#483  open\nNegotiate XSAVE state for future\nAVX userspace", fillcolor="#fff0c5"];
+    issue484 [label="#484  open\nValidate Pixman scalar and SSE2\npixels under guest preemption", fillcolor="#fff0c5"];
+    issue485 [label="#485  open\nValidate optional Pixman SSSE3\nacceleration", fillcolor="#fff0c5"];
+    issue486 [label="#486  open\nExpose getpagesize and mprotect for\nPixman guarded-memory tests", fillcolor="#fff0c5"];
+    issue487 [label="#487  open\nRun static ELF constructors\nand destructors in userspace", fillcolor="#fff0c5"];
 
     issue6 -> issue99;
     issue12 -> issue101;
@@ -896,6 +903,13 @@ digraph Issues {
     issue396 -> issue409;
     issue396 -> issue410;
     issue397 -> issue396 [label="Pixman"];
+    issue487 -> issue481 [label="upstream constructors"];
+    issue481 -> issue484;
+    issue484 -> issue396 [label="pixel validation"];
+    issue484 -> issue485;
+    issue481 -> issue397 [style=dashed, color="#3b76a0"];
+    issue484 -> issue397 [style=dashed, color="#3b76a0"];
+    issue485 -> issue397 [style=dashed, color="#3b76a0"];
     issue397 -> issue403;
     issue398 -> issue396;
     issue399 -> issue400;

@@ -1,6 +1,6 @@
 # Project diagrams
 
-The full and libc views include the 2026-12-29 local IPC update (#105 and #401). They were updated on 2026-12-19 for the Unicode console, keyboard, filenames, text processing and regional locales (#128–#133), UTF-8 codec (#127) and wide-character libc support (#343). The other focused views were last checked on 2026-12-17. Green boxes are closed issues
+The full and libc views include the 2026-12-29 local IPC update (#105 and #401) and the open SDK lifecycle prerequisite (#487) for the Pixman build (#481). They were updated on 2026-12-19 for the Unicode console, keyboard, filenames, text processing and regional locales (#128–#133), UTF-8 codec (#127) and wide-character libc support (#343). The other focused views were last checked on 2026-12-17. Green boxes are closed issues
 and yellow boxes are open issues. A solid arrow runs from a prerequisite to
 the issue that uses it. Dashed blue arrows connect a subtask to its tracker.
 A dotted arrow identifies a duplicate. Closure can also mean that work moved to
@@ -9,7 +9,7 @@ another issue, as happened with #341 and the socket tracker #71.
 | View | Contents | Source | Image |
 | --- | --- | --- | --- |
 | Native compilation | TCC #190 and its signal, math and native binutils dependencies | [DOT](diagrams/issue_dependencies_critical.dot) | [PNG](diagrams/issue_dependencies_critical.png) |
-| libc | SDK facilities, POSIX threads, sockets and descriptor readiness | [DOT](diagrams/issue_dependencies_libc.dot) | [PNG](diagrams/issue_dependencies_libc.png) |
+| libc | SDK facilities, static ELF lifecycle, POSIX threads, sockets and descriptor readiness | [DOT](diagrams/issue_dependencies_libc.dot) | [PNG](diagrams/issue_dependencies_libc.png) |
 | Hardware | ACPI, PCI, e1000, host IPv4, socket delivery and audio | [DOT](diagrams/issue_dependencies_hardware.dot) | [PNG](diagrams/issue_dependencies_hardware.png) |
 | Full project | All issues in the snapshot, including issues with no recorded relationship | [DOT](diagrams/issue_dependencies_full.dot) | [PNG](diagrams/issue_dependencies_full.png) |
 | Signal delivery | AMD64 user stack at handler entry, including the red zone and optional signal information | [DOT](diagrams/signal_stack_frame.dot) | [PNG](diagrams/signal_stack_frame.png) |
