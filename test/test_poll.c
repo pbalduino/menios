@@ -10,6 +10,7 @@ void proc_signal_set_blocked(proc_info_p p, uint32_t mask) {
   p->signal_blocked = mask & SIGNAL_ALLOWED_MASK & ~(sigbit(SIGSTOP)|sigbit(SIGKILL));
 }
 static unsigned cycles, action;
+enum { SHUT_PEER_READ = 6 };
 static int event_fd;
 void poll_test_cycle(void) {
   cycles++; now+=1000000;
@@ -26,6 +27,9 @@ void poll_test_cycle(void) {
     file_unref(original);
   }
   if(action==3) { proc_file_close(current,event_fd); }
+  if(action == SHUT_PEER_READ) {
+    TEST_ASSERT_EQUAL_INT(0, call(SYS_SOCKET_SHUTDOWN, event_fd, SHUT_RD, 0, 0, 0, 0));
+  }
   action=0; net_tcp_poll(); poll_tick();
   TEST_ASSERT_LESS_THAN_UINT(1000,cycles);
 }
@@ -133,6 +137,48 @@ static void test_poll_tcp_connect_accept_halfclose_and_failure(void) {
   TEST_ASSERT_EQUAL_INT(0,call(SYS_GETSOCKOPT,refused,SOL_SOCKET,SO_ERROR,(uintptr_t)&error,(uintptr_t)&size,0));
   TEST_ASSERT_EQUAL_INT(ECONNREFUSED,error);
 }
+static void check_unix_peer_read_shutdown(int type) {
+  struct sockaddr_un addr = {.sun_family=AF_UNIX, .sun_path={0,'s'}};
+  socklen_t size = offsetof(struct sockaddr_un, sun_path) + 2;
+  int server = call(SYS_SOCKET, AF_UNIX, type, 0, 0, 0, 0);
+  int client = call(SYS_SOCKET, AF_UNIX, type, 0, 0, 0, 0);
+  TEST_ASSERT_TRUE(server >= 0 && client >= 0);
+  TEST_ASSERT_EQUAL_INT(0, call(SYS_BIND, server, (uintptr_t)&addr, size, 0, 0, 0));
+  if(type == SOCK_STREAM) {
+    TEST_ASSERT_EQUAL_INT(0, call(SYS_LISTEN, server, 1, 0, 0, 0, 0));
+  } else {
+    struct sockaddr_un client_addr = {.sun_family=AF_UNIX, .sun_path={0,'c'}};
+    TEST_ASSERT_EQUAL_INT(0, call(SYS_BIND, client, (uintptr_t)&client_addr, size, 0, 0, 0));
+    TEST_ASSERT_EQUAL_INT(0, call(SYS_CONNECT, server, (uintptr_t)&client_addr, size, 0, 0, 0));
+  }
+  TEST_ASSERT_EQUAL_INT(0, call(SYS_CONNECT, client, (uintptr_t)&addr, size, 0, 0, 0));
+  if(type == SOCK_STREAM) {
+    server = call(SYS_ACCEPT, server, 0, 0, 0, 0, 0);
+    TEST_ASSERT_TRUE(server >= 0);
+  }
+
+  char byte = 'x';
+  for(unsigned i = 0; i < SOCKET_QUEUE_DEPTH; ++i) {
+    TEST_ASSERT_EQUAL_INT(1, call(SYS_SENDTO, client, (uintptr_t)&byte, 1, MSG_DONTWAIT, 0, 0));
+  }
+  TEST_ASSERT_EQUAL_INT(-EAGAIN, call(SYS_SENDTO, client, (uintptr_t)&byte, 1, MSG_DONTWAIT, 0, 0));
+  struct pollfd writer = {client, POLLOUT, 0};
+  TEST_ASSERT_EQUAL_INT(0, poll_call(&writer, 1, 0));
+  event_fd = server;
+  action = SHUT_PEER_READ;
+  cycles = 0;
+  // The timeout bounds a failing test. A notification wakes it on the first cycle.
+  TEST_ASSERT_EQUAL_INT(1, poll_call(&writer, 1, 5));
+  TEST_ASSERT_EQUAL_UINT(1, cycles);
+  TEST_ASSERT_EQUAL_INT(POLLERR, writer.revents);
+  TEST_ASSERT_EQUAL_INT(-EPIPE, call(SYS_SENDTO, client, (uintptr_t)&byte, 1, MSG_NOSIGNAL, 0, 0));
+  TEST_ASSERT_EQUAL_INT(1, call(SYS_SENDTO, server, (uintptr_t)&byte, 1, MSG_DONTWAIT, 0, 0));
+  TEST_ASSERT_EQUAL_INT(1, call(SYS_RECVFROM, client, (uintptr_t)&byte, 1, MSG_DONTWAIT, 0, 0));
+}
+
+static void test_poll_unix_stream_peer_read_shutdown(void) { check_unix_peer_read_shutdown(SOCK_STREAM); }
+static void test_poll_unix_dgram_peer_read_shutdown(void) { check_unix_peer_read_shutdown(SOCK_DGRAM); }
+
 static void test_poll_udp_empty_datagram_and_error(void) {
   int fd=open_mock(0); struct pollfd f={fd,POLLIN|POLLOUT,0};
   TEST_ASSERT_EQUAL_INT(1,poll_call(&f,1,0)); TEST_ASSERT_EQUAL_INT(POLLOUT,f.revents);
@@ -285,5 +331,7 @@ int main(void) {
   RUN_TEST(test_poll_registration_race_and_descriptor_close);
   RUN_TEST(test_poll_tcp_connect_accept_halfclose_and_failure);
   RUN_TEST(test_poll_udp_empty_datagram_and_error);
+  RUN_TEST(test_poll_unix_stream_peer_read_shutdown);
+  RUN_TEST(test_poll_unix_dgram_peer_read_shutdown);
   return UNITY_END();
 }

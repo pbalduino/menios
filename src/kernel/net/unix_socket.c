@@ -111,6 +111,7 @@ static short readiness(struct endpoint* s) {
     if(!s->peer) { events |= POLLHUP; }
   }
   if(s->type == SOCK_DGRAM && s->connected && !s->peer) { events |= POLLERR; }
+  if(s->peer && s->peer->read_closed) { events |= POLLERR; }
   if(!s->write_closed && ((s->type == SOCK_DGRAM && !s->connected) ||
      (s->peer && !s->peer->read_closed && s->peer->count < SOCKET_QUEUE_DEPTH))) { events |= POLLOUT; }
   return events;

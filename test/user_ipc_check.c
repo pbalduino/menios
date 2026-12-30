@@ -157,6 +157,11 @@ int main(void) {
   CHECK(accepted >= 0 && write(next, "n", 1) == 1);
   char value;
   CHECK(read(accepted, &value, 1) == 1 && value == 'n');
+  CHECK(shutdown(accepted, SHUT_RD) == 0);
+  struct pollfd writer = {.fd=next, .events=POLLOUT};
+  CHECK(poll(&writer, 1, 1000) == 1 && writer.revents == POLLERR);
+  CHECK(send(next, "x", 1, MSG_NOSIGNAL) < 0 && errno == EPIPE);
+  CHECK(write(accepted, "r", 1) == 1 && read(next, &value, 1) == 1 && value == 'r');
   close(accepted);
   close(next);
   close(replacement);

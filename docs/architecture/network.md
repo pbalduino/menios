@@ -1033,6 +1033,9 @@ address length. All following bytes, including embedded zeros, identify the
 endpoint. Its name is released on final close.
 
 Streams support listen/accept, partial reads and writes, shutdown and EOF.
+When a connected peer calls `shutdown(SHUT_RD)`, a sender waiting for
+`POLLOUT` receives `POLLERR`. Sending to that peer fails with `EPIPE`.
+The peer can still send data back over the connection.
 Datagrams preserve message boundaries, including empty messages. A short
 datagram read consumes one message. `MSG_PEEK` preserves the message and
 `MSG_TRUNC` returns the original length. Both types support `poll`,
