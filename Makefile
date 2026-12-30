@@ -1436,6 +1436,8 @@ endif
 .PHONY: test-rbtree
 test-rbtree:
 	@mkdir -p $(BUILD_DIR)/test
+	cc -std=c11 -O2 -ffreestanding -iquote include -c src/kernel/core/rbtree.c -o $(BUILD_DIR)/test/rbtree.o
+	@if nm -u $(BUILD_DIR)/test/rbtree.o | grep -Eq '_(alloc|free)_pages|_?k?(malloc|calloc|realloc|free)$$'; then exit 1; fi
 	cc -std=c11 -O2 -Wall -Wextra -Werror -DMENIOS_RBTREE_PROFILE -iquote include \
 		src/kernel/core/rbtree.c test/test_rbtree.c -o $(BUILD_DIR)/test/test_rbtree
 	$(BUILD_DIR)/test/test_rbtree

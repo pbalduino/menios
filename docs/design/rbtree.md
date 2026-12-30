@@ -30,4 +30,6 @@ Run `make test-rbtree`. With 2,048 preallocated entries, ordered, alternating
 and mixed randomized mutations reached height 20 and a measured maximum of 19
 comparisons for exact lookup. The largest insert and erase used two and three
 primitive rotations respectively. The host test checks ordering, identity,
-parent links, black height, traversal and counts after mutations.
+parent links, black height, traversal and counts after mutations. It observes
+all four deletion repair cases in both orientations. The host target inspects
+the freestanding object for direct allocator references.

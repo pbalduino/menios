@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: MIT
 #include "kernel/rbtree.h"
 
+#ifdef MENIOS_RBTREE_PROFILE
+extern void rb_count_erase_case(unsigned kind, unsigned side);
+#define RECORD_CASE(kind, side) rb_count_erase_case(kind, side)
+#else
+#define RECORD_CASE(kind, side) ((void)0)
+#endif
+
 static bool red(const rb_node_t* n) { return n && n->color == RB_RED; }
 
 static rb_node_t* extreme(rb_node_t* n, int side) {
@@ -105,23 +112,27 @@ static void repair_erase(rb_tree_t* t, rb_node_t* child, rb_node_t* parent) {
     int side = child == parent->child[1];
     rb_node_t* sibling = parent->child[!side];
     if(red(sibling)) {
+      RECORD_CASE(0, side);
       sibling->color = RB_BLACK;
       parent->color = RB_RED;
       rotate(t, parent, !side);
       sibling = parent->child[!side];
     }
     if(!red(sibling->child[side]) && !red(sibling->child[!side])) {
+      RECORD_CASE(1, side);
       sibling->color = RB_RED;
       child = parent;
       parent = child->parent;
       continue;
     }
     if(!red(sibling->child[!side])) {
+      RECORD_CASE(2, side);
       sibling->child[side]->color = RB_BLACK;
       sibling->color = RB_RED;
       rotate(t, sibling, side);
       sibling = parent->child[!side];
     }
+    RECORD_CASE(3, side);
     sibling->color = parent->color;
     parent->color = RB_BLACK;
     sibling->child[!side]->color = RB_BLACK;

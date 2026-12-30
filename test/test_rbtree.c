@@ -14,6 +14,8 @@ struct item {
 static struct item items[N];
 static bool present[N], seen[N];
 static unsigned comparisons, rotations, insert_max, erase_max, height_max, lookup_max;
+static unsigned repairs[4][2];
+void rb_count_erase_case(unsigned kind, unsigned side) { ++repairs[kind][side]; }
 void rb_count_rotation(void) { ++rotations; }
 
 static int compare(const rb_node_t* a, const rb_node_t* b, void* context) {
@@ -90,7 +92,7 @@ static void mutate(rb_tree_t* t, int i, int query) {
 
 static void exercise(unsigned pattern, uint32_t seed) {
   rb_tree_t t = {0}, moved = {0}, independent = {0};
-  struct item other = {0};
+  struct item other = {0}, second = {.major=UINTPTR_MAX};
   assert(rb_insert(&independent, &other.link, compare, items));
   for(int i = 0; i < N; ++i) {
     int j = pattern == 0 ? i : pattern == 1 ? N-1-i : (i%2 ? N-1-i/2 : i/2);
@@ -101,6 +103,13 @@ static void exercise(unsigned pattern, uint32_t seed) {
   for(int i = 0; i < N * 3; ++i) {
     int j = random_word(&seed) % N;
     mutate(&moved, j, random_word(&seed) % N);
+    if(i % 2 == 0) {
+      assert(rb_insert(&independent, &second.link, compare, items));
+      assert(rb_next(&other.link) == &second.link);
+    } else {
+      assert(rb_remove(&independent, &second.link));
+      assert(rb_first(&independent) == &other.link && rb_last(&independent) == &other.link);
+    }
   }
   for(rb_node_t* n = rb_first(&moved); n;) {
     rb_node_t* next = rb_next(n);
@@ -133,6 +142,9 @@ int main(void) {
   items[N-1].major = UINTPTR_MAX;
   for(unsigned i=0; i<3; ++i) { exercise(i, 0x13579u + 37 * i); }
   intervals();
+  for(unsigned kind=0; kind<4; ++kind) {
+    assert(repairs[kind][0] && repairs[kind][1]);
+  }
   printf("rb nodes=%u max-height=%u max-search-comparisons=%u max-rotations insert=%u erase=%u\n",
          N, height_max, lookup_max, insert_max, erase_max);
 }
