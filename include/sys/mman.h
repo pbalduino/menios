@@ -25,6 +25,7 @@ int shm_open(const char* name, int flags, mode_t mode);
 int shm_unlink(const char* name);
 
 void* mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset);
+int mprotect(void* addr, size_t length, int prot);
 int   munmap(void *addr, size_t len);
 
 #ifdef __cplusplus

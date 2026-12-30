@@ -6,6 +6,7 @@
 #include <kernel/vm_region.h>
 #include <kernel/pmm.h>
 #include <kernel/file.h>
+#include <kernel/smp_scheduler.h>
 #include <stdint.h>
 
 static uint32_t prot_to_region_flags(int prot) {
@@ -64,6 +65,8 @@ void* kmmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset
     current->err_no = ENOMEM;
     return MAP_FAILED;
   }
+  vm_region_t* region = vm_region_find(owner, base);
+  region->max_access = anonymous ? VM_REGION_ACCESS : prot_to_region_flags(prot) & VM_REGION_ACCESS;
   if(backing != NULL) {
     bool ok = vm_region_set_backing(vm_region_find(owner, base), backing, base, 0, data_length);
     vm_backing_unref(backing);
@@ -79,6 +82,33 @@ void* kmmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset
   }
   current->err_no = 0;
   return (void*)base;
+}
+
+int kmprotect(void* addr, size_t length, int prot) {
+  virt_addr_t start = (virt_addr_t)addr;
+  if(!current || !current->user_mode) { return -EINVAL; }
+  if((start & (PAGE_SIZE - 1)) || !length || length > SIZE_MAX - (PAGE_SIZE - 1) ||
+     (prot & ~(PROT_READ | PROT_WRITE | PROT_EXEC))) { return -EINVAL; }
+  if((prot && !(prot & PROT_READ)) || ((prot & PROT_WRITE) && (prot & PROT_EXEC))) { return -EACCES; }
+  length = (length + PAGE_SIZE - 1) & ~(size_t)(PAGE_SIZE - 1);
+  proc_info_p owner = proc_group(current);
+  vm_region_t* r = vm_region_find(owner, start);
+  if(!r || start < r->base || length > r->length || start - r->base > r->length - length) { return -ENOMEM; }
+  if(r->type != VM_REGION_MMAP || !(r->flags & VM_REGION_FLAG_LAZY) ||
+     (r->flags & (VM_REGION_FLAG_DEVICE | VM_REGION_FLAG_SHARED_FRAMES))) { return -EACCES; }
+  uint32_t access = prot_to_region_flags(prot) & VM_REGION_ACCESS;
+  if(!pmm_enable_nx()) { return -ENOSYS; }
+  smp_user_quiesce(owner);
+  int rc = vm_region_set_access(r, start, start + length, access);
+  if(rc) { return rc; }
+  virt_addr_t end = start + length;
+  if(end > r->committed_top) { end = r->committed_top; }
+  if(start < r->committed_base) { start = r->committed_base; }
+  for(; start < end; start += PAGE_SIZE) {
+    pmm_protect_present_page(owner->address_space_root, start, prot != PROT_NONE,
+                             prot & PROT_WRITE, prot & PROT_EXEC);
+  }
+  return 0;
 }
 
 int kmunmap(void* addr, size_t len) {

@@ -42,6 +42,21 @@ void* mmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset)
   return (void*)(uintptr_t)rc;
 }
 
+#ifndef MENIOS_HOST_TEST
+int getpagesize(void) {
+  long rc = __menios_syscall0(SYS_GETPAGESIZE);
+  if(rc < 0) { errno = (int)-rc; return -1; }
+  return (int)rc;
+}
+
+#endif
+
+int mprotect(void* addr, size_t length, int prot) {
+  long rc = __menios_syscall3(SYS_MPROTECT, (long)addr, length, prot);
+  if(rc < 0) { errno = (int)-rc; return -1; }
+  return 0;
+}
+
 int munmap(void* addr, size_t length) {
   long rc = __menios_syscall2(SYS_MUNMAP, (long)addr, (long)length);
 

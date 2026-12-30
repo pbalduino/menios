@@ -247,9 +247,68 @@ vm_region_t* vm_region_add(proc_info_p proc, virt_addr_t base, size_t length,
   return r;
 }
 
+uint32_t vm_region_access(const vm_region_t* region, virt_addr_t address) {
+  size_t low = 0, high = region->run_count;
+  while(low < high) {
+    size_t mid = low + (high - low) / 2;
+    if(region->runs[mid].start <= address) { low = mid + 1; }
+    else { high = mid; }
+  }
+  return low ? region->runs[low - 1].access : region->flags & VM_REGION_ACCESS;
+}
+
+bool vm_region_copy_access(vm_region_t* dst, const vm_region_t* src) {
+  dst->max_access = src->max_access;
+  if(!src->run_count) { return true; }
+  size_t bytes = src->run_count * sizeof(*src->runs);
+  dst->runs = kmalloc(bytes);
+  if(!dst->runs) { return false; }
+  memcpy(dst->runs, src->runs, bytes);
+  dst->run_count = src->run_count;
+  return true;
+}
+
+static void append_run(vm_protection_run_t* runs, size_t* count, virt_addr_t start,
+                       uint32_t access, uint32_t initial) {
+  if(access != (*count ? runs[*count - 1].access : initial)) {
+    runs[(*count)++] = (vm_protection_run_t){start, access};
+  }
+}
+
+int vm_region_set_access(vm_region_t* r, virt_addr_t start, virt_addr_t end, uint32_t access) {
+  if(start < r->base || end > r->base + r->length || start >= end) { return -ENOMEM; }
+  if(access & ~r->max_access) { return -EACCES; }
+  uint32_t initial = start == r->base ? access : r->flags & VM_REGION_ACCESS;
+  vm_protection_run_t* next = NULL;
+  size_t count = 0;
+  if(start != r->base || end != r->base + r->length) {
+    next = kmalloc((r->run_count + 2) * sizeof(*next));
+    if(!next) { return -ENOMEM; }
+    size_t i = 0;
+    for(; i < r->run_count && r->runs[i].start < start; ++i) { next[count++] = r->runs[i]; }
+    append_run(next, &count, start, access, initial);
+    if(end < r->base + r->length) {
+      append_run(next, &count, end, vm_region_access(r, end), initial);
+    }
+    for(; i < r->run_count; ++i) {
+      if(r->runs[i].start > end) {
+        append_run(next, &count, r->runs[i].start, r->runs[i].access, initial);
+      }
+    }
+    if(count > CONFIG_VM_REGION_LIMIT) { kfree(next); return -ENOMEM; }
+    if(!count) { kfree(next); next = NULL; }
+  }
+  if(r->runs) { kfree(r->runs); }
+  r->runs = next;
+  r->run_count = count;
+  r->flags = (r->flags & ~VM_REGION_ACCESS) | initial;
+  return 0;
+}
+
 void vm_region_remove(proc_info_p proc, vm_region_t* region) {
   if(region && rb_remove(&proc->regions.tree, &region->node)) {
     vm_backing_unref(region->backing);
+    if(region->runs) { kfree(region->runs); }
     kfree(region);
   }
 }
@@ -328,7 +387,8 @@ bool vm_region_handle_fault(proc_info_p proc, virt_addr_t address,
     return false;
   }
   uint32_t access = execute ? VM_REGION_FLAG_EXEC : write ? VM_REGION_FLAG_WRITE : VM_REGION_FLAG_READ;
-  if(present || !(region->flags & VM_REGION_FLAG_USER) || !(region->flags & access)) {
+  uint32_t allowed = vm_region_access(region, address);
+  if(present || !(region->flags & VM_REGION_FLAG_USER) || !(allowed & access)) {
     proc->vm_fault_stats.protection_faults++;
     trace_fault(proc, region, address, write, execute, "protection");
     return false;
@@ -367,8 +427,8 @@ bool vm_region_handle_fault(proc_info_p proc, virt_addr_t address,
   }
   bool lazy = (region->flags & VM_REGION_FLAG_LAZY) != 0;
   if(!pmm_map_page_with_permissions(proc->address_space_root, page, phys,
-                                    (region->flags & VM_REGION_FLAG_WRITE) != 0, true,
-                                    !lazy || (region->flags & VM_REGION_FLAG_EXEC))) {
+                                    (allowed & VM_REGION_FLAG_WRITE) != 0, true,
+                                    !lazy || (allowed & VM_REGION_FLAG_EXEC))) {
     pmm_free_pages(phys, 1);
     proc->vm_fault_stats.allocation_failures++;
     return false;

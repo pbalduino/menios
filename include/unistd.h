@@ -55,6 +55,7 @@ int dup2(int oldfd, int newfd);
 int pipe(int pipefd[2]);
 off_t lseek(int fd, off_t offset, int whence);
 pid_t fork(void);
+int getpagesize(void);
 pid_t getpid(void);
 int execve(const char* path, char* const argv[], char* const envp[]);
 int execv(const char* path, char* const argv[]);

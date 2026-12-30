@@ -48,12 +48,23 @@ typedef struct {
   size_t allocation_failures;
 } vm_fault_stats_t;
 
+// Permission changes within one payload; its reservation and guards stay intact.
+typedef struct {
+    virt_addr_t start;
+    uint32_t access;
+} vm_protection_run_t;
+
+#define VM_REGION_ACCESS (VM_REGION_FLAG_READ | VM_REGION_FLAG_WRITE | VM_REGION_FLAG_EXEC)
+
 typedef struct vm_region_t {
     rb_node_t node;
     virt_addr_t base;
     size_t      length;
     vm_region_type_t type;
     uint32_t    flags;
+    uint32_t max_access; // Zero for regions outside private mmap.
+    size_t run_count;
+    vm_protection_run_t* runs;
     virt_addr_t committed_base;
     virt_addr_t committed_top;
     size_t committed_pages;
@@ -76,6 +87,9 @@ void vm_backing_ref(vm_backing_t* backing);
 void vm_backing_unref(vm_backing_t* backing);
 bool vm_region_set_backing(vm_region_t* region, vm_backing_t* backing,
                           virt_addr_t data_start, size_t offset, size_t length);
+uint32_t vm_region_access(const vm_region_t* region, virt_addr_t address);
+int vm_region_set_access(vm_region_t* region, virt_addr_t start, virt_addr_t end, uint32_t access);
+bool vm_region_copy_access(vm_region_t* dst, const vm_region_t* src);
 bool vm_region_handle_fault(proc_info_p proc, virt_addr_t address,
                             bool present, bool write, bool user, bool execute);
 

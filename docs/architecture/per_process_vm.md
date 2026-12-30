@@ -198,13 +198,23 @@ Regular files support `MAP_PRIVATE` on ext2, FAT32 and tmpfs through positional 
 The mapping is a snapshot: later file changes are not reflected, and private
 writes never modify the file. The final partial page is zero-filled. Whole pages
 beyond EOF and empty-file mappings are rejected. Shared writable regular-file
-mappings, writeback, paging directly from disk on fault, partial unmap, and
-`mprotect` are not implemented. Existing `MAP_SHARED` device mappings continue to
+mappings, writeback, paging directly from disk on fault and partial unmap remain outside this ABI. Existing `MAP_SHARED` device mappings continue to
 use the driver's mmap callback.
 
 NX-capable x86-64 hardware is required for non-executable lazy pages. Read/write
 metadata is also enforced for kernel copies, including untouched BSS buffers.
-`PROT_NONE` reservations remain unmapped and fault on any access.
+The SDK exposes `getpagesize()` and `mprotect()`. A private mmap payload accepts
+page-aligned protection changes, with length rounded up. Each change must fit
+in one payload. Guards, device/SHM views, thread stacks and the static image
+are excluded. Accepted modes are NONE, R, RW and RX. A file snapshot can only
+restore permissions requested when mapped. Guards and gaps return ENOMEM,
+disallowed permissions return EACCES, and malformed arguments return EINVAL.
+
+Protection runs split and coalesce inside the reservation. Fork copies them,
+and munmap still takes the complete original mapping. Permission changes quiesce
+sibling users and invalidate cached translations. A resident PROT_NONE page
+keeps its private frame with the user bit cleared. Untouched pages acquire the
+current protection when first faulted in.
 As on ordinary x86-64 page tables, a present user page is readable; hardware
 permissions independently restrict writes and execution.
 

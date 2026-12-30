@@ -464,6 +464,26 @@ bool pmm_map_page(virt_addr_t vaddr, phys_addr_t paddr, bool writable, bool user
   return pmm_map_page_in_root(read_cr3(), vaddr, paddr, writable, user);
 }
 
+// Private user frames only. Keep the frame resident while PROT_NONE hides it.
+void pmm_protect_present_page(phys_addr_t root, virt_addr_t address, bool user, bool write, bool exec) {
+  uint64_t flags = tables_acquire();
+  pml4_walk_result_t walk = pmm_walk_address(root, address);
+  if(walk.pt_entry && walk.pt_entry->present) {
+    if(user) {
+      walk.pml4_entry->user = 1;
+      walk.pdpt_entry->user = 1;
+      walk.pd_entry->user = 1;
+    }
+    page_table_entry_t leaf = *walk.pt_entry;
+    leaf.user = user;
+    leaf.writable = write;
+    leaf.no_execute = !exec;
+    __atomic_store(walk.pt_entry, &leaf, __ATOMIC_RELEASE);
+    invalidate_mapping(address);
+  }
+  tables_release(flags);
+}
+
 static bool pmm_set_page_executable_locked(phys_addr_t root_phys, virt_addr_t vaddr, bool executable) {
   pml4_walk_result_t walk = pmm_walk_address(root_phys, vaddr);
   if(walk.pt_entry == NULL || !walk.pt_entry->present) {

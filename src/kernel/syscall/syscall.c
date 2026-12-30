@@ -118,6 +118,7 @@ static uint64_t syscall_fstat_handler(syscall_frame_t* frame);
 static uint64_t syscall_lstat_handler(syscall_frame_t* frame);
 static uint64_t syscall_lseek_handler(syscall_frame_t* frame);
 static uint64_t syscall_mmap_handler(syscall_frame_t* frame);
+static uint64_t syscall_mprotect_handler(syscall_frame_t* frame);
 static uint64_t syscall_munmap_handler(syscall_frame_t* frame);
 static uint64_t syscall_pipe_handler(syscall_frame_t* frame);
 static uint64_t syscall_dup_handler(syscall_frame_t* frame);
@@ -656,7 +657,7 @@ static size_t thread_trace(proc_info_p task, cpu_state_p regs, uintptr_t* trace,
   size_t count = 0;
   while(count < capacity) {
     vm_region_t* code = vm_region_find(proc_group(task), pc);
-    if(!code || !(code->flags & VM_REGION_FLAG_EXEC) || !(code->flags & VM_REGION_FLAG_USER)) { break; }
+    if(!code || vm_region_is_guard(code, pc) || !(vm_region_access(code, pc) & VM_REGION_FLAG_EXEC) || !(code->flags & VM_REGION_FLAG_USER)) { break; }
     trace[count++] = pc;
     uintptr_t pair[2];
     if(fp < base || fp > top - sizeof(pair) || (fp & 7) ||
@@ -827,6 +828,7 @@ void syscall_initialize(void) {
   syscall_register(SYS_CLOSE, syscall_close_handler);
   syscall_register(SYS_LSEEK, syscall_lseek_handler);
   syscall_register(SYS_MMAP, syscall_mmap_handler);
+  syscall_register(SYS_MPROTECT, syscall_mprotect_handler);
   syscall_register(SYS_MUNMAP, syscall_munmap_handler);
   syscall_register(SYS_PIPE, syscall_pipe_handler);
   syscall_register(SYS_DUP, syscall_dup_handler);
@@ -1337,6 +1339,10 @@ static uint64_t syscall_mmap_handler(syscall_frame_t* frame) {
   }
   current->err_no = rc < 0 ? (int)-rc : 0;
   return (frame->rax = (uint64_t)rc);
+}
+
+static uint64_t syscall_mprotect_handler(syscall_frame_t* frame) {
+  return frame->rax = kmprotect((void*)frame->rdi, frame->rsi, (int)frame->rdx);
 }
 
 static uint64_t syscall_munmap_handler(syscall_frame_t* frame) {

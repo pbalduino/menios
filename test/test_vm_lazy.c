@@ -115,6 +115,13 @@ file_t* proc_file_get(proc_info_p proc, int fd, uint32_t* flags) {
 }
 int file_unref(file_t* file) { (void)file; return 0; }
 
+bool pmm_enable_nx(void) { return true; }
+void smp_user_quiesce(proc_info_p owner) { TEST_ASSERT_EQUAL_PTR(&parent, owner); }
+void pmm_protect_present_page(phys_addr_t root, virt_addr_t addr, bool user, bool write, bool exec) {
+  struct mapping* m = find(root, addr);
+  if(m) { m->user = user; m->write = write; m->exec = exec; }
+}
+
 void setUp(void) {
   memset(&parent, 0, sizeof(parent)); memset(&child, 0, sizeof(child));
   memset(maps, 0, sizeof(maps)); memset(used, 0, sizeof(used));
@@ -604,8 +611,43 @@ static void test_ordered_map_scale_and_gap_oracle(void) {
   }
 }
 
+static void test_partial_protect(void) {
+  int rw = PROT_READ | PROT_WRITE;
+  char* p = kmmap(NULL, 4 * PAGE_SIZE, rw, MAP_ANON | MAP_PRIVATE, -1, 0);
+  TEST_ASSERT_NOT_EQUAL(MAP_FAILED, p);
+  virt_addr_t base = (virt_addr_t)p;
+  touch(&parent, base + PAGE_SIZE)[0] = 37;
+  vm_region_t* region = vm_region_find(&parent, base);
+  TEST_ASSERT_EQUAL_INT(-EINVAL, kmprotect(p + 1, PAGE_SIZE, PROT_NONE));
+  TEST_ASSERT_EQUAL_INT(-EINVAL, kmprotect(p, SIZE_MAX, PROT_NONE));
+  TEST_ASSERT_EQUAL_INT(-EINVAL, kmprotect(p, PAGE_SIZE, 8));
+  TEST_ASSERT_EQUAL_INT(-ENOMEM, kmprotect(p - PAGE_SIZE, PAGE_SIZE, PROT_NONE));
+  TEST_ASSERT_EQUAL_INT(-ENOMEM, kmprotect(p, 5 * PAGE_SIZE, PROT_NONE));
+  TEST_ASSERT_EQUAL_INT(-EACCES, kmprotect(p, PAGE_SIZE, rw | PROT_EXEC));
+  fail_heap = true;
+  TEST_ASSERT_EQUAL_INT(-ENOMEM, kmprotect(p + PAGE_SIZE, 2 * PAGE_SIZE, PROT_NONE));
+  TEST_ASSERT_TRUE(find(parent.address_space_root, base + PAGE_SIZE)->write);
+  fail_heap = false;
+  TEST_ASSERT_EQUAL_INT(0, kmprotect(p + PAGE_SIZE, 2 * PAGE_SIZE, PROT_NONE));
+  TEST_ASSERT_EQUAL_UINT(2, region->run_count);
+  TEST_ASSERT_FALSE(find(parent.address_space_root, base + PAGE_SIZE)->user);
+  TEST_ASSERT_FALSE(vm_region_handle_fault(&parent, base + 2*PAGE_SIZE, false, false, true, false));
+  TEST_ASSERT_TRUE(vm_clone(&child, &parent));
+  TEST_ASSERT_FALSE(find(child.address_space_root, base + PAGE_SIZE)->user);
+  TEST_ASSERT_EQUAL_INT(0, kmprotect(p + PAGE_SIZE, PAGE_SIZE, PROT_READ));
+  struct mapping* page = find(parent.address_space_root, base + PAGE_SIZE);
+  TEST_ASSERT_TRUE(page->user);
+  TEST_ASSERT_FALSE(page->write);
+  TEST_ASSERT_EQUAL_UINT(37, *(uint8_t*)physical_to_virtual(page->phys));
+  TEST_ASSERT_EQUAL_INT(0, kmprotect(p + PAGE_SIZE, 2 * PAGE_SIZE, rw));
+  TEST_ASSERT_EQUAL_UINT(0, region->run_count);
+  TEST_ASSERT_FALSE(find(child.address_space_root, base + PAGE_SIZE)->user);
+  TEST_ASSERT_EQUAL_UINT(0, vm_region_access(vm_region_first(&child), base + PAGE_SIZE));
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_partial_protect);
   RUN_TEST(test_region_pressure_and_transactional_clone);
   RUN_TEST(test_loader_unwinds_only_its_own_reservations);
   RUN_TEST(test_shared_and_guarded_requests_wrap_into_one_remaining_hole);

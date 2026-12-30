@@ -280,7 +280,11 @@ arena entirely in userspace.
 - **`SYS_GETITIMER` (88)** —
   `int getitimer(int which, struct itimerval *curr_value);`
   Reports the pending expiration and interval for supported timers.
-- **`SYS_GETPAGESIZE` (80)** — `long getpagesize(void);`
+- **`SYS_MPROTECT` (10)** — `int mprotect(void *address, size_t length, int prot);`
+  Changes a page-aligned range inside one private mmap reservation. See
+  [per-process VM](per_process_vm.md) for access modes and errors.
+
+- **`SYS_GETPAGESIZE` (80)** — `int getpagesize(void);`
   Returns the system page size (typically 4096 bytes).  Used by the userland
   allocator and other memory management utilities.
 

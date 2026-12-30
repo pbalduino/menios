@@ -21,6 +21,7 @@ extern "C" {
 #define MAP_FAILED ((void *) -1) // mapping failed
 
 void* kmmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset);
+int kmprotect(void* addr, size_t length, int prot);
 int   kmunmap(void *addr, size_t len);
 
 #ifdef __cplusplus

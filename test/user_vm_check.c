@@ -63,6 +63,20 @@ static int fault_case(unsigned char* p, int kind) {
   int status = 0;
   return pid > 0 && waitpid(pid, &status, 0) == pid && WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV;
 }
+static int private_protections(void) {
+  size_t page = getpagesize();
+  if(page != PAGE) { return 0; }
+  unsigned char* p = mmap(NULL, 3 * page, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+  if(p == MAP_FAILED) { return 0; }
+  p[page] = 61;
+  int ok = mprotect(p + page, page + 1, PROT_NONE) == 0 &&
+           fault_case(p + page, 1) && fault_case(p + 2 * page, 0) &&
+           mprotect(p + page, page, PROT_READ) == 0 && p[page] == 61 &&
+           fault_case(p + page, 0) && mprotect(p, 3 * page, PROT_READ | PROT_WRITE) == 0;
+  if(ok) { p[page]++; ok = p[page] == 62 && p[2 * page] == 0; }
+  return munmap(p, 3 * page) == 0 && ok;
+}
+
 static int shared_surface_permissions(void) {
   int fd = shm_open("/vm-surface-permissions", O_CREAT | O_EXCL | O_RDWR, 0600);
   if(fd < 0 || shm_unlink("/vm-surface-permissions") || ftruncate(fd, 2 * PAGE)) { return 0; }
@@ -716,6 +730,7 @@ int main(int argc, char** argv) {
   check(framebuffer_mode_queries(), "framebuffer-mode-queries");
   check(framebuffer_map_cycle(), "framebuffer-map-lifetime");
   check(user_cpu_check(online), "user-cpu-migration");
+  check(private_protections(), "private-page-protections");
   check(region_scale(), "dynamic-region-scale");
   check(shared_remap_check(), "user-shared-remap");
   check(shared_surface_permissions(), "shared-surface-permissions");

@@ -116,6 +116,7 @@ extern "C" {
 #define SYS_FTRUNCATE 154
 #define SYS_SHM_OPEN 155
 #define SYS_SHM_UNLINK 156
+#define SYS_MPROTECT 10
 
 #ifdef __cplusplus
 }

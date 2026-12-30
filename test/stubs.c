@@ -765,6 +765,11 @@ void* kmmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset
   return MAP_FAILED;
 }
 
+int kmprotect(void* addr, size_t len, int prot) {
+  (void)addr; (void)len; (void)prot;
+  return -ENOSYS;
+}
+
 int kmunmap(void* addr, size_t len) {
   (void)addr;
   (void)len;

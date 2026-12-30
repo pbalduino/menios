@@ -1986,7 +1986,7 @@ bool proc_user_touch_range(proc_info_p proc, virt_addr_t addr, size_t length, bo
     vm_region_t* region = vm_region_find(proc, address);
     uint32_t access = write ? VM_REGION_FLAG_WRITE : VM_REGION_FLAG_READ;
     if(region == NULL || vm_region_is_guard(region, address) ||
-       !(region->flags & VM_REGION_FLAG_USER) || !(region->flags & access)) {
+       !(region->flags & VM_REGION_FLAG_USER) || !(vm_region_access(region, address) & access)) {
       return false;
     }
     bool writable = false, user = false;
@@ -2196,7 +2196,7 @@ long proc_thread_create(uintptr_t entry, uintptr_t routine, uintptr_t arg, size_
   proc_info_p owner = proc_group(current);
   vm_region_t* code = vm_region_find(owner, entry);
   if(!current->user_mode || !code || vm_region_is_guard(code, entry) ||
-     !(code->flags & VM_REGION_FLAG_USER) || !(code->flags & VM_REGION_FLAG_EXEC)) {
+     !(code->flags & VM_REGION_FLAG_USER) || !(vm_region_access(code, entry) & VM_REGION_FLAG_EXEC)) {
     return -EINVAL;
   }
   if(stack_size < PTHREAD_STACK_MIN || stack_size > SIZE_MAX - PAGE_SIZE) { return -EINVAL; }

@@ -222,6 +222,7 @@ static bool clone_region(proc_info_p dst,
   uint32_t child_flags = region->flags & ~VM_REGION_FLAG_DEVICE;
   vm_region_t* dst_region = vm_region_add(dst, region->base, region->length, region->type, child_flags);
   if(!dst_region) { return false; }
+  if(!vm_region_copy_access(dst_region, region)) { goto rollback; }
   dst_region->backing = (region->flags & VM_REGION_FLAG_DEVICE) ? NULL : region->backing;
   vm_backing_ref(dst_region->backing);
   dst_region->data_start = region->data_start;
@@ -239,8 +240,7 @@ static bool clone_region(proc_info_p dst,
   }
 
   size_t pages = (clone_end - clone_start) / PAGE_SIZE;
-  bool writable = (region->flags & VM_REGION_FLAG_WRITE) != 0;
-  bool user = (region->flags & VM_REGION_FLAG_USER) != 0;
+
 
   for(size_t page = 0; page < pages; page++) {
     virt_addr_t vaddr = clone_start + (page * PAGE_SIZE);
@@ -256,13 +256,16 @@ static bool clone_region(proc_info_p dst,
 
     memcpy((void*)physical_to_virtual(dst_phys), (void*)physical_to_virtual(src_phys), PAGE_SIZE);
 
+    uint32_t access = vm_region_access(region, vaddr);
+    bool writable = (access & VM_REGION_FLAG_WRITE) != 0;
+    bool user = (region->flags & VM_REGION_FLAG_USER) && access;
     if(!pmm_map_page_in_root(dst->address_space_root, vaddr, dst_phys, writable, user)) {
       pmm_free_pages(dst_phys, 1);
       goto rollback;
     }
 
     if((region->flags & VM_REGION_FLAG_LAZY) &&
-       !pmm_set_page_executable(dst->address_space_root, vaddr, (region->flags & VM_REGION_FLAG_EXEC) != 0)) {
+       !pmm_set_page_executable(dst->address_space_root, vaddr, (access & VM_REGION_FLAG_EXEC) != 0)) {
       pmm_unmap_page_in_root(dst->address_space_root, vaddr);
       goto rollback;
     }
