@@ -183,6 +183,7 @@ KERNEL_SRC = src/libc/qsort.c src/kernel/fs/ext2/ext2.c $(EXT2_SOURCES) $(TINYCR
 	src/kernel/user/user_demo.c \
 	src/kernel/user/vm.c \
 	src/kernel/user/vm_region.c \
+	src/kernel/core/rbtree.c \
 	src/libc/assert.c \
 	src/libc/ctype.c \
 	src/libc/errno.c \
@@ -1075,7 +1076,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-locale test-unicode test-ext2 test-random test-vm-region test-ahci-dma test-scheduler test-percpu test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl test-cron
+	$(MAKE) test-locale test-unicode test-ext2 test-random test-rbtree test-vm-region test-ahci-dma test-scheduler test-percpu test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl test-cron
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -1431,6 +1432,13 @@ else
 	@echo "Testing inside Docker"
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test"
 endif
+
+.PHONY: test-rbtree
+test-rbtree:
+	@mkdir -p $(BUILD_DIR)/test
+	cc -std=c11 -O2 -Wall -Wextra -Werror -DMENIOS_RBTREE_PROFILE -iquote include \
+		src/kernel/core/rbtree.c test/test_rbtree.c -o $(BUILD_DIR)/test/test_rbtree
+	$(BUILD_DIR)/test/test_rbtree
 
 .PHONY: check-vm test-vm-region
 check-vm: build vm-check-payload test-vm-region
