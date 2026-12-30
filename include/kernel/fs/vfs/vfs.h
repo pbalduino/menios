@@ -67,6 +67,8 @@ int vfs_link(const char* old_path, const char* new_path);
 int vfs_chown(const char* path, uid_t uid, gid_t gid);
 int vfs_symlink(const char* target, const char* path);
 int vfs_readlink(const char* path, char* buf, size_t size);
+int vfs_stat(const char* path, struct stat* result);
+int vfs_fstat(file_t* file, struct stat* result);
 bool vfs_path_info(const char* path, fs_path_info_t* out_info);
 int vfs_unlink(const char* path);
 int vfs_rmdir(const char* path);

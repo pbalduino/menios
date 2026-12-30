@@ -54,6 +54,7 @@ typedef struct {
 #define PT_PHDR 6
 #define PT_TLS 7
 #define PT_GNU_RELRO 0x6474e552
+#define MENIOS_ELF_MAX_PHDRS 128
 #define MENIOS_INTERP "/lib/ld-menios-x86-64.so.1"
 
 #define AT_NULL 0

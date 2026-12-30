@@ -1082,7 +1082,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-locale test-unicode test-ext2 test-random test-rbtree test-vm-region test-ahci-dma test-scheduler test-percpu test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl test-cron
+	$(MAKE) test-dynamic-elf test-locale test-unicode test-ext2 test-random test-rbtree test-vm-region test-ahci-dma test-scheduler test-percpu test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl test-cron
 
 	# Skip host-unsafe tests until proper stubs land.
 	for file in $(HOST_TEST_SRCS); do \
@@ -1476,6 +1476,17 @@ check-random: build vm-check-payload
 		python3 scripts/qemu_vm_validation.py --rng $$mode --image $(IMAGE_NAME).hdd --payload $(OUTPUT_DIR)/vm_check.elf || exit 1; \
 	done
 	python3 scripts/qemu_random_snapshot.py --image $(IMAGE_NAME).hdd --payload $(OUTPUT_DIR)/vm_check.elf
+
+.PHONY: test-dynamic-elf dynamic-elf-check-payload
+ifeq ($(OS_NAME),linux)
+test-dynamic-elf:
+	sh test/dynamic_elf/test.sh
+dynamic-elf-check-payload: $(SDK_LIB) $(SDK_STARTUP) $(SDK_LIB_DIR)/crt0-dynamic.o $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp
+	sh test/dynamic_elf/build.sh
+else
+test-dynamic-elf dynamic-elf-check-payload:
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
+endif
 
 .PHONY: elf-lifecycle-check-payload
 ifeq ($(OS_NAME),linux)

@@ -24,7 +24,7 @@ static inline bool elf_dynamic_plan(const void* bytes, size_t size, size_t page,
      (h->e_type != ET_EXEC && h->e_type != ET_DYN) ||
      h->e_ehsize != sizeof(*h) || h->e_phentsize != sizeof(Elf64_Phdr) ||
      h->e_phoff % 8 || h->e_phoff < sizeof(*h) || h->e_phoff > size || !h->e_phnum ||
-     h->e_phnum > (size - h->e_phoff)/sizeof(Elf64_Phdr)) { return false; }
+     h->e_phnum > MENIOS_ELF_MAX_PHDRS || h->e_phnum > (size - h->e_phoff)/sizeof(Elf64_Phdr)) { return false; }
   const Elf64_Phdr* ph = (const void*)((const char*)bytes + h->e_phoff);
   *plan = (elf_plan_t){.alignment = page};
   bool has_entry = false, has_headers = false;

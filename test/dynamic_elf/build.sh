@@ -13,7 +13,9 @@ for lib in leaf left right; do
 done
 ld -shared --hash-style=sysv -soname libldleaf.so -o "$out/libldleaf.so" "$out/leaf.o"
 for lib in left right; do
-  ld -shared --hash-style=sysv -soname "libld$lib.so" -o "$out/libld$lib.so" "$out/$lib.o" --no-as-needed "$out/libldleaf.so"
+  set --
+  if test "$lib" = right; then set -- -rpath /usr/lib; fi
+  ld "$@" -shared --hash-style=sysv -soname "libld$lib.so" -o "$out/libld$lib.so" "$out/$lib.o" --no-as-needed "$out/libldleaf.so"
 done
 ld -pie --hash-style=sysv --no-dynamic-linker -e _start -o "$out/graph" "$out/simple.o" --no-as-needed "$out/libldleft.so" "$out/libldright.so" -rpath-link "$out"
 for unit in symbols imports reloc_main; do
@@ -37,3 +39,30 @@ for branch in B D; do
   ld -shared --hash-style=sysv -z now -soname "libld$branch.so" -o "$out/libld$branch.so" "$out/branch$branch.o" --no-as-needed "$out/libldbase.so"
 done
 cc -nostdlib -no-pie -Wl,-T,test/dynamic_elf/life.ld -Wl,-E,-z,now,--hash-style=sysv,--dynamic-linker,/lib/ld-menios-x86-64.so.1 -o "$out/life_main" build/sdk/lib/crt0-dynamic.o "$out/life_main.o" -Wl,--no-as-needed "$out/libldB.so" "$out/libldD.so" -Wl,-rpath-link,"$out" -Lbuild/sdk/lib -lmeniosc -lgcc
+# Preserve runtime program headers and dynamic tables; the loader must work
+# even when the ELF header advertises no section-header table at all.
+strip --strip-all "$out/graph" "$out/libldleaf.so"
+python3 - "$out/graph" "$out/libldleaf.so" <<'PY'
+import sys
+for filename in sys.argv[1:]:
+    with open(filename, 'r+b') as stream:
+        stream.seek(40)
+        stream.write(bytes(8))
+        stream.seek(58)
+        stream.write(bytes(6))
+PY
+
+"$target" test/dynamic_elf/negative.c -o "$out/negative"
+python3 - "$out" <<'PYFIX'
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+for src, dest, old, new in (
+    ('fixed', 'bad_interp', b'/lib/ld-menios', b'/lib/xx-menios'),
+    ('graph', 'no_library', b'libldleft.so', b'absentlib.so'),
+    ('reloc-pie', 'no_symbol', b'check_imports', b'absent_symbol'),
+):
+    raw = (root/src).read_bytes()
+    assert old in raw and len(old) == len(new)
+    (root/dest).write_bytes(raw.replace(old, new))
+PYFIX

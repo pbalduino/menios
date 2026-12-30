@@ -83,6 +83,7 @@ static const char* vfs_debug_path(const char* path, char* buffer, size_t buffer_
 }
 
 typedef struct vfs_mount_entry_t {
+  dev_t                      id;
   unsigned                    refs;
   bool                        unmounting;
   char                        path[VFS_PATH_MAX];
@@ -122,6 +123,7 @@ static bool vfs_resolve(vfs_mount_entry_t** pin, const char* path,
                         bool* read_only_out);
 
 static vfs_mount_entry_t* vfs_mounts = NULL;
+static dev_t next_mount_id = 1;
 static kmutex_t           vfs_lock;
 static bool               vfs_initialized = false;
 
@@ -278,7 +280,7 @@ static void vfs_put_mount(void* ptr) {
 
 static void vfs_drop_pin(vfs_mount_entry_t** entry) { vfs_put_mount(*entry); }
 
-bool vfs_path_info(const char* path, fs_path_info_t* out_info) {
+static bool path_info(const char* path, fs_path_info_t* out_info, dev_t* device) {
   vfs_mount_entry_t* pin __attribute__((cleanup(vfs_drop_pin))) = NULL;
   const vfs_fs_driver_t* driver = NULL;
   void* fs_ctx = NULL;
@@ -305,7 +307,30 @@ bool vfs_path_info(const char* path, fs_path_info_t* out_info) {
     out_info->is_read_only = true;
   }
 
+  if(device) { *device = pin->id; }
   return true;
+}
+
+bool vfs_path_info(const char* path, fs_path_info_t* out_info) {
+  return path_info(path, out_info, NULL);
+}
+
+int vfs_stat(const char* path, struct stat* result) {
+  fs_path_info_t info;
+  dev_t device;
+  if(!path_info(path, &info, &device)) { return -ENOENT; }
+  fs_path_info_to_stat(&info, result);
+  result->st_dev = device;
+  return 0;
+}
+
+int vfs_fstat(file_t* file, struct stat* result) {
+  if(!file->ops || !file->ops->stat) { return -ENOSYS; }
+  int rc = file->ops->stat(file, result);
+  if(!rc && file->mount && file->release_mount == vfs_put_mount) {
+    result->st_dev = ((vfs_mount_entry_t*)file->mount)->id;
+  }
+  return rc;
 }
 
 bool vfs_initialize(void) {
@@ -394,6 +419,7 @@ int vfs_attach(const char* path, const vfs_fs_driver_t* driver, void* fs_ctx, co
       if(!strcmp(source,m->source)) { kmutex_unlock(&vfs_lock); return -EBUSY; }
     }
   }
+  if(!next_mount_id) { kmutex_unlock(&vfs_lock); return -ENOSPC; }
   vfs_mount_entry_t* entry = kmalloc(sizeof(vfs_mount_entry_t));
   if(entry == NULL) {
     kmutex_unlock(&vfs_lock);
@@ -402,6 +428,7 @@ int vfs_attach(const char* path, const vfs_fs_driver_t* driver, void* fs_ctx, co
 
   memset(entry, 0, sizeof(*entry));
   memcpy(entry->path, normalized, norm_len + 1);
+  entry->id = next_mount_id++; // mount lock held; never expose a kernel pointer as st_dev.
   entry->path_len = norm_len;
   entry->refs = 1;
   entry->driver = driver;

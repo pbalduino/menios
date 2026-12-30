@@ -1123,13 +1123,9 @@ static int kernel_stat_copy_to_user(const char* user_path, struct stat* user_buf
   int absolute_rc = vfs_walk_path(proc_group(current)->cwd, path, absolute, sizeof(absolute), follow);
   if(absolute_rc < 0) { return absolute_rc; }
 
-  fs_path_info_t info;
-  if(!vfs_path_info(absolute, &info)) {
-    return -ENOENT;
-  }
-
   struct stat kstat;
-  fs_path_info_to_stat(&info, &kstat);
+  int rc = vfs_stat(absolute, &kstat);
+  if(rc) { return rc; }
 
   if(!syscall_copy_to_user(user_buf, &kstat, sizeof(kstat))) {
     return -EFAULT;
@@ -1170,10 +1166,7 @@ static uint64_t syscall_fstat_handler(syscall_frame_t* frame) {
   }
 
   struct stat kstat;
-  int rc = -ENOSYS;
-  if(file->ops != NULL && file->ops->stat != NULL) {
-    rc = file->ops->stat(file, &kstat);
-  }
+  int rc = vfs_fstat(file, &kstat);
   file_unref(file);
 
   if(rc < 0) {

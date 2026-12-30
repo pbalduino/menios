@@ -158,7 +158,11 @@ def main():
             name = f'libld{lib}.so'
             edit(image, '/lib/' + name, directory / name)
         edit(image, '/bin/graph', directory / 'graph')
-        report += '/bin/graph && /bin/echo ELF_GRAPH_OK > /dev/ttyS0\n'
+        report += '/bin/ln /lib/libldleaf.so /usr/lib/libldleaf.so && /bin/graph && /bin/echo ELF_GRAPH_OK > /dev/ttyS0\n'
+    if args.elf_graph and args.elf_reloc:
+        for name in ('bad_interp','no_library','no_symbol','negative'):
+            edit(image, '/bin/' + name, Path('build/test/dynamic-elf') / name)
+        report += '/bin/negative > /dev/ttyS0\n'
     if args.elf_entry:
         directory = Path('build/test/dynamic-elf')
         edit(image, '/lib/ld-menios-x86-64.so.1', directory / 'inspect.so')
@@ -272,6 +276,8 @@ def main():
                         faults = re.findall(r'User page fault at .*terminating pid=(\d+)', text)
                         assert len(faults) == len(set(faults)) == 96, f'unexpected Pixman fault count; see {serial}'
                         print('PASS scalar and SSE2 guarded rows, 96 child SIGSEGVs, canaries and exact ARGB pixels')
+                    if args.elf_graph and args.elf_reloc:
+                        assert '\nELF_FAILURES_OK\n' in text, f'ELF failure statuses; see {serial}'
                     if args.elf_hooks:
                         traces = re.findall(r'^DYNAMIC_TRACE ([A-Za-z0-9!]+)$', text, re.M)
                         expected = ['PL12BDIM' + marker + 'Aidbbal' for marker in ('','','W','C','F','')]

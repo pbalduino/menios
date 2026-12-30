@@ -37,7 +37,7 @@ static bool elf_validate(const Elf64_Ehdr* hdr, size_t size) {
     return false;
   }
 
-  if(hdr->e_phoff == 0 || hdr->e_phentsize != sizeof(Elf64_Phdr)) {
+  if(hdr->e_phoff == 0 || hdr->e_phoff % 8 || hdr->e_phentsize != sizeof(Elf64_Phdr)) {
     serial_printf("ELF: invalid program header table\n");
     return false;
   }
