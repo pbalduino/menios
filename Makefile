@@ -763,7 +763,7 @@ else
 endif
 
 $(foreach p,$(SIMPLE_UTILS),$(eval $(OBJDIR)/usermode/$(p).elf: app/$(p)/$(p).c))
-$(BUILD_DIR)/ports/tcc-0.9.27/tcc: vendor/tcc-dist/tcc-0.9.27.tar.bz2 ports/tcc/build.sh ports/tcc/menios.patch $(SDK_LIB) $(SDK_STARTUP) | sdk
+$(BUILD_DIR)/ports/tcc-0.9.27/tcc: vendor/tcc-dist/tcc-0.9.27.tar.bz2 ports/tcc/build.sh ports/tcc/menios.patch $(SDK_LIB) $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) | sdk
 ifeq ($(OS_NAME),linux)
 	ports/tcc/build.sh
 else
@@ -776,7 +776,7 @@ else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
 endif
 
-$(OBJDIR)/usermode/curl.elf: vendor/curl-dist/curl-8.24.0.tar.xz ports/curl/build.sh ports/curl/menios.patch $(SDK_LIB_DIR)/libmeniostls.a $(SDK_LIB) $(SDK_STARTUP) $(SDK_DIR)/.headers-stamp | sdk
+$(OBJDIR)/usermode/curl.elf: vendor/curl-dist/curl-8.24.0.tar.xz ports/curl/build.sh ports/curl/menios.patch $(SDK_LIB_DIR)/libmeniostls.a $(SDK_LIB) $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp | sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(dir $@)
 	ports/curl/build.sh
@@ -1460,6 +1460,19 @@ check-random: build vm-check-payload
 		python3 scripts/qemu_vm_validation.py --rng $$mode --image $(IMAGE_NAME).hdd --payload $(OUTPUT_DIR)/vm_check.elf || exit 1; \
 	done
 	python3 scripts/qemu_random_snapshot.py --image $(IMAGE_NAME).hdd --payload $(OUTPUT_DIR)/vm_check.elf
+
+.PHONY: elf-lifecycle-check-payload
+ifeq ($(OS_NAME),linux)
+elf-lifecycle-check-payload: $(SDK_LIB) $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp
+	@mkdir -p $(BUILD_DIR)/test/elf-lifecycle
+	$(SDK_BIN_DIR)/menios-gcc -ffunction-sections -fdata-sections -c test/elf_lifecycle/archive.c -o $(BUILD_DIR)/test/elf-lifecycle/archive.o
+	$(SDK_BIN_DIR)/menios-ar rcs $(BUILD_DIR)/test/elf-lifecycle/hooks.a $(BUILD_DIR)/test/elf-lifecycle/archive.o
+	$(SDK_BIN_DIR)/menios-gcc -ffunction-sections -fdata-sections -Wl,--gc-sections test/elf_lifecycle/hooks.c $(BUILD_DIR)/test/elf-lifecycle/hooks.a -o $(BUILD_DIR)/test/elf-lifecycle/hooks.elf
+	$(SDK_BIN_DIR)/menios-gcc -Wl,--gc-sections test/elf_lifecycle/check.c -o $(BUILD_DIR)/test/elf-lifecycle/check.elf
+else
+elf-lifecycle-check-payload:
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
+endif
 
 .PHONY: ipc-check-payload
 ipc-check-payload: $(SDK_LIB) $(SDK_STARTUP) $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp

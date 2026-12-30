@@ -1,6 +1,6 @@
 # Project diagrams
 
-The full and libc views include the 2026-12-29 local IPC update (#105 and #401) and the open SDK lifecycle prerequisite (#487) for the Pixman build (#481). They were updated on 2026-12-19 for the Unicode console, keyboard, filenames, text processing and regional locales (#128–#133), UTF-8 codec (#127) and wide-character libc support (#343). The other focused views were last checked on 2026-12-17. Green boxes are closed issues
+The full and libc views include the 2026-12-29 local IPC update (#105 and #401) and the completed SDK lifecycle prerequisite (#487) for the Pixman build (#481). They were updated on 2026-12-19 for the Unicode console, keyboard, filenames, text processing and regional locales (#128–#133), UTF-8 codec (#127) and wide-character libc support (#343). The other focused views were last checked on 2026-12-17. Green boxes are closed issues
 and yellow boxes are open issues. A solid arrow runs from a prerequisite to
 the issue that uses it. Dashed blue arrows connect a subtask to its tracker.
 A dotted arrow identifies a duplicate. Closure can also mean that work moved to

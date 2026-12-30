@@ -3,6 +3,7 @@
 #include <limits.h>
 #include <float.h>
 #include <menios/syscall.h>
+#include <menios/pthread_internal.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -34,6 +35,7 @@ static atomic_uint rand_state = ATOMIC_VAR_INIT(1u);
 #define ATEXIT_MAX_HANDLERS 32
 static void (*atexit_handlers[ATEXIT_MAX_HANDLERS])(void) = {0};
 static size_t atexit_handler_count = 0;
+static bool atexit_drained;
 static atomic_flag atexit_lock = ATOMIC_FLAG_INIT;
 
 int rand_r(unsigned* seed) {
@@ -155,12 +157,9 @@ static inline void allocator_unlock_guard(void) {
 #include "allocator_debug.h"
 #endif
 
-void __menios_fini_libc(int status);
+void __menios_fini_libc(void);
 
 #ifdef MENIOS_HOST_TEST
-void __menios_fini_libc(int status) {
-  (void)status;
-}
 
 static inline long __menios_syscall0(long number) {
   (void)number;
@@ -2040,6 +2039,11 @@ int atexit(void (*func)(void)) {
     return -1;
   }
   libc_lock(&atexit_lock);
+  if(atexit_drained) {
+    libc_unlock(&atexit_lock);
+    errno = EBUSY;
+    return -1;
+  }
   if(atexit_handler_count >= ATEXIT_MAX_HANDLERS) {
     libc_unlock(&atexit_lock);
     errno = ENOMEM;
@@ -2053,7 +2057,11 @@ int atexit(void (*func)(void)) {
 void __menios_atexit_run(void) {
   for(;;) {
     libc_lock(&atexit_lock);
-    if(!atexit_handler_count) { libc_unlock(&atexit_lock); return; }
+    if(!atexit_handler_count) {
+      atexit_drained = true;
+      libc_unlock(&atexit_lock);
+      return;
+    }
     void (*handler)(void) = atexit_handlers[--atexit_handler_count];
     libc_unlock(&atexit_lock);
     if(handler != NULL) {
@@ -2071,7 +2079,15 @@ void _exit(int status) {
 }
 
 void exit(int status) {
-  __menios_fini_libc(status);
+  static _Atomic(struct pthread_context*) exit_owner;
+  struct pthread_context* self = __menios_pthread_context();
+  struct pthread_context* expected = NULL;
+  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
+  if(!atomic_compare_exchange_strong(&exit_owner, &expected, self)) {
+    if(expected == self) { _exit(status); }
+    pthread_exit(NULL);
+  }
+  __menios_fini_libc();
   _exit(status);
 }
 #endif

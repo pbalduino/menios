@@ -113,7 +113,7 @@ cairo_show_text(cr, "meniOS");
 - Required by Cairo for all pixel-level operations
 - Handles actual rasterization of vector paths to pixels
 - Optimized fast paths for common operations
-- The Pixman 0.46.4 port is open. Its upstream constructor initializes the implementation dispatch table before `main`. The static SDK must demonstrate this lifecycle in QEMU before #481 enables the constructor configuration. [SDK contract #487](../design/userland_toolchain.md#static-elf-startup-and-termination) · [Pixman build #481](https://github.com/pbalduino/menios/issues/481)
+- The Pixman 0.46.4 port is open. Its upstream constructor initializes the implementation dispatch table before `main`. The static SDK runs this hook sequence in QEMU. Enabling and validating the upstream configuration in Pixman remains part of #481. [SDK contract #487](../design/userland_toolchain.md#static-elf-startup-and-termination) · [Pixman build #481](https://github.com/pbalduino/menios/issues/481)
 
 #### 3. FreeType (#398)
 **Purpose:** Font rendering library (Cairo dependency for text)

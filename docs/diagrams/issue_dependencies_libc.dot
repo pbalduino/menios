@@ -6,7 +6,7 @@ digraph Issues {
     issue105 [label="#105  closed\nUnix domain sockets and descriptor passing", fillcolor="#d7eddf"];
     issue401 [label="#401  closed\nPOSIX shared memory", fillcolor="#d7eddf"];
     issue481 [label="#481  open\nConfigure the static Pixman SDK build\nand upstream initialization", fillcolor="#fff0c5"];
-    issue487 [label="#487  open\nRun static ELF constructors\nand destructors in userspace", fillcolor="#fff0c5"];
+    issue487 [label="#487  closed\nRun static ELF constructors\nand destructors in userspace", fillcolor="#d7eddf"];
     issue71 [label="#71  closed\nTrack BSD socket API and libc\nintegration", fillcolor="#d7eddf"];
     issue96 [label="#96  closed\nImplement file descriptor\nmanagement and pipes", fillcolor="#d7eddf"];
     issue109 [label="#109  closed\nImplement pthread API and POSIX\nthreading support", fillcolor="#d7eddf"];

@@ -21,6 +21,7 @@ struct _IO_FILE {
   int           orientation;
   unsigned      pushback_count;
   unsigned char pushback[8];
+  struct _IO_FILE* next_open;
 };
 
 #endif /* MENIOS_STDIO_INTERNAL_H */

@@ -463,7 +463,7 @@ digraph Issues {
     issue484 [label="#484  open\nValidate Pixman scalar and SSE2\npixels under guest preemption", fillcolor="#fff0c5"];
     issue485 [label="#485  open\nValidate optional Pixman SSSE3\nacceleration", fillcolor="#fff0c5"];
     issue486 [label="#486  open\nExpose getpagesize and mprotect for\nPixman guarded-memory tests", fillcolor="#fff0c5"];
-    issue487 [label="#487  open\nRun static ELF constructors\nand destructors in userspace", fillcolor="#fff0c5"];
+    issue487 [label="#487  closed\nRun static ELF constructors\nand destructors in userspace", fillcolor="#d7eddf"];
 
     issue6 -> issue99;
     issue12 -> issue101;

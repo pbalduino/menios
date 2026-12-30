@@ -17,6 +17,7 @@
 #include <menios/syscall_user.h>
 #include "stdio_private.h"
 #include <menios/pthread_internal.h>
+#include <menios/libc_lock.h>
 
 enum {
   FILE_FLAG_CAN_READ   = 1u << 0,
@@ -396,6 +397,18 @@ static bool multiply_will_overflow(size_t a, size_t b, size_t* out) {
   return true;
 }
 
+// Dynamic streams stay registered until fclose or the final process flush.
+static atomic_flag open_streams_lock = ATOMIC_FLAG_INIT;
+static FILE* open_streams;
+
+static FILE* register_stream(FILE* stream) {
+  libc_lock(&open_streams_lock);
+  stream->next_open = open_streams;
+  open_streams = stream;
+  libc_unlock(&open_streams_lock);
+  return stream;
+}
+
 FILE* fopen(const char* filename, const char* mode) {
   if(filename == NULL || mode == NULL) {
     errno = EINVAL;
@@ -458,7 +471,7 @@ FILE* fopen(const char* filename, const char* mode) {
     stream->offset = position;
   }
 
-  return stream;
+  return register_stream(stream);
 }
 
 FILE* fdopen(int fd, const char* mode) {
@@ -509,7 +522,7 @@ FILE* fdopen(int fd, const char* mode) {
     stream->offset = position;
   }
 
-  return stream;
+  return register_stream(stream);
 }
 
 static int close_underlying_fd(FILE* stream) {
@@ -547,6 +560,11 @@ int fclose(FILE* stream) {
     stream->last_op = FILE_LAST_OP_NONE;
     stream->flags = 0;
   } else {
+    libc_lock(&open_streams_lock);
+    FILE** link = &open_streams;
+    while(*link && *link != stream) { link = &(*link)->next_open; }
+    if(*link) { *link = stream->next_open; }
+    libc_unlock(&open_streams_lock);
     __menios_stream_leave(&guard);
     free(stream);
   }
@@ -556,6 +574,30 @@ int fclose(FILE* stream) {
     return EOF;
   }
   return 0;
+}
+
+// The exit owner calls this once, after all user callbacks. Pin each stream
+// with its FILE lock before dropping the list lock. fclose takes these locks
+// in the opposite order, so never wait for a FILE while holding the list lock.
+void __menios_flush_open_streams(void) {
+  fflush(stdin);  // freopen may have made stdin an output stream.
+  fflush(NULL);
+  for(;;) {
+    libc_lock(&open_streams_lock);
+    FILE* stream = open_streams;
+    if(!stream) { libc_unlock(&open_streams_lock); return; }
+    if(ftrylockfile(stream)) {
+      libc_unlock(&open_streams_lock);
+#ifndef MENIOS_HOST_TEST
+      __menios_syscall0(SYS_YIELD);
+#endif
+      continue;
+    }
+    open_streams = stream->next_open;
+    libc_unlock(&open_streams_lock);
+    stream_flush_write(stream);
+    funlockfile(stream);
+  }
 }
 
 int fflush(FILE* stream) {
