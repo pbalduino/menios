@@ -37,6 +37,8 @@ leave the caller's executable, descriptors and other threads in place.
 
 The userspace interpreter maps DSOs, resolves symbols, applies RELA entries,
 seals RELRO and validates callbacks. The dynamic startup object initializes
-the process runtime before invoking application code.
+per-module TLS and the process runtime before invoking application code. The same interpreter handles later plugin loads and releases. Fully file-backed immutable DSO pages can share physical frames across processes.
 [Initial stack](per_process_vm.md#interpreter-process-entry) ·
 [Interpreter and lifecycle ABI](../userspace/dynamic_linker.md)
+
+![Kernel, interpreter and shared libc execution paths](../diagrams/dynamic_linking.png)

@@ -307,3 +307,21 @@ format and 96 distinct child processes. Valid 33-pixel OVER rows placed at
 the end of accessible pages matched both the independent ARGB oracle and
 canary-padded rows. The broader Pixman port and preemption suite are tracked
 in #481 and #484.
+
+## Resident shared-library pages
+
+SYS_MAP_IMAGE retains an immutable file snapshot for each mapping. When
+faulting a complete read-only or RX file page, the kernel looks up the
+VFS mount device, inode and file offset, and compares all 4096 snapshot bytes
+before reusing a resident frame. A rewrite, unlink or inode reuse preserves
+older views. Partial pages, writable segments, GOT, TLS and BSS have private
+frames. Fork can refault immutable image pages from their original snapshot.
+
+The cache holds up to 512 frames. At capacity, an unmatched page is privately
+allocated. Each installed PTE owns one reference. Unmap detaches the PTE
+before releasing that reference and the last release frees the frame.
+Userspace page faults and address-space mutations run on the bootstrap CPU.
+Image teardown quiesces sibling threads before invalidation. The
+`image_shared_frames`, `image_shared_mappings` and `image_private_pages`
+fields of `/proc/meminfo` describe resident image pages. PMM physical
+totals already include the underlying frames once. [Guest measurements](../userspace/dynamic_linker.md#guest-regression-and-measurements)

@@ -1,0 +1,29 @@
+digraph DynamicELF {
+    graph [rankdir=LR, bgcolor=white, nodesep=0.35, ranksep=0.6];
+    node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, color="#475569", fillcolor="#edf4fc"];
+    edge [fontname="Helvetica", fontsize=10, color="#475569"];
+    subgraph cluster_kernel {
+        label="Kernel"; color="#b7c8dc"; fontname="Helvetica";
+        exec [label="exec\nMap main and interpreter"];
+        vm [label="SYS_MAP_IMAGE\nGuarded file snapshot"];
+        pages [label="First page fault\nShare eligible RX / RO frames"];
+        vm -> pages;
+    }
+    subgraph cluster_loader {
+        label="ld-menios-x86-64.so.1"; color="#b7c8dc"; fontname="Helvetica";
+        graphload [label="Load dependency graph\nTrack identities and references"];
+        relocate [label="Relocate, seal RELRO\nPublish TLS and collect hooks"];
+        graphload -> relocate;
+    }
+    subgraph cluster_user {
+        label="Application and shared libc"; color="#b7c8dc"; fontname="Helvetica";
+        crt [label="crt0-dynamic\nInstall thread context and TLS"];
+        main [label="Constructors, then main"];
+        plugin [label="dlopen / dlsym / dlclose"];
+        crt -> main -> plugin;
+    }
+    exec -> graphload [label="entry + auxv"];
+    graphload -> vm [label="map DSO"];
+    relocate -> crt [label="startup handoff"];
+    plugin -> graphload [label="runtime load"];
+}

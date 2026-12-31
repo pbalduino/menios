@@ -1,10 +1,6 @@
 # Project diagrams
 
-The 2026-12-30 snapshot includes all 488 GitHub issues through #514. The
-compiler, libc and full views show the completed sequence from private mmap
-protection (#486) through dynamic ELF lifecycle (#495). The edge from #486
-to #491 refers to the VM API. The default image now includes the interpreter.
-Per-module TLS (#496) and the shared SDK (#497) remain open.
+The project map covers the 488 issues through #514. The 2026-12-31 update records the delivery of the dynamic linker (#346), per-module TLS (#496), shared SDK (#497), plugin API (#498) and memory-sharing and lazy-binding optimizations (#499). The compiler view follows SDK prerequisites. The libc and full views include all nine phases.
 [Interpreter ABI and regressions](userspace/dynamic_linker.md)
 
 The full view includes the intrusive tree (#490), its VM region-map consumer (#489) and downstream GUI scale validation. The full and libc views include the 2026-12-29 local IPC and shared-surface backing updates (#105, #401 and #488) and the completed SDK lifecycle prerequisite (#487) for the Pixman build (#481). They were updated on 2026-12-19 for the Unicode console, keyboard, filenames, text processing and regional locales (#128–#133), UTF-8 codec (#127) and wide-character libc support (#343). The other focused views were last checked on 2026-12-17. Green boxes are closed issues
@@ -23,6 +19,7 @@ another issue, as happened with #341 and the socket tracker #71.
 | Framebuffer mappings | Display memory, backbuffer references and the lifetime of a forked copy | [DOT](diagrams/framebuffer_mapping.dot) | [PNG](diagrams/framebuffer_mapping.png) |
 | Kernel randomness | First seed, periodic reseeding, request limit and VM restore | [DOT](diagrams/kernel_random.dot) | [PNG](diagrams/kernel_random.png) |
 | Default disk | BIOS boot partition, FAT32 ESP, ext2 root and VFS mount paths | [DOT](diagrams/storage_layout.dot) | [PNG](diagrams/storage_layout.png) |
+| Dynamic linking | Executable startup, shared DSO mappings, TLS and runtime loading | [DOT](diagrams/dynamic_linking.dot) | [PNG](diagrams/dynamic_linking.png) |
 | Kernel dispatch | User pthread placement, service on the bootstrap processor, blocking and wakeup | [DOT](diagrams/kernel_dispatch.dot) | [PNG](diagrams/kernel_dispatch.png) |
 
 The full graph includes GitHub blocking relations and sub-issues, prerequisites

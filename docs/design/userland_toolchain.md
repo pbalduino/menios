@@ -1,4 +1,4 @@
-# Userland SDK and static executables
+# Userland SDK
 
 `make sdk` stages the toolchain under `build/sdk`. Application code includes
 the exported headers and implements `main`. The compiler wrapper supplies the
@@ -16,6 +16,7 @@ readelf -lW /tmp/echo.elf
 | `include/` | C library and meniOS ABI headers |
 | `lib/crt0-dynamic.o` | AMD64 interpreter handoff and registration of process-wide dynamic lifecycle hooks |
 | `lib/crt0.o` | Entry, libc initialization, call to main and process exit |
+| `lib/libmeniosc.so.1`, `lib/libm.so.1` | Shared C, pthread, runtime loading and math interfaces |
 | `lib/libmeniosc.a` | C runtime and syscall wrappers |
 | `lib/libm.a` | Real math functions and the x86-64 floating-point environment |
 | `lib/user_elf.ld` | Static ELF layout shared with the kernel |
@@ -71,8 +72,7 @@ status. Pixman's static build can now enable upstream constructor initialization
 
 `make dynamic-elf-check-payload` builds fixed and PIE mains, a relocation-free
 test interpreter, PIC shared objects and a lifecycle example using the SDK libc.
-The default compiler wrapper continues to select static linkage. The dynamic
-fixture build invokes the linker explicitly with SysV hashing and eager binding.
+The default compiler wrapper continues to select static linkage. Set `MENIOS_LINK_MODE=dynamic` for a dynamic PIE and pass `-shared` for a PIC library. The SDK selects the target interpreter, SysV hashing and eager binding.
 [Build recipes](../../test/dynamic_elf/build.sh) ·
 [Target interpreter ABI](../userspace/dynamic_linker.md)
 

@@ -1,5 +1,5 @@
 digraph Issues {
-    graph [label="Userspace libraries and descriptor readiness | 2026-12-30", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
+    graph [label="Userspace libraries and descriptor readiness | 2026-12-31", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
     node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, color="#475569"];
     edge [color="#475569", arrowsize=0.65];
     rankdir=LR;
@@ -37,7 +37,7 @@ digraph Issues {
     issue343 [label="#343  closed\nImplement wide-character and\nmultibyte string support", fillcolor="#d7eddf"];
     issue344 [label="#344  closed\nImplement extended math library\nfunctions", fillcolor="#d7eddf"];
     issue345 [label="#345  open\nImplement regex and POSIX pattern\nmatching", fillcolor="#fff0c5"];
-    issue346 [label="#346  open\nELF dynamic linking and shared\nlibraries (umbrella tracker)", fillcolor="#fff0c5"];
+    issue346 [label="#346  closed\nELF dynamic linking and shared\nlibraries (umbrella tracker)", fillcolor="#d7eddf"];
     issue347 [label="#347  closed\nImplement TTY helper functions\n(ttyname, isatty, ctermid)", fillcolor="#d7eddf"];
     issue348 [label="#348  closed\nImplement poll() and bounded\ndescriptor readiness", fillcolor="#d7eddf"];
     issue363 [label="#363  closed\nSeparate debug messages from\nstderr using serial port file\ndescriptor", fillcolor="#d7eddf"];
@@ -66,10 +66,10 @@ digraph Issues {
     issue493 [label="#493  closed\nImplement the freestanding\nuserspace ELF dynamic loader and\ndependency graph", fillcolor="#d7eddf"];
     issue494 [label="#494  closed\nImplement x86-64 ELF eager\nrelocations and dynamic symbol\nresolution", fillcolor="#d7eddf"];
     issue495 [label="#495  closed\nImplement dynamic ELF shared-\nlibrary initialization and\nfinalization lifecycle", fillcolor="#d7eddf"];
-    issue496 [label="#496  open\nImplement ELF dynamic TLS and\nper-module thread-local storage", fillcolor="#fff0c5"];
-    issue497 [label="#497  open\nBuild shared libc, libm and\ndynamic SDK/toolchain support for\nmeniOS", fillcolor="#fff0c5"];
-    issue498 [label="#498  open\nExpose dlopen, dlsym, dlclose and\ndlerror in the meniOS SDK", fillcolor="#fff0c5"];
-    issue499 [label="#499  open\nOptimize dynamic linking with\nshared file-backed pages and\noptional lazy binding", fillcolor="#fff0c5"];
+    issue496 [label="#496  closed\nImplement ELF dynamic TLS and\nper-module thread-local storage", fillcolor="#d7eddf"];
+    issue497 [label="#497  closed\nBuild shared libc, libm and\ndynamic SDK/toolchain support for\nmeniOS", fillcolor="#d7eddf"];
+    issue498 [label="#498  closed\nExpose dlopen, dlsym, dlclose and\ndlerror in the meniOS SDK", fillcolor="#d7eddf"];
+    issue499 [label="#499  closed\nOptimize dynamic linking with\nshared file-backed pages and\noptional lazy binding", fillcolor="#d7eddf"];
 
     issue96 -> issue305;
     issue96 -> issue348;

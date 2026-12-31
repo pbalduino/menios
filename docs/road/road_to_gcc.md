@@ -2,11 +2,10 @@
 
 🎯 **Goal**: Enable native compilation of C programs on meniOS itself, starting with cross-compilation toolchain and eventually running GCC natively.
 
-The native interpreter can load fixed executables and PIEs, resolve AMD64
-RELA entries eagerly, seal RELRO and initialize or finalize a graph of shared
-objects. The SDK's dynamic startup object works with a single libc linked
-into the main executable. The next toolchain stages are per-module TLS (#496)
-and shared libc/libm plus dynamic compiler-driver support (#497).
+The SDK builds dynamic PIE executables and target shared libraries. The native
+interpreter supports per-module TLS, plugins, optional lazy PLT binding and
+sharing immutable DSO pages across processes. The image ships shared libc
+and libm. Native GCC and its C++ runtime are separate stages.
 [Interpreter ABI and guest fixtures](../userspace/dynamic_linker.md)
 
 ## 📊 **Progress Overview**
@@ -271,7 +270,7 @@ Test native compilation workflow
 - ✅ Can use `printf("Hello, World!\n")`
 - ✅ Can use `malloc()` and `free()`
 - ✅ Can open/read/write files with standard C APIs
-- ✅ All /bin utilities use shared libc
+- ✅ The cross SDK can build a PIE using shared libc. Packaged utilities still default to static linkage.
 
 ### Native Compilation (Phase 4) Complete When:
 - ✅ TCC runs on meniOS and compiles programs
