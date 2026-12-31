@@ -101,6 +101,22 @@ static void test_retry_failed_mount_rollback(void) {
   TEST_ASSERT_EQUAL_UINT(0,live);
 }
 
+static void test_removed_volume_teardown(void) {
+  TEST_ASSERT_EQUAL_INT(0, ext2_mount_at(&disk, "/test", 0));
+  parent.removed = true;
+  fail_flush = true;
+  count_writes = true;
+  mutation_writes = 0;
+  TEST_ASSERT_EQUAL_INT(-EIO, mounted->unmount(context));
+  TEST_ASSERT_EQUAL_INT(0, mounted->unmount(context));
+  mounted->destroy(context);
+  TEST_ASSERT_EQUAL_UINT(0, mutation_writes);
+  TEST_ASSERT_EQUAL_UINT(0, live);
+  parent.removed = fail_flush = count_writes = false;
+  TEST_ASSERT_EQUAL_INT(0, ext2_mount_at(&disk, "/test", 0));
+  TEST_ASSERT_EQUAL_INT(0, mounted->unmount(context));
+  mounted->destroy(context);
+}
 static void test_sync_retry_and_visibility(void) {
   file_t *writer, *reader, *directory, *fresh;
   TEST_ASSERT_EQUAL_INT(0, ext2_mount_at(&disk,"/test",0));
@@ -436,6 +452,7 @@ int main(int argc,char** argv) {
     RUN_TEST(test_inode_exhaustion);
     RUN_TEST(test_sync_retry_and_visibility);
     RUN_TEST(test_retry_failed_mount_rollback);
+    RUN_TEST(test_removed_volume_teardown);
   } else {
     if(!strcmp(argv[2],"recover")) { RUN_TEST(test_read_only_cycles); }
     writable = true;

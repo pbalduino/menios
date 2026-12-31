@@ -469,14 +469,14 @@ static int ext4_flush_volume(struct ext4_mountpoint *mp, bool unmount)
 	return rc;
 }
 
-int ext4_umount(const char *mount_point)
+static int unmount_volume(const char *mount_point, bool removed)
 {
 	int i;
 	int r;
 	struct ext4_mountpoint *mp = 0;
 
 	for (i = 0; i < CONFIG_EXT4_MOUNTPOINTS_COUNT; ++i) {
-		if (!strcmp(s_mp[i].name, mount_point)) {
+		if (s_mp[i].mounted && !strcmp(s_mp[i].name, mount_point)) {
 			mp = &s_mp[i];
 			break;
 		}
@@ -485,18 +485,31 @@ int ext4_umount(const char *mount_point)
 	if (!mp)
 		return ENODEV;
 
-	r = ext4_flush_volume(mp, true);
-	if (r != EOK)
-		return r;
+	if (removed) {
+		ext4_bcache_discard(mp->fs.bdev->bc);
+	} else {
+		r = ext4_flush_volume(mp, true);
+		if (r != EOK)
+			return r;
+		ext4_bcache_cleanup(mp->fs.bdev->bc);
+	}
 
 	mp->mounted = 0;
-
-	ext4_bcache_cleanup(mp->fs.bdev->bc);
 	ext4_bcache_fini_dynamic(mp->fs.bdev->bc);
 
 	r = ext4_block_fini(mp->fs.bdev);
 	mp->fs.bdev->fs = NULL;
 	return r;
+}
+
+int ext4_umount(const char *mount_point)
+{
+	return unmount_volume(mount_point, false);
+}
+
+int ext4_umount_removed(const char *mount_point)
+{
+	return unmount_volume(mount_point, true);
 }
 
 static struct ext4_mountpoint *ext4_get_mount(const char *path)

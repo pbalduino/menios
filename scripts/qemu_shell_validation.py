@@ -145,10 +145,10 @@ def main():
                                  "two LUNs and partition scan")
                     if args.usb == "xhci":
                         wait_for(lambda t: "keyboard ready" in t and "mouse ready" in t, "nested USB HID")
-                    def checked(text, program):
+                    def checked(text, program, status=0):
                         start = len(log())
                         line(text)
-                        wait_for(lambda t: f"Process {program} exited with status 0" in t[start:], text)
+                        wait_for(lambda t: f"Process {program} exited with status {status << 8}\n" in t[start:], text)
                     def inventory():
                         start = len(log())
                         checked("lsh > /dev/ttyS0", "lsh")
@@ -181,6 +181,11 @@ def main():
                         start = len(log())
                         qmp("device_del", {"id":"hub"})
                         wait_for(lambda t: t[start:].count("usb: detached address=") >= 4, "nested hub teardown")
+                    start = len(log())
+                    qmp("device_del", {"id": "stick"})
+                    wait_for(lambda t: "usb: detached address=" in t[start:], "removal while mounted")
+                    checked("umount /home", "umount", 1)
+                    checked("umount /home", "umount")
                     print(f"PASS {args.usb} ext2 write, unplug, reconnect and read")
                     return
                 if args.unicode_only:

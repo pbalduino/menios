@@ -7,6 +7,7 @@
 #include <kernel/serial.h>
 #include <ext4.h>
 #include <ext4_types.h>
+#include <ext4_fs.h>
 #include <ext4_inode.h>
 #include <kernel/tsc.h>
 #include <errno.h>
@@ -22,7 +23,7 @@ struct volume {
   char prefix[40];
   struct open_file* open_files;
   struct volume* next_teardown;
-  bool mounted;
+  bool mounted, removal_reported;
   uint64_t unmount_errors;
 };
 // lwext4 resolves every path through a shared mountpoint array.
@@ -445,9 +446,22 @@ static int change_times(void* ctx,const char* path,const struct timespec times[2
   int rc = ext4_atime_set(name,times ? times[0].tv_sec : now);
   return rc ? -rc : -ext4_mtime_set(name,times ? times[1].tv_sec : now);
 }
+static bool medium_removed(struct volume* v) {
+  return __atomic_load_n(&block_device_origin(v->disk)->removed,__ATOMIC_ACQUIRE);
+}
+
 static int unmount_volume(void* ctx) {
   struct volume* v = ctx;
   LOCK_LIBRARY();
+  if(medium_removed(v)) {
+    if(!v->removal_reported && !v->bd.fs->read_only) {
+      v->removal_reported = true;
+      return -EIO;
+    }
+    int rc = ext4_umount_removed(v->prefix);
+    if(!rc) { v->mounted = false; }
+    return -rc;
+  }
   uint64_t seq = block_device_error_seq(v->disk);
   if(v->unmount_errors != seq) {
     v->unmount_errors = seq;
@@ -459,7 +473,8 @@ static int unmount_volume(void* ctx) {
   return -rc;
 }
 static int release_volume(struct volume* v) {
-  int rc = v->mounted ? ext4_umount(v->prefix) : 0;
+  int rc = 0;
+  if(v->mounted) rc = medium_removed(v) ? ext4_umount_removed(v->prefix) : ext4_umount(v->prefix);
   if(rc) { return -rc; }
   ext4_device_unregister(v->disk->name);
   block_device_put(v->disk);
@@ -479,13 +494,14 @@ static void destroy_locked(struct volume* v) {
 }
 
 static int retry_teardown(block_device_t* disk) {
-  for(struct volume** slot = &pending_teardowns; *slot; slot = &(*slot)->next_teardown) {
+  struct volume** slot = &pending_teardowns;
+  while(*slot) {
     struct volume* v = *slot;
-    if(v->disk != disk) { continue; }
+    if(v->disk != disk && !medium_removed(v)) { slot = &v->next_teardown; continue; }
     struct volume* next = v->next_teardown;
     int rc = release_volume(v);
-    if(!rc) { *slot = next; }
-    return rc;
+    if(rc) { return rc; }
+    *slot = next;
   }
   return 0;
 }

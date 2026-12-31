@@ -58,3 +58,5 @@ The checked-in reference measurements observed 756 block-cache misses on the rep
 ## Regression coverage
 
 `make test` covers the host VFS, FAT32, ext2 and block cache. The ext2 suite includes a sparse file with data beyond 4 GiB, disk and inode exhaustion, device errors and crash recovery. The QEMU storage runner synchronizes a file and directory, restarts the guest on the same volume and verifies the result with an offline filesystem check. The shell runner verifies directory listings and mount isolation. The Filesystems workflow builds both disk layouts, checks a restored backup byte for byte and publishes benchmark JSON and a rendered guide. [Regression commands](../architecture/filesystem.md#regression-checks) · [CI workflow](../../.github/workflows/filesystems.yml)
+
+For USB disks, unmount before unplugging. After surprise removal of a writable ext2 volume, close its open files and leave its mount directory. The first `umount` reports the I/O error. Repeat it to release the disconnected volume. The guest USB regression covers clean and surprise removal on both controller types. [USB storage](../architecture/usb.md)

@@ -150,6 +150,8 @@ int ext4_mount(const char *dev_name,
  *
  * @return  Standard error code */
 int ext4_umount(const char *mount_point);
+/* Permanently disconnected medium, after outstanding file references drain. */
+int ext4_umount_removed(const char *mount_point);
 
 /**@brief   Starts journaling. Journaling start/stop functions are transparent
  *          and might be used on filesystems without journaling support.

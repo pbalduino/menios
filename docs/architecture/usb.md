@@ -12,7 +12,7 @@ HID keyboards feed the same Set 1 and UTF-8 translation path as the PS/2 keyboar
 
 ## Removable disks
 
-Bulk-Only Transport binds SCSI interfaces and probes up to 16 logical units. Each usable LUN receives a new `usbN` identity. The worker scans its partition table, so, for example, the third GPT partition on the first LUN is `/dev/usb0p3`. The block cache and filesystems retain the media identity across unplug. An existing mount cannot start using a different drive inserted into the same port. Unmount writable media before removing it to flush pending changes.
+Bulk-Only Transport binds SCSI interfaces and probes up to 16 logical units. Each usable LUN receives a new `usbN` identity. The worker scans its partition table, so, for example, the third GPT partition on the first LUN is `/dev/usb0p3`. The block cache and filesystems retain the media identity across unplug. An existing mount cannot start using a different drive inserted into the same port. Unmount writable media before removing it to flush pending changes. If the disk is removed while ext2 is mounted for writing, the first unmount reports `EIO`. A second unmount releases that disconnected volume and its cache. Any unwritten data on that volume is lost.
 
 ## Validation
 
