@@ -31,7 +31,7 @@ jobs:
           fi
           make build DISK_SIZE_MIB=288
           cmp build/toolchains/native/bin/ld build/bin/bin/ld
-          make vm-check-payload ipc-check-payload curl-check-payload tls-check-payload
+          make vm-check-payload ipc-check-payload curl-check-payload tls-check-payload dynamic-elf-check-payload elf-lifecycle-check-payload
           make test
           python3 scripts/build_disk.py build/test/fat.hdd build/bin config/network.conf fat32 --size-mib 144
       - name: Check images and restore backups
@@ -45,6 +45,7 @@ jobs:
           python3 scripts/qemu_iso_validation.py --tls unseeded --timeout 180
           python3 scripts/qemu_iso_validation.py --https seeded --timeout 180
           python3 scripts/qemu_iso_validation.py --https unseeded --timeout 180
+          python3 scripts/qemu_iso_validation.py --elf-sdk --elf-hooks --elf-reloc --elf-graph --elf-lifecycle --timeout 240
           python3 scripts/qemu_iso_validation.py --ipc --timeout 180
           python3 scripts/qemu_vm_validation.py
           python3 scripts/qemu_vm_validation.py --storage

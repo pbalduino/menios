@@ -310,7 +310,7 @@ SDK_OBJ_DIR     = $(SDK_DIR)/obj
 PTHREAD_SOURCES = user/libc/pthread.c user/libc/pthread_keys.c user/libc/pthread_attr.c \
 	user/libc/pthread_syncattr.c user/libc/pthread_sync.c
 
-USERLIBC_SOURCES = user/libc/multibyte.c user/libc/wideio.c user/libc/dirname.c src/libc/zoneinfo.c user/libc/symlink.c src/libc/qsort.c user/libc/mount.c user/libc/getrandom.c \
+USERLIBC_SOURCES = user/libc/dlfcn.c user/libc/multibyte.c user/libc/wideio.c user/libc/dirname.c src/libc/zoneinfo.c user/libc/symlink.c src/libc/qsort.c user/libc/mount.c user/libc/getrandom.c \
 	user/libc/threads.c \
 	$(PTHREAD_SOURCES) \
 	user/libc/init.c \
@@ -347,6 +347,8 @@ CRT_SOURCES = user/crt/crt0.S
 USERLIBC_CFLAGS = $(USER_CCFLAGS) -Iuser/libc
 
 USERLIBC_OBJS = $(patsubst %.c,$(SDK_OBJ_DIR)/%.o,$(USERLIBC_SOURCES))
+$(addprefix $(SDK_OBJ_DIR)/,user/libc/pthread.o user/libc/init.o user/libc/dlfcn.o src/libc/unistd.o): include/menios/rtld.h
+$(SDK_OBJ_DIR)/user/libc/dlfcn.o: include/dlfcn.h include/menios/pthread_internal.h
 $(patsubst %.c,$(SDK_OBJ_DIR)/%.o,$(PTHREAD_SOURCES)): include/pthread.h include/menios/pthread_internal.h
 $(addprefix $(SDK_OBJ_DIR)/,src/libc/errno.o src/libc/string.o src/libc/time.o src/libc/locale.o user/libc/environ.o user/libc/stdio.o): include/menios/pthread_internal.h
 src/kernel/proc/proc.o src/kernel/proc/current.o: override CFLAGS += -g
@@ -603,6 +605,49 @@ ifeq ($(OS_NAME),linux)
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
 endif
+
+SDK_PIC_DIR = $(SDK_OBJ_DIR)/pic
+SDK_SHARED_LINK = $(SDK_LIB_DIR)/shared
+SDK_SHARED_C = $(SDK_LIB_DIR)/libmeniosc.so.1
+SDK_SHARED_M = $(SDK_LIB_DIR)/libm.so.1
+SDK_PIC_OBJS = $(patsubst %.c,$(SDK_PIC_DIR)/%.o,$(USERLIBC_SOURCES))
+SDK_SO_FLAGS = -shared --hash-style=sysv -z now -z relro -z noexecstack -z defs
+
+.PHONY: sdk-shared
+ifeq ($(OS_NAME),linux)
+sdk-shared: $(SDK_LIB_DIR)/libdl.a $(SDK_SHARED_LINK)/libmeniosc.so $(SDK_SHARED_LINK)/libc.so $(SDK_SHARED_LINK)/libdl.so $(SDK_SHARED_LINK)/libpthread.so $(SDK_SHARED_LINK)/libm.so $(SDK_LIB_DIR)/crt0-dynamic.o
+$(SDK_PIC_DIR)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(USER_CC) $(USERLIBC_CFLAGS) $(EXTRA_CFLAGS) -fPIC -DMENIOS_SHARED_LIBC -MMD -MP -c $< -o $@
+-include $(SDK_PIC_OBJS:.o=.d)
+$(SDK_PIC_DIR)/src/libc/locale.o: $(BUILD_DIR)/generated/locales.inc
+$(SDK_PIC_DIR)/src/libc/locale.o: private USERLIBC_CFLAGS += -I$(BUILD_DIR)/generated
+$(SDK_PIC_DIR)/user/libc/stdio.o $(SDK_PIC_DIR)/src/libc/monetary.o $(SDK_PIC_DIR)/user/libc/wideio.o: private USERLIBC_CFLAGS += -msse2 -m80387
+$(SDK_PIC_DIR)/musl-wide.o: vendor/musl-dist/musl-1.2.5.tar.gz $(wildcard ports/wchar/*)
+	MENIOS_PIC=-fPIC CC="$(USER_CC)" LD="$(LD)" OBJCOPY="$(USER_OBJCOPY)" ports/wchar/build.sh $< $@
+$(SDK_PIC_DIR)/libm.a: vendor/musl-dist/musl-1.2.5.tar.gz $(wildcard ports/libm/*)
+	MENIOS_PIC=-fPIC CC="$(USER_CC)" AR="$(USER_AR)" ports/libm/build.sh $< $@
+$(SDK_LIB_DIR)/libdl.a: $(SDK_OBJ_DIR)/user/libc/dlfcn.o
+	@mkdir -p $(dir $@)
+	$(USER_AR) rcs $@ $<
+$(SDK_SHARED_LINK)/libmeniosc.so $(SDK_SHARED_LINK)/libc.so $(SDK_SHARED_LINK)/libpthread.so $(SDK_SHARED_LINK)/libdl.so: $(SDK_SHARED_C)
+	@mkdir -p $(dir $@)
+	printf 'INPUT ( libmeniosc.so.1 )\n' > $@
+$(SDK_SHARED_LINK)/libm.so: $(SDK_SHARED_M)
+	@mkdir -p $(dir $@)
+	printf 'INPUT ( libm.so.1 )\n' > $@
+$(SDK_SHARED_M): $(SDK_PIC_DIR)/libm.a
+	@mkdir -p $(dir $@)
+	$(LD) $(SDK_SO_FLAGS) -soname $(@F) --whole-archive $< -o $@.tmp
+	mv $@.tmp $@
+$(SDK_SHARED_C): $(SDK_PIC_OBJS) $(SDK_PIC_DIR)/musl-wide.o $(SDK_SHARED_M)
+	$(LD) $(SDK_SO_FLAGS) -soname $(@F) -o $@.tmp $^ $(shell $(USER_CC) -print-libgcc-file-name)
+	mv $@.tmp $@
+else
+sdk-shared:
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --platform=linux/amd64 --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make sdk-shared"
+endif
+sdk userland: sdk-shared
 
 $(SDK_LIB): $(USERLIBC_OBJS) $(SDK_LIBM) $(WCHAR_OBJ)
 ifeq ($(OS_NAME),linux)
@@ -967,7 +1012,7 @@ $(OBJDIR)/kernel:
 .PHONY: userland
 ifeq ($(OS_NAME),linux)
 userland: $(OUTPUT_DIR)/ld-menios-x86-64.so.1
-$(OUTPUT_DIR)/ld-menios-x86-64.so.1: $(wildcard user/ld/*) include/menios/elf64.h include/menios/elf_plan.h include/menios/image.h include/menios/syscall.h include/menios/syscall_user.h
+$(OUTPUT_DIR)/ld-menios-x86-64.so.1: $(wildcard user/ld/*) include/dlfcn.h include/signal.h include/menios/rtld.h include/menios/elf64.h include/menios/elf_plan.h include/menios/image.h include/menios/syscall.h include/menios/syscall_user.h
 	sh user/ld/build.sh $@
 endif
 
@@ -1481,7 +1526,7 @@ check-random: build vm-check-payload
 ifeq ($(OS_NAME),linux)
 test-dynamic-elf:
 	sh test/dynamic_elf/test.sh
-dynamic-elf-check-payload: $(SDK_LIB) $(SDK_STARTUP) $(SDK_LIB_DIR)/crt0-dynamic.o $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp
+dynamic-elf-check-payload: sdk-shared $(SDK_LIB) $(SDK_STARTUP) $(SDK_LIB_DIR)/crt0-dynamic.o $(SDK_LINKER_SCRIPT) $(SDK_DIR)/.headers-stamp $(SDK_DIR)/.tools-stamp
 	sh test/dynamic_elf/build.sh
 else
 test-dynamic-elf dynamic-elf-check-payload:

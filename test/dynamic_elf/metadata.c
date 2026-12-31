@@ -20,9 +20,61 @@ static int relocate_fixture(const char* mode) {
   if(!strcmp(mode, "reloc-size")) { ++o->tags[DT_RELASZ]; }
   if(!strcmp(mode, "reloc-index")) { image.rela.info = (1ull<<32) | 1; }
   if(!strcmp(mode, "reloc-type")) { image.rela.info = 37; }
+  if(!strncmp(mode,"reloc-tls-",10)) {
+    o->tls_id=1; o->tls.size=16;
+    image.rela.addend=0;
+    image.rela.info=17;
+    if(!strcmp(mode,"reloc-tls-offset")) { image.rela.addend=16; }
+    if(!strcmp(mode,"reloc-tls-negative")) { image.rela.addend=-1; }
+    if(!strcmp(mode,"reloc-tls-module")) { o->tls_id=0; }
+    if(!strcmp(mode,"reloc-tls-late-ie")) { image.rela.info=18; }
+  }
   object_count = order_count = 1;
   ld_relocate();
   return image.dest != o->bias-7;
+}
+
+static int plt_fixture(const char* mode) {
+  static struct { ld_rela_t rela; uintptr_t got[4]; } image;
+  ld_object_t* o=objects;
+  strcpy(o->path,"PLT validation fixture");
+  o->bias=(uintptr_t)&image-8;
+  o->ph[0]=(Elf64_Phdr){.p_type=PT_LOAD,.p_vaddr=8,.p_memsz=sizeof(image.rela),.p_flags=PF_R};
+  o->ph[1]=(Elf64_Phdr){.p_type=PT_LOAD,.p_vaddr=32,.p_memsz=sizeof(image.got),.p_flags=PF_R|PF_W};
+  o->phnum=2; o->symbol_count=2;
+  o->tags[DT_JMPREL]=8; o->tags[DT_PLTRELSZ]=sizeof(image.rela); o->tags[DT_PLTGOT]=32;
+  image.rela=(ld_rela_t){.offset=56,.info=(1ull<<32)|7};
+  if(!strcmp(mode,"plt-target")) { image.rela.offset=40; }
+  if(!strcmp(mode,"plt-type")) { image.rela.info=16; }
+  ld_resolve_slot(o,!strcmp(mode,"plt-index"),false);
+  return 1;
+}
+
+static int tls_fixture(const char* mode) {
+  unsigned generation = 0;
+  size_t prefix = 0, alignment = 16;
+  unsigned char image[] = {41,42};
+  for(unsigned i=0; i<3; ++i) {
+    ld_object_t* o = objects+i;
+    strcpy(o->path, "TLS fixture");
+    o->bias = (uintptr_t)image-3;
+    o->ph[0] = (Elf64_Phdr){.p_type=PT_LOAD, .p_flags=PF_R, .p_vaddr=3, .p_offset=3,
+                             .p_filesz=2, .p_memsz=2};
+    o->ph[1] = (Elf64_Phdr){.p_type=PT_TLS, .p_align=64, .p_vaddr=3, .p_offset=3,
+                             .p_filesz=2, .p_memsz=9};
+    o->phnum = 2;
+    if(!strcmp(mode,"tls-image")) { ++o->ph[1].p_filesz; }
+    if(!strcmp(mode,"tls-align")) { o->ph[1].p_align = 6; }
+    if(!strcmp(mode,"tls-size")) { o->ph[1].p_memsz = 1; }
+    if(!strcmp(mode,"tls-limit")) { generation = MENIOS_TLS_MODULES; }
+    ld_tls_plan(o,i<2,&prefix,&alignment,&generation);
+    if(o->tls_id != i+1 || ld_runtime.generation) { return 1; }
+  }
+  object_count = 3;
+  ld_tls_publish(UINT32_MAX,generation);
+  return !(ld_runtime.generation == 3 && prefix == 125 && alignment == 64 &&
+           ld_runtime.modules[0].tp_distance == 61 && ld_runtime.modules[1].tp_distance == prefix &&
+           !ld_runtime.modules[2].tp_distance && ld_runtime.modules[2].image == image);
 }
 
 static char hook_trace[10];
@@ -51,6 +103,8 @@ static int lifecycle_fixture(const char* mode) {
 
 int main(int argc, char** argv) {
   if(argc != 2) { return 2; }
+  if(!strncmp(argv[1], "plt-", 4)) { return plt_fixture(argv[1]); }
+  if(!strncmp(argv[1], "tls-", 4)) { return tls_fixture(argv[1]); }
   if(!strncmp(argv[1], "hooks-", 6)) { return lifecycle_fixture(argv[1]); }
   if(!strncmp(argv[1], "reloc-", 6)) { return relocate_fixture(argv[1]); }
   ld_object_t* root = objects;
@@ -72,7 +126,7 @@ int main(int argc, char** argv) {
   objects[1].ndep = objects[2].ndep = 1;
   objects[1].deps[0] = objects[2].deps[0] = 3;
   if(!strcmp(argv[1], "cycle")) { objects[3].ndep = 1; objects[3].deps[0] = 1; }
-  visit(0);
+  ld_visit(0);
   return !(order_count == 4 && order[0] == 3 && order[1] == 1 && order[2] == 2 && order[3] == 0 &&
            !directory_ok("relative",8) && !directory_ok("/a/../b",7) && directory_ok("/usr/lib",8));
 }

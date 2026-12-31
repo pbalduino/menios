@@ -13,7 +13,7 @@
 
 #define HD_PAGES 2025
 #define MAX_FRAMES (4 * HD_PAGES)
-#define MAX_MAPS 64
+#define MAX_MAPS 544
 #define BASE (VM_MMAP_BASE + PAGE_SIZE)
 static proc_info_t parent, child;
 proc_info_p current;
@@ -112,6 +112,8 @@ void proc_unregister_user_segment(proc_info_p proc, phys_addr_t phys, size_t cou
   (void)proc; (void)phys; (void)count;
 }
 static file_t* test_descriptor;
+int vfs_fstat(file_t* file, struct stat* st) { return file->ops->stat(file, st); }
+
 file_t* proc_file_get(proc_info_p proc, int fd, uint32_t* flags) {
   (void)proc; (void)flags; return fd == 7 ? test_descriptor : NULL;
 }
@@ -662,6 +664,41 @@ static void test_image_descriptor_permissions(void) {
   TEST_ASSERT_TRUE(base > 0);
   TEST_ASSERT_EQUAL_INT(-EACCES, kmprotect((void*)base, PAGE_SIZE, PROT_READ | PROT_WRITE));
 }
+static void test_resident_image_pressure(void) {
+  static const uint8_t bytes[520 * PAGE_SIZE];
+  menios_image_segment_t segment={.memory_size=sizeof(bytes), .file_size=sizeof(bytes), .prot=PROT_READ|PROT_EXEC};
+  child.mmap_base=parent.mmap_base;
+  child.mmap_limit=parent.mmap_limit;
+  vm_backing_t* backing=vm_backing_create(bytes,sizeof(bytes));
+  vm_backing_identify_image(backing,1,2);
+  long base=vm_image_map(&parent,0,sizeof(bytes),PAGE_SIZE,&segment,1,backing,false);
+  TEST_ASSERT_TRUE(base>0);
+  for(size_t i=0;i<520;++i) {
+    TEST_ASSERT_TRUE(vm_region_handle_fault(&parent,base+i*PAGE_SIZE,false,false,true,true));
+  }
+  vm_backing_unref(backing);
+  backing=vm_backing_create(bytes,sizeof(bytes));
+  vm_backing_identify_image(backing,1,2);
+  long other=vm_image_map(&child,0,sizeof(bytes),PAGE_SIZE,&segment,1,backing,false);
+  vm_backing_unref(backing);
+  TEST_ASSERT_TRUE(other>0);
+  fail_map_at=other;
+  TEST_ASSERT_FALSE(vm_region_handle_fault(&child,other,false,false,true,true));
+  fail_map_at=0;
+  TEST_ASSERT_TRUE(vm_region_handle_fault(&child,other,false,false,true,true));
+  TEST_ASSERT_EQUAL_UINT64(find(parent.address_space_root,base)->phys,find(child.address_space_root,other)->phys);
+  struct vm_image_stats stats;
+  vm_image_stats_read(&stats);
+  TEST_ASSERT_EQUAL_UINT(512,stats.frames);
+  TEST_ASSERT_EQUAL_UINT(513,stats.mappings);
+  TEST_ASSERT_EQUAL_UINT(8,stats.private_pages);
+  vm_unmap_all(&parent);
+  TEST_ASSERT_FALSE(find(child.address_space_root,other)->write);
+  vm_unmap_all(&child);
+  vm_image_stats_read(&stats);
+  TEST_ASSERT_EQUAL_UINT(0,stats.frames+stats.mappings+stats.private_pages);
+}
+
 static void test_reserved_images(void) {
   unsigned char bytes[PAGE_SIZE + 8] = {0};
   bytes[PAGE_SIZE + 3] = 73;
@@ -740,6 +777,7 @@ static void test_partial_protect(void) {
 
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_resident_image_pressure);
   RUN_TEST(test_dynamic_header_validation);
   RUN_TEST(test_image_descriptor_permissions);
   RUN_TEST(test_reserved_images);

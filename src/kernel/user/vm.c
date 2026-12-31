@@ -125,7 +125,9 @@ static void detach_region(proc_info_p proc, vm_region_t* region) {
   size_t pages = region->type == VM_REGION_IMAGE_GAP ? 0 : region->length / PAGE_SIZE;
   for(size_t page = 0; page < pages; page++) {
     virt_addr_t vaddr = region->base + page * PAGE_SIZE;
-    if(region->type == VM_REGION_SHARED || (region->flags & VM_REGION_FLAG_DEVICE)) {
+    if(region->type == VM_REGION_IMAGE_SEGMENT) {
+      vm_image_detach_page(proc,region,vaddr);
+    } else if(region->type == VM_REGION_SHARED || (region->flags & VM_REGION_FLAG_DEVICE)) {
       // Segments and devices own their frames independently of these PTEs.
       pmm_remove_mapping_in_root(proc->address_space_root, vaddr);
     } else {
@@ -253,6 +255,8 @@ static bool clone_region(proc_info_p dst,
       continue;
     }
 
+    // Read-only image pages can be refaulted from the same immutable snapshot.
+    if(region->type==VM_REGION_IMAGE_SEGMENT && !(region->max_access & VM_REGION_FLAG_WRITE)) { continue; }
     phys_addr_t dst_phys = pmm_alloc_pages(1);
     if(dst_phys == 0) {
       goto rollback;
@@ -274,6 +278,7 @@ static bool clone_region(proc_info_p dst,
       goto rollback;
     }
 
+    if(region->type==VM_REGION_IMAGE_SEGMENT) { vm_image_private_copy(); }
     vm_region_note_mapping(dst_region, vaddr, PAGE_SIZE);
     if(!(region->flags & VM_REGION_FLAG_LAZY) && !proc_register_user_segment(dst, dst_phys, 1)) {
       pmm_unmap_page_in_root(dst->address_space_root, vaddr);

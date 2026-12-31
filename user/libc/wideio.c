@@ -3,6 +3,9 @@
 #include <limits.h>
 #include "stdio_private.h"
 
+// The vendored formatter has hidden visibility on its internal errno import.
+int* __menios_wide_errno_location(void) { return &errno; }
+
 wint_t fgetwc(FILE* stream) {
   STREAM_GUARD(stream);
   if(fwide(stream, 1) <= 0) { return WEOF; }

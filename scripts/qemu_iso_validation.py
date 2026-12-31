@@ -90,6 +90,7 @@ def main():
     parser.add_argument('--hardware', action='store_true', help='also validate lsh with supported and unclaimed PCI NICs')
     parser.add_argument('--jq', action='store_true', help='test packaged jq and upstream filter fixtures')
     parser.add_argument('--pixman-fence', action='store_true', help='run upstream Pixman guarded-row and compositing regressions')
+    parser.add_argument('--elf-sdk', action='store_true', help='exercise the installed shared libc, libm and an ABI-compatible DSO replacement')
     parser.add_argument('--elf-hooks', action='store_true', help='verify dynamic process lifecycle and exit')
     parser.add_argument('--elf-reloc', action='store_true', help='verify eager AMD64 relocation and RELRO')
     parser.add_argument('--elf-graph', action='store_true', help='exercise the installed interpreter dependency graph')
@@ -134,6 +135,19 @@ def main():
                 name = f'{test}-{mode}'
                 edit(image, '/bin/' + name, directory / name)
                 report += f'/bin/{name} && /bin/echo PIXMAN_{name} > /dev/ttyS0\n'
+    if args.elf_sdk:
+        directory = Path('build/test/dynamic-elf')
+        edit(image, '/lib/libfixture.so.1', directory / 'v2/libfixture.so.1')
+        edit(image, '/bin/sdk-main', directory / 'sdk-main')
+        for lib in ('plugin.so','tls-plugin.so','bad-plugin.so','bad-tls.so','lazy.so','missing-plt.so','pages.so','pages-next.so',
+                    'diamond.so','libldleaf.so','libldright.so','libldleft.so'):
+            edit(image, '/lib/'+lib, directory / lib)
+        edit(image, '/bin/plugins-main', directory / 'plugins-main')
+        for name in ('binding','sharing','static-dl'):
+            edit(image, '/bin/'+name, directory / name)
+            report += f'/bin/{name} > /dev/ttyS0\n'
+        report += '/bin/sdk-main > /dev/ttyS0\n/bin/plugins-main > /dev/ttyS0\n'
+
     if args.elf_hooks:
         directory = Path('build/test/dynamic-elf')
         for name in ('libldbase.so','libldB.so','libldD.so'):
@@ -278,6 +292,14 @@ def main():
                         print('PASS scalar and SSE2 guarded rows, 96 child SIGSEGVs, canaries and exact ARGB pixels')
                     if args.elf_graph and args.elf_reloc:
                         assert '\nELF_FAILURES_OK\n' in text, f'ELF failure statuses; see {serial}'
+                    if args.elf_sdk:
+                        assert '\nDYNAMIC_SDK_OK\n' in text and '\nSTATIC_DL_OK\n' in text, f'shared SDK failed; see {serial}'
+                        assert '\nDYNAMIC_PLUGIN_OK\n' in text and text.count('\nPLUGIN_FINI\n') == 2, f'plugin regression; see {serial}'
+                        assert '\nDYNAMIC_BIND_OK\n' in text and '\nDYNAMIC_PAGES_OK released=' in text, f'loader optimization regression; see {serial}'
+                        for line in text.splitlines():
+                            if line.startswith(('BIND_NS ', 'SHARING_LIVE ', 'DYNAMIC_PAGES_OK ')):
+                                print(line)
+                        print('PASS shared libc, pthreads, libm and ABI-compatible library replacement')
                     if args.elf_hooks:
                         traces = re.findall(r'^DYNAMIC_TRACE ([A-Za-z0-9!]+)$', text, re.M)
                         expected = ['PL12BDIM' + marker + 'Aidbbal' for marker in ('','','W','C','F','')]

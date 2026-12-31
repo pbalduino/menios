@@ -45,7 +45,29 @@ else
   WRAPPER_CFLAGS="-std=gnu11 -ffreestanding -fno-stack-protector $FLOAT_FLAGS"
   WRAPPER_CFLAGS="$WRAPPER_CFLAGS -nostdlib -nostartfiles -isystem ${SDK_ROOT}/include"
   WRAPPER_CFLAGS="$WRAPPER_CFLAGS $ARCH_FLAGS"
-  WRAPPER_LDFLAGS="-nostdlib -nostartfiles ${SDK_ROOT}/lib/crt0.o -L${SDK_ROOT}/lib -lmeniosc -lgcc -static -T ${SDK_ROOT}/lib/user_elf.ld -Wl,--no-warn-execstack"
+  mode=${MENIOS_LINK_MODE:-static}
+  for arg in "$@"; do
+    if [ "$arg" = -shared ]; then mode=shared; fi
+  done
+  case "$mode" in
+  dynamic|shared)
+    builtin_headers=$("$CC" -print-file-name=include)
+    WRAPPER_CFLAGS="$WRAPPER_CFLAGS --sysroot=$SDK_ROOT -nostdinc -isystem $builtin_headers -fPIC -L${SDK_ROOT}/lib/shared -L${SDK_ROOT}/lib"
+    if [ -z "$ARCH_FLAGS" ]; then WRAPPER_CFLAGS="$WRAPPER_CFLAGS -mtls-dialect=gnu"; fi
+    binding=${MENIOS_BINDING:-now}
+    case "$binding" in now|lazy) ;; *) echo "unsupported MENIOS_BINDING: $binding" >&2; exit 2 ;; esac
+    WRAPPER_LDFLAGS="-Wl,--hash-style=sysv,-z,relro,-z,$binding,-z,noexecstack -Wl,-rpath-link,${SDK_ROOT}/lib -l:libmeniosc.so.1 -lgcc"
+    if [ "$mode" = dynamic ]; then
+      WRAPPER_LDFLAGS="${SDK_ROOT}/lib/crt0-dynamic.o -pie -Wl,--dynamic-linker,/lib/ld-menios-x86-64.so.1 $WRAPPER_LDFLAGS"
+    else
+      WRAPPER_LDFLAGS="-shared $WRAPPER_LDFLAGS"
+    fi
+    ;;
+  static)
+    WRAPPER_LDFLAGS="-nostdlib -nostartfiles ${SDK_ROOT}/lib/crt0.o -L${SDK_ROOT}/lib -lmeniosc -lgcc -static -T ${SDK_ROOT}/lib/user_elf.ld -Wl,--no-warn-execstack"
+    ;;
+  *) echo "unsupported MENIOS_LINK_MODE: $mode" >&2; exit 2 ;;
+  esac
 fi
 
 WRAPPER_CFLAGS="${WRAPPER_CFLAGS} -Wa,--noexecstack"

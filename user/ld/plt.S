@@ -1,0 +1,49 @@
+.text
+.globl ld_plt_entry
+.hidden ld_plt_entry
+.type ld_plt_entry,@function
+ld_plt_entry:
+  # PLT0 pushed the object and the PLT stub pushed the relocation index.
+  # Preserve the SysV integer, SSE, variadic AL and static-chain arguments.
+  push %rax
+  push %rdi
+  push %rsi
+  push %rdx
+  push %rcx
+  push %r8
+  push %r9
+  push %r10
+  sub $136,%rsp
+  movaps %xmm0,0(%rsp)
+  movaps %xmm1,16(%rsp)
+  movaps %xmm2,32(%rsp)
+  movaps %xmm3,48(%rsp)
+  movaps %xmm4,64(%rsp)
+  movaps %xmm5,80(%rsp)
+  movaps %xmm6,96(%rsp)
+  movaps %xmm7,112(%rsp)
+  mov 200(%rsp),%rdi
+  mov 208(%rsp),%rsi
+  call ld_plt_bind
+  mov %rax,%r11
+  movaps 0(%rsp),%xmm0
+  movaps 16(%rsp),%xmm1
+  movaps 32(%rsp),%xmm2
+  movaps 48(%rsp),%xmm3
+  movaps 64(%rsp),%xmm4
+  movaps 80(%rsp),%xmm5
+  movaps 96(%rsp),%xmm6
+  movaps 112(%rsp),%xmm7
+  add $136,%rsp
+  pop %r10
+  pop %r9
+  pop %r8
+  pop %rcx
+  pop %rdx
+  pop %rsi
+  pop %rdi
+  pop %rax
+  add $16,%rsp
+  jmp *%r11
+.size ld_plt_entry,.-ld_plt_entry
+.section .note.GNU-stack,"",@progbits

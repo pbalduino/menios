@@ -42,6 +42,8 @@ def build(image, out, config, layout, legacy_bin=None, size_mib=None, tls_ca_bun
                           'usr/share/zoneinfo', 'var/log', 'var/spool/cron/crontabs', 'var/tmp', 'run', 'opt'):
             (root/directory).mkdir(parents=True, exist_ok=True)
         shutil.copy2(out/'ld-menios-x86-64.so.1', root/'lib/ld-menios-x86-64.so.1')
+        for library in ('libmeniosc.so.1', 'libm.so.1'):
+            shutil.copy2(out.parent/'sdk/lib'/library, root/'lib'/library)
         if legacy_bin:
             if not dual:
                 raise ValueError('--from-fat32 requires the ext2 layout')

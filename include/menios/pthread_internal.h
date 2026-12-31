@@ -1,6 +1,7 @@
 #ifndef MENIOS_PTHREAD_INTERNAL_H
 #define MENIOS_PTHREAD_INTERNAL_H
 #include <pthread.h>
+#include <menios/rtld.h>
 #include <locale.h>
 
 #include <wchar.h>
@@ -24,6 +25,8 @@ struct pthread_context {
   char* environment_value;
   size_t environment_capacity;
   mbstate_t mbrtowc_state, mbrlen_state, mbsrtowcs_state;
+  char dl_error[MENIOS_DL_ERROR];
+  int dl_pending;
 };
 
 struct pthread_context* __menios_pthread_context(void);

@@ -3,6 +3,7 @@
 .type _start,@function
 _start:
   xor %ebp,%ebp
+  mov %r8,%r10
   mov %rdx,%r9                      # loader initialize
   mov %rcx,%r8                      # loader finalize
   mov (%rsp),%r12                   # argc
@@ -12,6 +13,7 @@ _start:
   mov %r13,%rsi
   mov %r14,%rdx
   mov %r9,%rcx
+  mov %r10,%r9
   call __menios_init_dynamic_libc
   mov %r12,%rdi
   mov %r13,%rsi

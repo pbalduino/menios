@@ -3,18 +3,28 @@
 ld_object_t objects[LD_OBJECTS];
 unsigned object_count, order[LD_OBJECTS], order_count;
 size_t ld_pagesize;
+bool ld_force_eager;
+static char search_path[1024];
 static const char* library_path;
+unsigned discovery[LD_OBJECTS], discovery_count;
+uint32_t ld_staged;
+static long pending_file = -1, header_mapping;
+static size_t header_length;
+
+void ld_drop_io(void) {
+  if(header_mapping > 0) { __menios_syscall2(SYS_MUNMAP, header_mapping, header_length); }
+  if(pending_file >= 0) { __menios_syscall1(SYS_CLOSE, pending_file); }
+  header_mapping = 0;
+  pending_file = -1;
+}
 
 static void diagnostic(const char* text) {
   __menios_syscall3(SYS_WRITE, 2, (long)text, strlen(text));
 }
 
 _Noreturn void ld_fail(const ld_object_t* o, const char* reason) {
+  ld_recover(o, reason);
   diagnostic("ld-menios: "); diagnostic(o->path); diagnostic(": "); diagnostic(reason); diagnostic("\n");
-  for(unsigned i = object_count; i > 1; --i) {
-    ld_object_t* child = &objects[i-1];
-    if(child->span) { __menios_syscall2(SYS_MUNMAP, child->base, child->span); }
-  }
   __menios_syscall1(SYS_EXIT, 127);
   __builtin_unreachable();
 }
@@ -42,7 +52,6 @@ static void read_dynamic(ld_object_t* o) {
   bool found = false;
   for(size_t i = 0; i < o->phnum; ++i) {
     const Elf64_Phdr* p = &o->ph[i];
-    if(p->p_type == PT_TLS && p->p_memsz) { ld_fail(o, "dynamic TLS unsupported"); }
     if(p->p_type != PT_DYNAMIC) { continue; }
     if(found || p->p_filesz % sizeof(ld_dyn_t)) { ld_fail(o, "invalid dynamic table"); }
     found = true;
@@ -57,6 +66,7 @@ static void read_dynamic(ld_object_t* o) {
         continue;
       }
       if(tag == 0x6ffffffb) { // DT_FLAGS_1: NOW and PIE.
+        if(value & 1) { o->bind_now=true; }
         if(value & ~(uint64_t)0x08000001) { ld_fail(o, "unsupported FLAGS_1"); }
         continue;
       }
@@ -71,7 +81,7 @@ static void read_dynamic(ld_object_t* o) {
         case DT_HASH: case DT_STRTAB: case DT_STRSZ: case DT_SYMTAB: case DT_SYMENT:
         case DT_SONAME: case DT_RUNPATH: case DT_DEBUG: case DT_BIND_NOW:
           break;
-        case DT_FLAGS: if(value & ~8ull) { ld_fail(o, "unsupported FLAGS"); } break;
+        case DT_FLAGS: if(value & ~24ull) { ld_fail(o, "unsupported FLAGS"); } break;
         default: ld_fail(o, "unsupported dynamic tag");
       }
       if(o->seen & (1ull<<tag)) { ld_fail(o, "duplicate dynamic tag"); }
@@ -136,27 +146,43 @@ static int open_dependency(ld_object_t* from, const char* name, char* path) {
   ld_fail(from, name);
 }
 
-static unsigned load_dependency(ld_object_t* from, const char* name) {
-  if(!valid_name(name)) { ld_fail(from, "invalid NEEDED name"); }
+unsigned ld_load(ld_object_t* from, const char* name, bool absolute) {
   char path[LD_PATH];
-  int fd = open_dependency(from, name, path);
+  int fd;
+  if(absolute && name[0]=='/') {
+    size_t n = strlen(name);
+    if(n >= sizeof(path) || !directory_ok(name,n)) { ld_fail(from,"invalid library path"); }
+    memcpy(path,name,n+1);
+    fd = __menios_syscall3(SYS_OPEN,(long)path,0,0);
+    if(fd<0) { ld_fail(from,path); }
+  } else {
+    if(!valid_name(name)) { ld_fail(from,"invalid library name"); }
+    fd = open_dependency(from,name,path);
+  }
+  pending_file = fd;
   struct stat st;
   if(__menios_syscall2(SYS_FSTAT, fd, (long)&st) < 0 || !S_ISREG(st.st_mode) ||
      st.st_size <= 0 || st.st_size > MENIOS_IMAGE_MAX_FILE) { ld_fail(from, path); }
   for(unsigned i=1; i<object_count; ++i) {
     if(!strcmp(path, objects[i].path) || (st.st_dev && st.st_ino && st.st_dev == objects[i].dev &&
                                          st.st_ino == objects[i].ino)) {
-      __menios_syscall1(SYS_CLOSE, fd);
+      ld_drop_io();
+      if(objects[i].unloading) { ld_fail(from,"library is finalizing"); }
       return i;
     }
   }
-  if(object_count == LD_OBJECTS) { ld_fail(from, "object limit"); }
-  unsigned index = object_count++;
+  unsigned index = 1;
+  while(index < object_count && objects[index].path[0]) { ++index; }
+  if(index == LD_OBJECTS) { ld_fail(from,"object limit"); }
+  if(index == object_count) { ++object_count; }
+  ld_staged |= LD_BIT(index);
+  discovery[discovery_count++] = index;
   ld_object_t* o = &objects[index];
   memcpy(o->path, path, strlen(path)+1);
   o->dev = st.st_dev; o->ino = st.st_ino;
   long file = __menios_syscall6(SYS_MMAP, 0, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
   if(file < 0) { ld_fail(o, "cannot read headers"); }
+  header_mapping = file; header_length = st.st_size;
   const Elf64_Ehdr* h = (const void*)file;
   elf_plan_t plan;
   if(!elf_dynamic_plan(h, st.st_size, ld_pagesize, false, &plan) || h->e_type != ET_DYN ||
@@ -164,17 +190,16 @@ static unsigned load_dependency(ld_object_t* from, const char* name) {
   o->phnum = h->e_phnum;
   memcpy(o->ph, (const char*)h + h->e_phoff, o->phnum*sizeof(*o->ph));
   long base = __menios_syscall6(SYS_MAP_IMAGE, fd, 0, plan.span, plan.alignment, (long)plan.segments, plan.count);
-  __menios_syscall2(SYS_MUNMAP, file, st.st_size);
-  __menios_syscall1(SYS_CLOSE, fd);
+  ld_drop_io();
   if(base < 0) { ld_fail(o, "cannot map image"); }
   o->base = base; o->span = plan.span; o->bias = base-plan.origin;
   if(memcmp(o->ph, (void*)(o->bias + plan.phdr), o->phnum*sizeof(*o->ph))) { ld_fail(o, "headers changed"); }
   read_dynamic(o);
   if(o->seen & (1ull<<DT_SONAME)) {
     const char* soname = ld_string(o, o->tags[DT_SONAME]);
-    for(unsigned i=1; i<index; ++i) {
+    for(unsigned i=1; i<object_count; ++i) {
       ld_object_t* other = &objects[i];
-      if((other->seen & (1ull<<DT_SONAME)) && !strcmp(ld_string(other, other->tags[DT_SONAME]), soname)) {
+      if(i != index && (other->seen & (1ull<<DT_SONAME)) && !strcmp(ld_string(other, other->tags[DT_SONAME]), soname)) {
         ld_fail(o, "conflicting SONAME");
       }
     }
@@ -182,12 +207,12 @@ static unsigned load_dependency(ld_object_t* from, const char* name) {
   return index;
 }
 
-static void visit(unsigned index) {
+void ld_visit(unsigned index) {
   ld_object_t* o = &objects[index];
   if(o->visit == 2) { return; }
   if(o->visit == 1) { ld_fail(o, "dependency cycle"); }
   o->visit = 1;
-  for(size_t i=0; i<o->ndep; ++i) { visit(o->deps[i]); }
+  for(size_t i=0; i<o->ndep; ++i) { ld_visit(o->deps[i]); }
   o->visit = 2;
   order[order_count++] = index;
 }
@@ -201,7 +226,7 @@ uintptr_t ld_start(const uintptr_t* sp) {
   bool secure = true;
   ld_object_t* main = objects;
   memcpy(main->path, "<main>", 7);
-  object_count = 1;
+  object_count = discovery_count = 1;
   for(++aux; aux[0]; aux+=2) {
     switch(aux[0]) {
       case AT_ENTRY: entry = aux[1]; break;
@@ -213,9 +238,15 @@ uintptr_t ld_start(const uintptr_t* sp) {
     }
   }
   if(!entry || !ph || !main->phnum || main->phnum > LD_PHDRS || ld_pagesize != 4096) { ld_fail(main, "invalid auxv"); }
+  ld_force_eager = secure;
   if(!secure) {
     for(; *env; ++env) {
-      if(strlen(*env) >= 16 && !memcmp(*env,"LD_LIBRARY_PATH=",16)) { library_path = *env+16; break; }
+      if(strlen(*env)>12 && !memcmp(*env,"LD_BIND_NOW=",12)) { ld_force_eager=true; }
+      if(!library_path && strlen(*env) >= 16 && !memcmp(*env,"LD_LIBRARY_PATH=",16)) {
+        size_t n = strlen(*env+16);
+        if(n >= sizeof(search_path)) { ld_fail(main,"library search path too long"); }
+        memcpy(search_path,*env+16,n+1); library_path=search_path;
+      }
     }
   }
   memcpy(main->ph, ph, main->phnum*sizeof(*ph));
@@ -223,10 +254,19 @@ uintptr_t ld_start(const uintptr_t* sp) {
   // Breadth-first discovery preserves NEEDED order for global symbol scope.
   for(unsigned i=0; i<object_count; ++i) {
     ld_object_t* o = &objects[i];
-    for(size_t j=0; j<o->ndep; ++j) { o->deps[j] = load_dependency(o, ld_string(o, o->needed[j])); }
+    for(size_t j=0; j<o->ndep; ++j) { o->deps[j] = ld_load(o, ld_string(o, o->needed[j]), false); }
   }
-  visit(0);
+  ld_visit(0);
+  unsigned generation = 0;
+  ld_runtime.alignment = 16;
+  for(unsigned i=0; i<object_count; ++i) {
+    objects[i].global = objects[i].pinned = true;
+    ld_tls_plan(objects+i, true, &ld_runtime.prefix, &ld_runtime.alignment, &generation);
+  }
   ld_relocate();
+  ld_tls_publish(UINT32_MAX, generation);
   ld_prepare_hooks();
+  ld_staged = 0;
+  ld_loader_api();
   return entry;
 }

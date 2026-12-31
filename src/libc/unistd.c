@@ -1,4 +1,5 @@
 #ifndef MENIOS_KERNEL
+#include <menios/rtld.h>
 #include <menios/syscall.h>
 #include <menios/syscall_user.h>
 #include <stdbool.h>
@@ -18,6 +19,8 @@
 #ifdef MENIOS_HOST_TEST
 #include <termios.h>
 #endif
+extern const struct menios_rtld* __menios_rtld __attribute__((weak));
+
 #define GETCWD_DEFAULT_CAPACITY 256u
 
 #ifndef F_OK
@@ -151,7 +154,7 @@ int ioctl(int fd, unsigned long request, ...) {
 }
 
 pid_t fork(void) {
-  long rc = __menios_syscall0(SYS_FORK);
+  long rc = &__menios_rtld && __menios_rtld ? __menios_rtld->fork_process() : __menios_syscall0(SYS_FORK);
   if(rc < 0) {
     errno = (int)(-rc);
     return (pid_t)-1;

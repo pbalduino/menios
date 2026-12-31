@@ -40,6 +40,7 @@ typedef enum vm_region_type_t {
 #define VM_REGION_FLAG_SHARED_FRAMES (1u << 9)
 
 typedef struct vm_backing vm_backing_t;
+void vm_backing_identify_image(vm_backing_t*, dev_t, ino_t);
 bool vm_backing_is_mapped(vm_backing_t* backing);
 
 typedef struct {
@@ -102,6 +103,11 @@ typedef struct {
   size_t high_water;
   size_t limit; // Zero selects CONFIG_VM_REGION_LIMIT.
 } vm_region_map_t;
+
+struct vm_image_stats { size_t frames, mappings, private_pages; };
+void vm_image_stats_read(struct vm_image_stats* out);
+void vm_image_detach_page(proc_info_p proc, vm_region_t* region, virt_addr_t page);
+void vm_image_private_copy(void);
 
 vm_region_t* vm_region_first(proc_info_p proc);
 vm_region_t* vm_region_next(vm_region_t* region);

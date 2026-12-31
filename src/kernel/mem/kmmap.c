@@ -6,6 +6,7 @@
 #include <kernel/vm_region.h>
 #include <kernel/pmm.h>
 #include <kernel/file.h>
+#include <kernel/fs/vfs/vfs.h>
 #include <kernel/smp_scheduler.h>
 #include <stdint.h>
 
@@ -146,7 +147,7 @@ long kmap_file_image(int fd, virt_addr_t hint, size_t span, size_t alignment,
   file_t* file = proc_file_get(current, fd, NULL);
   if(!file) { return -EBADF; }
   struct stat st;
-  long rc = file->ops && file->ops->stat ? file->ops->stat(file, &st) : -EINVAL;
+  long rc = vfs_fstat(file,&st);
   if(!rc && (!S_ISREG(st.st_mode) || st.st_size <= 0)) { rc = -ENOEXEC; }
   if(!rc && st.st_size > MENIOS_IMAGE_MAX_FILE) { rc = -EFBIG; }
   if(!rc && ((file->mount_flags & MS_NOEXEC) || !(st.st_mode & 0111))) { rc = -EACCES; }
@@ -158,7 +159,10 @@ long kmap_file_image(int fd, virt_addr_t hint, size_t span, size_t alignment,
     if(!backing || loaded != (size_t)st.st_size) { rc = error ? -error : -EIO; }
   }
   file_unref(file);
-  if(!rc) { rc = vm_image_map(proc_group(current), hint, span, alignment, segments, count, backing, false); }
+  if(!rc) {
+    vm_backing_identify_image(backing,st.st_dev,st.st_ino);
+    rc = vm_image_map(proc_group(current), hint, span, alignment, segments, count, backing, false);
+  }
   vm_backing_unref(backing);
   return rc;
 }

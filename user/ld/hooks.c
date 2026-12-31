@@ -36,8 +36,10 @@ static void collect(ld_object_t* o, unsigned array, unsigned size, hook_array_t*
 }
 
 // Validate and snapshot all callbacks before handing control to the runtime.
-void ld_prepare_hooks(void) {
+void ld_collect_hooks(uint32_t mask) {
   for(size_t i=0; i<object_count; ++i) {
+    if(!(mask & LD_BIT(i))) { continue; }
+    memset(hooks+i,0,sizeof(hooks[i]));
     ld_object_t* o = &objects[i];
     if(i && (o->seen & ((1ull<<DT_PREINIT_ARRAY)|(1ull<<DT_PREINIT_ARRAYSZ)))) {
       ld_fail(o, "preinit in shared library");
@@ -50,24 +52,42 @@ void ld_prepare_hooks(void) {
   }
 }
 
-void ld_initialize(void) {
-  if(__atomic_exchange_n(&started, true, __ATOMIC_ACQ_REL)) { return; }
-  for(size_t j=0; j<preinit.count; ++j) { preinit.items[j](); }
-  for(size_t k=0; k<order_count; ++k) {
-    unsigned i = order[k];
-    if(__atomic_load_n(&finishing, __ATOMIC_ACQUIRE)) { return; }
-    if(hooks[i].init) { hooks[i].init(); }
-    for(size_t j=0; j<hooks[i].init_array.count; ++j) { hooks[i].init_array.items[j](); }
-    __atomic_store_n(&hooks[i].completed, true, __ATOMIC_RELEASE);
-  }
+void ld_prepare_hooks(void) { ld_collect_hooks(UINT32_MAX); }
+
+bool ld_initialized(unsigned i) { return hooks[i].completed; }
+
+void ld_init_one(unsigned i) {
+  if(finishing || hooks[i].completed) { return; }
+  if(hooks[i].init) { hooks[i].init(); }
+  for(size_t j=0; j<hooks[i].init_array.count; ++j) { hooks[i].init_array.items[j](); }
+  hooks[i].completed = true;
 }
 
-void ld_finalize(void) {
-  if(__atomic_exchange_n(&finishing, true, __ATOMIC_ACQ_REL)) { return; }
-  for(size_t k=order_count; k; --k) {
-    unsigned i = order[k-1];
-    if(!__atomic_load_n(&hooks[i].completed, __ATOMIC_ACQUIRE)) { continue; }
-    for(size_t j=hooks[i].fini_array.count; j; --j) { hooks[i].fini_array.items[j-1](); }
-    if(hooks[i].fini) { hooks[i].fini(); }
+void ld_fini_one(unsigned i) {
+  if(!hooks[i].completed) { return; }
+  hooks[i].completed = false;
+  for(size_t j=hooks[i].fini_array.count; j; --j) { hooks[i].fini_array.items[j-1](); }
+  if(hooks[i].fini) { hooks[i].fini(); }
+}
+
+void ld_initialize(void) {
+  ld_lifecycle_enter();
+  if(!started) {
+    started = true;
+    unsigned count = order_count;
+    for(size_t j=0; j<preinit.count; ++j) { preinit.items[j](); }
+    for(unsigned k=0; k<count; ++k) { ld_init_one(order[k]); }
   }
+  ld_lifecycle_leave();
+}
+
+bool ld_finishing(void) { return finishing; }
+
+void ld_finalize(void) {
+  ld_lifecycle_enter();
+  if(!finishing) {
+    finishing = true;
+    for(unsigned k=order_count; k; --k) { ld_fini_one(order[k-1]); }
+  }
+  ld_lifecycle_leave();
 }

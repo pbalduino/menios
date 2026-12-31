@@ -12,11 +12,14 @@ trap 'rm -rf "$work"' EXIT
 tar -xzf "$archive" -C "$work"
 src=$work/musl-1.2.5
 make -j4 -C "$src" -f "$rules" CC="$CC" AR="$AR" ARCH=x86_64 'SRC_DIRS=./src/math ./src/fenv' \
-    CFLAGS='-O2 -ffp-contract=off -fno-stack-protector -fno-pie -m64 -mno-red-zone -Wa,--noexecstack' \
+    CFLAGS="-O2 -ffp-contract=off -fno-stack-protector ${MENIOS_PIC:--fno-pie} -m64 -mno-red-zone -Wa,--noexecstack" \
     menios-libm.a
 sdk_lib=$(dirname "$output")
 notices=$sdk_lib/../share/doc/musl
-mkdir -p "$sdk_lib" "$notices"
-cp vendor/musl-dist/COPYRIGHT vendor/musl-dist/MATH-NOTICES "$notices/"
+mkdir -p "$sdk_lib"
+if [ -z "${MENIOS_PIC:-}" ]; then
+    mkdir -p "$notices"
+    cp vendor/musl-dist/COPYRIGHT vendor/musl-dist/MATH-NOTICES "$notices/"
+fi
 cp "$src/menios-libm.a" "$output.tmp"
 mv "$output.tmp" "$output"

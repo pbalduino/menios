@@ -495,7 +495,9 @@ static bool procfs_generate_meminfo(char** out_buffer, size_t* out_size) {
   uint64_t free_bytes = (uint64_t)stats.free_pages * PAGE_SIZE;
   uint64_t used_bytes = usable_bytes - free_bytes;
 
-  char* buffer = kmalloc(256);
+  struct vm_image_stats image;
+  vm_image_stats_read(&image);
+  char* buffer = kmalloc(384);
   if(buffer == NULL) {
     return false;
   }
@@ -505,13 +507,14 @@ static bool procfs_generate_meminfo(char** out_buffer, size_t* out_size) {
                         "free_bytes: %llu\n"
                         "used_bytes: %llu\n"
                         "usable_pages: %zu\n"
-                        "free_pages: %zu\n",
+                        "free_pages: %zu\n"
+                        "image_shared_frames: %zu\nimage_shared_mappings: %zu\nimage_private_pages: %zu\n",
                         (unsigned long long)usable_bytes,
                         (unsigned long long)free_bytes,
                         (unsigned long long)used_bytes,
                         stats.usable_pages,
-                        stats.free_pages);
-  if(written < 0 || written >= 256) {
+                        stats.free_pages, image.frames, image.mappings, image.private_pages);
+  if(written < 0 || written >= 384) {
     kfree(buffer);
     return false;
   }

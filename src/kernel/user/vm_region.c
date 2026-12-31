@@ -16,6 +16,8 @@
 struct vm_backing {
   size_t refs;
   size_t length;
+  dev_t dev;
+  ino_t ino;
   enum { VM_BYTES, VM_CONTIGUOUS, VM_PAGE_VECTOR } kind;
   phys_addr_t owned_phys;
   size_t owned_pages;
@@ -137,6 +139,11 @@ vm_backing_t* vm_backing_from_file(file_t* file, size_t offset, size_t length,
   *data_length = bytes;
   *error = 0;
   return backing;
+}
+
+void vm_backing_identify_image(vm_backing_t* backing, dev_t dev, ino_t ino) {
+  backing->dev = dev;
+  backing->ino = ino;
 }
 
 bool vm_backing_is_mapped(vm_backing_t* backing) {
@@ -370,6 +377,73 @@ static void trace_fault(proc_info_p proc, vm_region_t* region, virt_addr_t addre
 #endif
 }
 
+// The BSP services userspace faults and VM mutations. Each live cache
+// reference owns one PTE (or its short-lived in-flight installation).
+enum { IMAGE_CACHE_PAGES = 512 };
+static struct image_page {
+  dev_t dev;
+  ino_t ino;
+  size_t offset, refs;
+  phys_addr_t frame;
+} image_pages[IMAGE_CACHE_PAGES];
+static struct vm_image_stats image_stats;
+
+void vm_image_stats_read(struct vm_image_stats* out) { *out = image_stats; }
+
+static bool eligible_image_page(vm_region_t* r, virt_addr_t page) {
+  return r->type == VM_REGION_IMAGE_SEGMENT && !(r->max_access & VM_REGION_FLAG_WRITE) &&
+         r->backing && r->backing->dev && r->backing->ino && page >= r->data_start &&
+         r->data_length >= PAGE_SIZE && page-r->data_start <= r->data_length-PAGE_SIZE;
+}
+
+static phys_addr_t borrow_image_frame(vm_region_t* r, virt_addr_t page) {
+  if(!eligible_image_page(r,page)) { return 0; }
+  vm_backing_t* b = r->backing;
+  size_t offset = r->backing_offset + page-r->data_start;
+  struct image_page* empty = NULL;
+  for(unsigned i=0; i<IMAGE_CACHE_PAGES; ++i) {
+    struct image_page* p=image_pages+i;
+    if(!p->refs) { if(!empty) { empty=p; } continue; }
+    // Compare the snapshot bytes as well as identity. Rewrites and inode
+    // reuse cannot change the contents seen by an older mapping.
+    if(p->dev==b->dev && p->ino==b->ino && p->offset==offset &&
+       !memcmp((void*)physical_to_virtual(p->frame),b->bytes+offset,PAGE_SIZE)) {
+      ++p->refs; ++image_stats.mappings;
+      return p->frame;
+    }
+  }
+  if(!empty) { return 0; }
+  phys_addr_t frame = pmm_alloc_pages(1);
+  if(!frame) { return 0; }
+  memcpy((void*)physical_to_virtual(frame),b->bytes+offset,PAGE_SIZE);
+  *empty=(struct image_page){b->dev,b->ino,offset,1,frame};
+  ++image_stats.frames; ++image_stats.mappings;
+  return frame;
+}
+
+static struct image_page* cached_frame(phys_addr_t frame) {
+  for(unsigned i=0;i<IMAGE_CACHE_PAGES;++i) {
+    if(image_pages[i].refs && image_pages[i].frame==frame) { return image_pages+i; }
+  }
+  return NULL;
+}
+
+static void drop_image_frame(struct image_page* p) {
+  --image_stats.mappings;
+  if(!--p->refs) { --image_stats.frames; pmm_free_pages(p->frame,1); }
+}
+
+void vm_image_detach_page(proc_info_p proc, vm_region_t* region, virt_addr_t page) {
+  phys_addr_t frame;
+  if(!pmm_get_mapping(proc->address_space_root,page,&frame,NULL,NULL)) { return; }
+  struct image_page* p = eligible_image_page(region,page) ? cached_frame(frame) : NULL;
+  if(p) {
+    if(pmm_remove_mapping_in_root(proc->address_space_root,page)) { drop_image_frame(p); }
+  } else if(pmm_unmap_page_in_root(proc->address_space_root,page)) { --image_stats.private_pages; }
+}
+
+void vm_image_private_copy(void) { ++image_stats.private_pages; }
+
 bool vm_region_handle_fault(proc_info_p proc, virt_addr_t address,
                             bool present, bool write, bool user, bool execute) {
   if(proc == NULL || !user) {
@@ -404,6 +478,17 @@ bool vm_region_handle_fault(proc_info_p proc, virt_addr_t address,
   if(pmm_get_mapping(proc->address_space_root, page, &existing, NULL, NULL)) {
     proc->vm_fault_stats.invalid_faults++;
     return false;
+  }
+  phys_addr_t borrowed = borrow_image_frame(region,page);
+  if(borrowed) {
+    if(!pmm_map_page_with_permissions(proc->address_space_root,page,borrowed,false,true,
+                                      (allowed & VM_REGION_FLAG_EXEC)!=0)) {
+      drop_image_frame(cached_frame(borrowed));
+      ++proc->vm_fault_stats.allocation_failures;
+      return false;
+    }
+    vm_region_note_mapping(region,page,PAGE_SIZE);
+    return true;
   }
   phys_addr_t phys = pmm_alloc_pages(1);
   if(phys == 0) {
@@ -440,6 +525,7 @@ bool vm_region_handle_fault(proc_info_p proc, virt_addr_t address,
     return false;
   }
   vm_region_note_mapping(region, page, PAGE_SIZE);
+  if(region->type == VM_REGION_IMAGE_SEGMENT) { vm_image_private_copy(); }
   proc->vm_fault_stats.allocated[region->type]++;
   trace_fault(proc, region, address, write, execute, "allocated");
   return true;

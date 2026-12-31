@@ -94,12 +94,17 @@ bool pmm_map_page_with_permissions(phys_addr_t root, virt_addr_t address, phys_a
   return pmm_map_page_in_root(root, address, frame, writable, user) && pmm_set_page_executable(root, address, exec);
 }
 
-bool pmm_unmap_page_in_root(phys_addr_t root, virt_addr_t address) {
+bool pmm_remove_mapping_in_root(phys_addr_t root, virt_addr_t address) {
   TEST_ASSERT_EQUAL_UINT64(process.address_space_root, root);
   TEST_ASSERT_EQUAL_UINT64(mapped_address, address);
   TEST_ASSERT_TRUE(mapped);
   mapped = false;
   unmap_count++;
+  return true;
+}
+
+bool pmm_unmap_page_in_root(phys_addr_t root, virt_addr_t address) {
+  if(!pmm_remove_mapping_in_root(root,address)) { return false; }
   // Match PMM's contract: unmapping releases the backing frame too.
   pmm_free_pages(frame, 1);
   return true;
