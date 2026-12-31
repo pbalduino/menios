@@ -82,6 +82,9 @@ def build(image, out, config, layout, legacy_bin=None, size_mib=None, tls_ca_bun
             notices = root/'usr/share/doc/mbedtls'
             notices.mkdir()
             shutil.copy('vendor/mbedtls-dist/LICENSE', notices)
+        usb_notices = root/'usr/share/doc/libpayload-usb'
+        usb_notices.mkdir()
+        shutil.copy('vendor/libpayload-usb/LICENSE', usb_notices)
         math_notices = root/'usr/share/doc/musl'
         math_notices.mkdir()
         for notice in ('COPYRIGHT', 'MATH-NOTICES'):

@@ -75,12 +75,12 @@ can boot and cryptographic reads retain their initial wait or return
 - **Graphics**: Framebuffer exists but only character-mode, no pixel-addressable mmap (#301)
 - **Input** — The PS/2 keyboard provides scancodes and press/release events. The translated stream supports UTF-8 with US and US-International layouts. Physical keyboard validation remains pending.
 - **Network**: e1000/82540EM (`8086:100e`) validated in QEMU, with IPv4/ARP/ICMP, UDP/TCP sockets, DHCP and DNS; physical NIC support remains unvalidated. See [network architecture](../architecture/network.md).
-- **USB**: None implemented (critical for MacBook)
+- **USB**: xHCI and EHCI tested under QEMU with hotplug and storage. [USB architecture and hardware limits](../architecture/usb.md)
 - **WiFi**: None implemented
 
 ### ❌ **Missing / Not Implemented**
-- **USB Host Controllers** (UHCI/OHCI/EHCI/xHCI)
-- **USB HID drivers** (keyboard, mouse, trackpad)
+- **Legacy USB companion controllers** (UHCI/OHCI)
+- **Laptop-specific USB trackpad protocols**
 - **Additional network drivers** (physical Ethernet models beyond the validated QEMU 82540EM, WiFi)
 - **GPU acceleration** (Intel GMA, NVIDIA)
 - **Audio drivers** (HD Audio, AC'97)
@@ -146,7 +146,7 @@ directory, then reboot and check the contents and filesystem offline.
 - ❌ **Missing**: Scan codes, key-up events, extended keys (#302)
 - **Compatibility**:
   - ✅ ACER Extensa 5620: Native PS/2 keyboard
-  - ❌ MacBook White: USB-only, requires USB HID driver
+  - ❌ MacBook White: USB-only, physical keyboard validation pending
   - ✅ Dell Latitude E6420/E6430: PS/2 emulation via BIOS
 - **Priority**: **High** - Need full keyboard support for shell interaction
 
@@ -163,28 +163,9 @@ directory, then reboot and check the contents and filesystem offline.
 - **Estimated effort**: 2-3 weeks
 - **Priority**: **Medium** - Nice to have but not critical for early testing
 
-#### **USB Host Controller** ⛳ **TODO** (No existing issue)
-- **Scope**:
-  - EHCI driver (USB 2.0) - priority for MacBook
-  - xHCI driver (USB 3.0) - for Dell E6430
-  - UHCI/OHCI (USB 1.1) - legacy support
-- **Compatibility**:
-  - **CRITICAL for MacBook White**: All input is USB-only
-  - Dell E6430: Has USB 3.0 ports
-  - ACER Extensa: Has USB 2.0 ports
-- **Impact**: **CRITICAL for MacBook**, blocks all input/output
-- **Estimated effort**: 8-12 weeks (complex driver)
-- **Priority**: **Critical** for MacBook support
+#### USB controllers and HID on the target laptops
 
-#### **USB HID Driver** ⛳ **TODO** (No existing issue)
-- **Scope**:
-  - USB keyboard driver
-  - USB mouse/trackpad driver
-  - HID report descriptor parsing
-- **Dependencies**: USB host controller
-- **Impact**: Required for MacBook keyboard/mouse
-- **Estimated effort**: 4-6 weeks
-- **Priority**: **Critical** for MacBook support
+QEMU exercises xHCI, EHCI, boot-disk coexistence and removable storage. xHCI tests also exercise HID and nested hubs. On each laptop, capture the PCI controller and interrupt routing with `lsh`, identify the physical port and confirm hotplug, input and clean unmount. The MacBook A1181 may route a low- or full-speed device on an EHCI root port to a UHCI companion. That path still needs a companion driver. [USB architecture](../architecture/usb.md)
 
 ### **Phase 4: Graphics**
 
@@ -351,7 +332,7 @@ The **minimum viable path** to boot meniOS on real hardware:
    - Fix any real-hardware quirks
 
 7. **USB host controller** (MacBook only)
-   - Implement basic EHCI driver
+   - Check EHCI BIOS handoff and companion routing
    - Detect USB keyboard on MacBook
    - Basic USB HID input
 
@@ -389,9 +370,9 @@ meniOS will be "real hardware ready" when:
 | **CPU (x86-64)** | ✅ Core 2 Duo | ✅ Core 2 Duo | ✅ Core i5/i7 | ✅ Supported |
 | **SATA/AHCI** | ✅ 200GB HDD | ✅ HDD/SSD | ✅ HDD/SSD | ✅ Driver exists |
 | **PS/2 Keyboard** | ✅ Native | ❌ USB only | ✅ Emulated | 🚧 Partial (#302) |
-| **USB Keyboard** | 🔌 External only | ✅ Internal | 🔌 External | ❌ No USB driver |
+| **USB Keyboard** | 🔌 External only | ✅ Internal | 🔌 External | QEMU verified, physical device pending |
 | **PS/2 Mouse** | ✅ Trackpad | ❌ USB only | ✅ Emulated | ❌ No driver (#143) |
-| **USB Mouse** | 🔌 External | ✅ Trackpad | 🔌 External | ❌ No USB driver |
+| **USB Mouse** | 🔌 External | ✅ Trackpad | 🔌 External | QEMU verified, physical device pending |
 | **Framebuffer** | ✅ GMA X3100 | ✅ GMA/GeForce | ✅ Intel HD | ✅ Text mode, 🚧 Pixel (#301) |
 | **Ethernet** | ❌ None | ❌ None | ✅ Intel GbE | ❌ No driver |
 | **WiFi** | 🔌 Intel 3945 | 🔌 Broadcom | 🔌 Intel | ❌ No driver |
@@ -410,8 +391,8 @@ meniOS will be "real hardware ready" when:
 
 1. **MacBook USB Requirement** 🔴 **CRITICAL**
    - **Problem**: MacBook has no PS/2 keyboard, only USB
-   - **Impact**: Cannot use MacBook without USB drivers
-   - **Solution**: Implement EHCI USB host + USB HID driver
+   - **Impact**: The internal keyboard requires a working route through the physical controller
+   - **Solution**: Validate port routing and HID reports on the MacBook
    - **Estimated effort**: 12-16 weeks
    - **Workaround**: Start with ACER/Dell (PS/2 available)
 
@@ -536,7 +517,7 @@ Priority order for maximum impact:
    - Provide fallback for laptops without serial
 
 3. **🟠 HIGH - USB Host Controller**
-   - EHCI driver for MacBook support
+   - Validate EHCI and companion routing on the MacBook
    - USB HID keyboard/mouse
    - Critical for MacBook usability
 

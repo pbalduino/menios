@@ -193,6 +193,7 @@ On the ext2 image, UID 0 owns `/root` with mode `0700`. Multiuser support must r
 
 ### Networking
 
+- **USB** — PCI xHCI and EHCI support removable disks, hubs and HID input. Use `lsh | less` to inspect devices. [USB driver and QEMU checks](docs/architecture/usb.md)
 - **Unicode text** — The framebuffer displays UTF-8 with Terminus glyphs. Mosh accepts accented input from the international PS/2 layout, and FAT32 decodes UTF-16 long names. Run `unicode-demo` to inspect characters and their display widths. [Console and keyboard](docs/userspace/unicode.md) · [SDK text APIs](docs/design/userland_toolchain.md#utf-8-and-wide-characters)
 - **Regional settings** — Applications can select Brazilian Portuguese, Spanish and US English. The SDK formats numbers, currencies and dates, sorts text, and reads translated messages. [Locales and Mosh examples](docs/userspace/locales.md)
 - **Static ELF startup** — The SDK runs GCC constructors after libc initialization and destructors on normal process exit. A QEMU regression checks archive hooks, buffered output and exit status. [Static ELF hook order](docs/design/userland_toolchain.md#static-elf-startup-and-termination)

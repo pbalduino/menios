@@ -2,8 +2,10 @@
 #include <kernel/console.h>
 #include <kernel/heap.h>
 #include <string.h>
+#include <kernel/mutex.h>
 
-// A boot-time append-only list. Readers get an owned, immutable procfs snapshot.
+// Hotplug writers and readers share this lock. Procfs snapshots own their bytes.
+static kmutex_t inventory_lock;
 struct record {
   struct record* next;
   hardware_binding_t binding;
@@ -32,7 +34,9 @@ void hardware_publish(const char* source, const char* address, hardware_binding_
                     strlen(status) + sizeof("   \n  driver= \n");
   struct record* r = detail_size < 0 ? NULL : kmalloc(sizeof(*r) + address_size + capacity + (size_t)detail_size);
   if(!r) {
+    kmutex_lock(&inventory_lock);
     incomplete = true;
+    kmutex_unlock(&inventory_lock);
     return;
   }
   r->binding = binding;
@@ -57,26 +61,32 @@ void hardware_publish(const char* source, const char* address, hardware_binding_
   r->line[used++] = '\n';
   r->length = used;
   r->next = NULL;
+  kmutex_lock(&inventory_lock);
   *tail = r;
   tail = &r->next;
   total += used;
+  kmutex_unlock(&inventory_lock);
 }
 
 bool hardware_lookup(const char* source, const char* address, hardware_binding_t* binding) {
+  kmutex_lock(&inventory_lock);
   for(const struct record* r = first; r; r = r->next) {
     if(!strcmp(r->source, source) && !strcmp(r->address, address)) {
       *binding = r->binding;
+      kmutex_unlock(&inventory_lock);
       return true;
     }
   }
+  kmutex_unlock(&inventory_lock);
   return false;
 }
 
 bool hardware_snapshot(char** out, size_t* size) {
   const char warning[] = "Inventory incomplete: allocation failed\n";
+  kmutex_lock(&inventory_lock);
   *size = total + (incomplete ? sizeof(warning) - 1 : 0);
   *out = kmalloc(*size + 1);
-  if(!*out) { return false; }
+  if(!*out) { kmutex_unlock(&inventory_lock); return false; }
   char* cursor = *out;
   for(const struct record* r = first; r; r = r->next) {
     memcpy(cursor, r->line, r->length);
@@ -84,5 +94,20 @@ bool hardware_snapshot(char** out, size_t* size) {
   }
   if(incomplete) { memcpy(cursor, warning, sizeof(warning)); }
   (*out)[*size] = 0;
+  kmutex_unlock(&inventory_lock);
   return true;
+}
+
+void hardware_remove(const char *source, const char *address) {
+  kmutex_lock(&inventory_lock);
+  for (struct record **link = &first; *link; link = &(*link)->next) {
+    struct record *r = *link;
+    if (strcmp(r->source,source) || strcmp(r->address,address)) continue;
+    *link = r->next;
+    if (!*link) tail = link;
+    total -= r->length;
+    kfree(r);
+    break;
+  }
+  kmutex_unlock(&inventory_lock);
 }

@@ -31,6 +31,10 @@ struct block_device_t {
   block_device_t*      next;
   block_device_t*      parent;
   uint64_t             first_sector;
+  unsigned             references;
+  void                 (*release)(block_device_t*); /* hotplug object destructor */
+  bool                 read_only; /* medium reports write protection */
+  bool                 removed; /* disconnected physical media */
   uint64_t             writeback_errors;
   unsigned             partition_kind;
   unsigned             partition_slot;
@@ -56,6 +60,7 @@ static inline block_device_t* block_device_origin(block_device_t* device) {
 static inline bool block_device_protected(block_device_t* device, uint64_t lba, uint64_t count) {
   if(!device || !count) { return false; }
   block_device_t* disk = block_device_origin(device);
+  if(disk->read_only) { return true; }
   if(!disk->protected_count) { return false; }
   if(device->parent) { lba += device->first_sector; }
   uint64_t start = disk->protected_start;
@@ -69,11 +74,21 @@ static inline void block_device_writeback_failed(block_device_t* device) {
   __atomic_add_fetch(&block_device_origin(device)->writeback_errors, 1, __ATOMIC_RELEASE);
 }
 
+/* Static boot devices have a permanent lifetime. Removable devices hold one
+ * reference for the registry, one per slice, and one per mounted volume. */
+static inline void block_device_get(block_device_t* d) {
+  if(d && d->release) __atomic_add_fetch(&d->references,1,__ATOMIC_RELAXED);
+}
+static inline void block_device_put(block_device_t* d) {
+  if(d && d->release && !__atomic_sub_fetch(&d->references,1,__ATOMIC_ACQ_REL)) d->release(d);
+}
+
 typedef bool (*block_device_iter_t)(block_device_t* device, void* context);
 
 void block_device_system_initialize(void);
 bool block_device_register(block_device_t* device);
 void block_device_unregister(block_device_t* device);
+// Owned result. Release it with block_device_put after use.
 block_device_t* block_device_lookup(const char* name);
 block_device_t* block_device_first(void);
 block_device_t* block_device_next(block_device_t* current);

@@ -97,6 +97,7 @@ bool block_device_register(block_device_t* device) {
   device->readahead_last_lba = UINT64_MAX;
   device->readahead_last_count = 0;
 
+  block_device_get(device);
   device->next = block_device_head;
   block_device_head = device;
   kmutex_unlock(&block_device_lock);
@@ -121,7 +122,9 @@ void block_device_unregister(block_device_t* device) {
     if(*prev == device) {
       *prev = device->next;
       device->next = NULL;
-      break;
+      kmutex_unlock(&block_device_lock);
+      block_device_put(device);
+      return;
     }
     prev = &(*prev)->next;
   }
@@ -137,6 +140,7 @@ block_device_t* block_device_lookup(const char* name) {
   block_device_t* node = block_device_head;
   while(node) {
     if(strncmp(node->name, name, sizeof(node->name)) == 0) {
+      block_device_get(node);
       kmutex_unlock(&block_device_lock);
       return node;
     }

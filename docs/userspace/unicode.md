@@ -42,12 +42,13 @@ bidirectional layout and script shaping remain future work.
 
 ```sh
 make test-unicode
+make test-unicode-coverage
 make build unicode-check-payload
 python3 scripts/qemu_iso_validation.py --unicode
 python3 scripts/qemu_shell_validation.py --unicode-only
 ```
 
-The first command checks actual framebuffer pixels, cursor positions, key
+The console suite checks actual framebuffer pixels, cursor positions, key
 translation, font fallback, and canonical comparisons. The ISO test runs
 wide I/O, ext2 filename operations and the benchmark in the guest. The
 shell test injects physical PS/2 key sequences and checks the bytes written
@@ -63,3 +64,22 @@ gcc -O2 -shared -fPIC -fno-builtin -DMENIOS_HOST_TEST -Iinclude \
 curl -fLo /tmp/NormalizationTest.txt https://www.unicode.org/Public/17.0.0/ucd/NormalizationTest.txt
 python3 scripts/unicode_conformance.py /tmp/menios-unicode.so /tmp/NormalizationTest.txt
 ```
+
+## Component coverage and interactive examples
+
+The Filesystems CI job runs gcov against the host fixtures and requires more than 90% executable line coverage **for each component**. For files shared with unrelated facilities, the gate selects the UTF-8 codec, framebuffer cell operations and FAT long-name and short-alias routines by function name. The guest test separately exercises the real stdio backend and formatter. [Coverage definitions](../../scripts/unicode_coverage.py)
+
+| Component | Covered / measured lines |
+|---|---:|
+| UTF-8 codec | 45 / 45 |
+| Framebuffer cell operations | 55 / 60 |
+| Terminus font lookup | 11 / 11 |
+| Keyboard text translation | 49 / 50 |
+| Multibyte conversions | 84 / 84 |
+| Wide stream adapters | 86 / 86 |
+| FAT long names and short aliases | 85 / 85 |
+| Unicode normalization and processing wrappers | 78 / 78 |
+| Locale selection | 124 / 132 |
+| Collation | 62 / 63 |
+
+Run `unicode-demo` to display multilingual text, or `unicode-demo ação` to inspect the normalized scalars and their display widths. In Mosh, select the international layout, type an accented filename in `echo café > /home/café`, and use `ls /home` and `cat /home/café` to verify the stored spelling and contents. The guest benchmark times 1,000 canonical caseless comparisons with a monotonic clock. CI allows one second per batch to detect large regressions across QEMU runners.

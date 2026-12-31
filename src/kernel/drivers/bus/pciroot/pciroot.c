@@ -1,4 +1,5 @@
 #include <kernel/random.h>
+#include <kernel/usb.h>
 #include <errno.h>
 #include <stdbool.h>
 #include <kernel/ahci.h>
@@ -200,6 +201,11 @@ static void pciroot_visit_device(const pci_device_location_t* location,
   int ahci = ahci_pci_probe(location, vendor_device, class_reg);
   if(ahci != -ENODEV) {
     binding = (hardware_binding_t){"SATA AHCI controller", "ahci", ahci};
+  }
+  if(base_class == 0x0c && subclass == 3 && (prog_if == 0x20 || prog_if == 0x30)) {
+    int result = usb_pci_probe(location, vendor_device, prog_if);
+    binding = (hardware_binding_t){class_name, prog_if == 0x30 ? "xhci" : "ehci", result};
+    if(result) serial_printf("usb: %s probe failed (%d)\n", class_name, result);
   }
   if(base_class == 0x02) {
     if(e1000_supported(vendor_device)) {

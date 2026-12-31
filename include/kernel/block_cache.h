@@ -11,6 +11,8 @@ extern "C" {
 
 #include <kernel/block_device.h>
 
+#define BCACHE_MAX_BLOCK_BYTES    4096u
+
 typedef struct buffer_head {
   block_device_t*      device;
   uint64_t             lba;

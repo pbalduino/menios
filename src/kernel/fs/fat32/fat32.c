@@ -404,6 +404,7 @@ static bool fat32_mount_from_partition(block_device_t* device,
     return false;
   }
 
+  block_device_get(device);
   *out_mount = mount;
   serial_printf("fat32: mounted partition LBA %llu size %llu blocks\n",
                 (unsigned long long)partition->first_lba,
@@ -3108,6 +3109,7 @@ void fs_unmount(fs_mount_t* mount) {
 
   if(mount->type == FS_TYPE_FAT32) {
     fat32_fs_t* fs = &mount->fat32;
+    block_device_put(fs->device);
     if(fs->fat_table) {
       kfree(fs->fat_table);
       fs->fat_table = NULL;

@@ -67,7 +67,7 @@ A partition flush resolves to its physical disk. `block_cache_flush_device` repo
 
 ## Partition discovery
 
-During boot the kernel scans registered SATA disks for a signed MBR. A protective MBR selects GPT. The scanner verifies the header and entry-array CRCs and tries the backup header if the primary copy fails validation. It accepts up to 128 GPT entries or four primary MBR entries. Extended MBR chains and hot-plug rescans are outside the current implementation.
+During boot the kernel scans registered SATA disks for a signed MBR. A protective MBR selects GPT. The scanner verifies the header and entry-array CRCs and tries the backup header if the primary copy fails validation. It accepts up to 128 GPT entries or four primary MBR entries. Extended MBR chains remain unsupported. The USB worker also scans each newly attached LUN and removes its slices on disconnect. Filesystems hold a reference to their original media until unmount. [USB mass storage](usb.md)
 
 Each occupied slot becomes a registered device. For example, `sata0p2` keeps the on-disk slot number even if slot 1 is empty. The slice records its type, starting LBA and block count. Reads and writes check the entire requested range and use the parent disk's cache. Overlapping or out-of-range partitions invalidate the table before any child is exposed. A Linux partition type identifies a candidate volume. The filesystem driver validates its contents at mount time.
 

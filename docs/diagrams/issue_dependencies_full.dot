@@ -116,12 +116,12 @@ digraph Issues {
     issue118 [label="#118  open\nImplement IDE/PATA controller\ndriver", fillcolor="#fff0c5"];
     issue119 [label="#119  open\nImplement IDE device\ninitialization and identification", fillcolor="#fff0c5"];
     issue120 [label="#120  open\nImplement IDE interrupt handling\nand I/O completion", fillcolor="#fff0c5"];
-    issue121 [label="#121  open\nImplement USB host controller\ninfrastructure (xHCI/EHCI)", fillcolor="#fff0c5"];
-    issue122 [label="#122  open\nImplement USB core device\nmanagement and enumeration", fillcolor="#fff0c5"];
-    issue123 [label="#123  open\nImplement USB transfer management\nand URB processing", fillcolor="#fff0c5"];
-    issue124 [label="#124  open\nImplement USB hub driver and port\nmanagement", fillcolor="#fff0c5"];
-    issue125 [label="#125  open\nImplement USB HID class driver for\nkeyboards and mice", fillcolor="#fff0c5"];
-    issue126 [label="#126  open\nImplement USB mass storage class\ndriver", fillcolor="#fff0c5"];
+    issue121 [label="#121  closed\nImplement USB host controller\ninfrastructure (xHCI/EHCI)", fillcolor="#d7eddf"];
+    issue122 [label="#122  closed\nImplement USB core device\nmanagement and enumeration", fillcolor="#d7eddf"];
+    issue123 [label="#123  closed\nImplement USB transfer management\nand URB processing", fillcolor="#d7eddf"];
+    issue124 [label="#124  closed\nImplement USB hub driver and port\nmanagement", fillcolor="#d7eddf"];
+    issue125 [label="#125  closed\nImplement USB HID class driver for\nkeyboards and mice", fillcolor="#d7eddf"];
+    issue126 [label="#126  closed\nImplement USB mass storage class\ndriver", fillcolor="#d7eddf"];
     issue127 [label="#127  closed\nImplement UTF-8 decoding and\nencoding utilities", fillcolor="#d7eddf"];
     issue128 [label="#128  closed\nConvert BDF fonts to Unicode-\ncapable font system", fillcolor="#d7eddf"];
     issue129 [label="#129  closed\nImplement Unicode text rendering\nin framebuffer", fillcolor="#d7eddf"];
@@ -129,7 +129,7 @@ digraph Issues {
     issue131 [label="#131  closed\nAdd Unicode normalization and text\nprocessing utilities", fillcolor="#d7eddf"];
     issue132 [label="#132  closed\nUpdate filesystem and VFS for\nUnicode filename support", fillcolor="#d7eddf"];
     issue133 [label="#133  closed\nAdd locale and\ninternationalization (i18n)\nframework", fillcolor="#d7eddf"];
-    issue134 [label="#134  open\nCreate comprehensive Unicode test\nsuite and validation", fillcolor="#fff0c5"];
+    issue134 [label="#134  closed\nCreate comprehensive Unicode test\nsuite and validation", fillcolor="#d7eddf"];
     issue135 [label="#135  closed\nAdd code coverage reporting to\nunit tests with Gcov integration", fillcolor="#d7eddf"];
     issue136 [label="#136  closed\nImplement device filesystem\ninfrastructure and /dev directory", fillcolor="#d7eddf"];
     issue137 [label="#137  closed\nImplement /dev/null and /dev/zero\nvirtual devices", fillcolor="#d7eddf"];

@@ -336,7 +336,9 @@ def main():
                         assert '\nLOCALE_OK\n' in text, f'guest locale check failed; see {serial}'
                         assert '\nUNICODE_OK\n' in text, f'guest Unicode check failed; see {serial}'
                         assert '\nWIDE_STDIO sample 42 🍌\n' in text, f'wide standard I/O failed; see {serial}'
-                        assert '1000 canonical caseless comparisons in ' in text, f'benchmark failed; see {serial}'
+                        sample = re.search(r'^1000 canonical caseless comparisons in (\d+) microseconds$', text, re.M)
+                        assert sample and 0 < int(sample[1]) < 1_000_000, f'Unicode throughput below 1000 comparisons/s; see {serial}'
+                        print(sample[0])
                         print('PASS Unicode codec, normalization, ext2 names, regional locales, benchmark and wide I/O')
                     if args.math:
                         assert '\nLIBM_OK\n' in text, f'guest math check failed; see {serial}'

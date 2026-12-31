@@ -19,4 +19,4 @@ PCI 0000:00:06.0  Unknown
 
 For an unsupported PCI device on a physical machine, keep the entire entry. The address identifies this particular function, the vendor/device pair identifies the model, and the class/subclass/programming-interface tuple describes its function. A matched driver that reports an initialization error includes a negative errno in `probe_error`.
 
-ACPI records include the namespace path and firmware identifiers when available. A `pci=` field connects an ACPI entry or attached SATA disk to its PCI controller or function. Addresses and device names depend on the machine. The report reflects boot-time discovery. [Kernel hardware inventory](../architecture/hardware.md)
+ACPI records include the namespace path and firmware identifiers when available. A `pci=` field connects an ACPI entry or attached SATA disk to its PCI controller or function. Addresses and device names depend on the machine. USB entries include the bus, device address, interface number, parent hub and port. Opening the report again after insertion or removal shows the current inventory. [Kernel hardware inventory](../architecture/hardware.md)

@@ -3,6 +3,8 @@
 The project map covers the 488 issues through #514. The 2026-12-31 update records the delivery of the dynamic linker (#346), per-module TLS (#496), shared SDK (#497), plugin API (#498) and memory-sharing and lazy-binding optimizations (#499). The compiler view follows SDK prerequisites. The libc and full views include all nine phases.
 [Interpreter ABI and regressions](userspace/dynamic_linker.md)
 
+The hardware and full views record the USB host, transfer, enumeration, hub, HID and storage work (#121–#126). The full view also records the Unicode regression suite (#134). The storage diagram shows removable LUNs and their partitions. [USB architecture and validation](architecture/usb.md)
+
 The full view includes the intrusive tree (#490), its VM region-map consumer (#489) and downstream GUI scale validation. The full and libc views include the 2026-12-29 local IPC and shared-surface backing updates (#105, #401 and #488) and the completed SDK lifecycle prerequisite (#487) for the Pixman build (#481). They were updated on 2026-12-19 for the Unicode console, keyboard, filenames, text processing and regional locales (#128–#133), UTF-8 codec (#127) and wide-character libc support (#343). The other focused views were last checked on 2026-12-17. Green boxes are closed issues
 and yellow boxes are open issues. A solid arrow runs from a prerequisite to
 the issue that uses it. Dashed blue arrows connect a subtask to its tracker.
@@ -13,12 +15,12 @@ another issue, as happened with #341 and the socket tracker #71.
 | --- | --- | --- | --- |
 | Native compilation | TCC #190 and its signal, math and native binutils dependencies | [DOT](diagrams/issue_dependencies_critical.dot) | [PNG](diagrams/issue_dependencies_critical.png) |
 | libc | SDK facilities, static ELF lifecycle, POSIX threads, sockets and descriptor readiness | [DOT](diagrams/issue_dependencies_libc.dot) | [PNG](diagrams/issue_dependencies_libc.png) |
-| Hardware | ACPI, PCI, e1000, host IPv4, socket delivery and audio | [DOT](diagrams/issue_dependencies_hardware.dot) | [PNG](diagrams/issue_dependencies_hardware.png) |
+| Hardware | ACPI, PCI, USB, e1000, host IPv4, socket delivery and audio | [DOT](diagrams/issue_dependencies_hardware.dot) | [PNG](diagrams/issue_dependencies_hardware.png) |
 | Full project | All issues in the snapshot, including issues with no recorded relationship | [DOT](diagrams/issue_dependencies_full.dot) | [PNG](diagrams/issue_dependencies_full.png) |
 | Signal delivery | AMD64 user stack at handler entry, including the red zone and optional signal information | [DOT](diagrams/signal_stack_frame.dot) | [PNG](diagrams/signal_stack_frame.png) |
 | Framebuffer mappings | Display memory, backbuffer references and the lifetime of a forked copy | [DOT](diagrams/framebuffer_mapping.dot) | [PNG](diagrams/framebuffer_mapping.png) |
 | Kernel randomness | First seed, periodic reseeding, request limit and VM restore | [DOT](diagrams/kernel_random.dot) | [PNG](diagrams/kernel_random.png) |
-| Default disk | BIOS boot partition, FAT32 ESP, ext2 root and VFS mount paths | [DOT](diagrams/storage_layout.dot) | [PNG](diagrams/storage_layout.png) |
+| Default disk | BIOS boot partition, FAT32 ESP, ext2 root, VFS mount paths and removable USB disks | [DOT](diagrams/storage_layout.dot) | [PNG](diagrams/storage_layout.png) |
 | Dynamic linking | Executable startup, shared DSO mappings, TLS and runtime loading | [DOT](diagrams/dynamic_linking.dot) | [PNG](diagrams/dynamic_linking.png) |
 | Kernel dispatch | User pthread placement, service on the bootstrap processor, blocking and wakeup | [DOT](diagrams/kernel_dispatch.dot) | [PNG](diagrams/kernel_dispatch.png) |
 

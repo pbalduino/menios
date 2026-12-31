@@ -38,6 +38,7 @@
 #include <kernel/acpi.h>
 #include <kernel/arch/x86_64/apic.h>
 #include <kernel/block_device.h>
+#include <kernel/usb.h>
 #include <kernel/console.h>
 #include <kernel/file.h>
 #include <kernel/core/logo.h>
@@ -198,6 +199,7 @@ void _start() {
   timer_selftest_start();
 
   user_init_launch();
+  usb_start_worker();
 
   logk("Enabling interrupts\n");
   enable_interrupts();

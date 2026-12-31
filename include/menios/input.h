@@ -24,6 +24,16 @@ typedef struct menios_key_event {
   uint8_t reserved[3];
 } menios_key_event_t;
 
+enum {
+  MENIOS_POINTER_ABSOLUTE_X = 1u,
+  MENIOS_POINTER_ABSOLUTE_Y = 2u
+};
+typedef struct {
+  uint64_t time_ns;
+  int32_t x, y, wheel, horizontal;
+  uint32_t buttons, flags;
+} menios_pointer_event_t;
+
 int menios_input_poll(menios_key_event_t* event);
 
 #ifdef __cplusplus

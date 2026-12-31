@@ -462,6 +462,7 @@ static int release_volume(struct volume* v) {
   int rc = v->mounted ? ext4_umount(v->prefix) : 0;
   if(rc) { return -rc; }
   ext4_device_unregister(v->disk->name);
+  block_device_put(v->disk);
   kfree(v->io.ph_bbuf);
   kfree(v);
   return 0;
@@ -553,6 +554,7 @@ int ext2_mount_at(block_device_t* d,const char* path,unsigned long flags) {
   if(!rc) {
     rc = ext4_mount(d->name,v->prefix,!!(flags & MS_RDONLY));
     if(!rc) {
+      block_device_get(d);
       v->mounted = true;
       char source[40]; vprintk(source,"/dev/%s",d->name);
       int result = recover ? -ext4_recover_unlinked(v->prefix) : 0;

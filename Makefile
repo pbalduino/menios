@@ -90,7 +90,10 @@ EXT2_FLAGS = -Ivendor/lwext4/include \
     -Dext4_user_realloc=krealloc -Dext4_user_free=kfree -include kernel/heap.h
 $(EXT2_SOURCES:.c=.o) src/kernel/fs/ext2/ext2.o: override CFLAGS += $(EXT2_FLAGS)
 
-KERNEL_SRC = src/libc/qsort.c src/kernel/fs/ext2/ext2.c $(EXT2_SOURCES) $(TINYCRYPT_SOURCES) src/kernel/fs/core/random.c src/kernel/drivers/random/virtio_rng.c $(LWIP_SOURCES) \
+USB_SOURCES = $(wildcard vendor/libpayload-usb/*.c src/kernel/drivers/usb/*.c)
+$(USB_SOURCES:.c=.o): override CFLAGS += -Ivendor/libpayload-usb/include -Ivendor/libpayload-usb
+
+KERNEL_SRC = $(USB_SOURCES) src/libc/qsort.c src/kernel/fs/ext2/ext2.c $(EXT2_SOURCES) $(TINYCRYPT_SOURCES) src/kernel/fs/core/random.c src/kernel/drivers/random/virtio_rng.c $(LWIP_SOURCES) \
 	src/kernel/fs/core/poll.c \
 	src/kernel/fs/core/epoll.c \
 	src/kernel/acpi/acpi.c \
@@ -1059,6 +1062,8 @@ ifeq ($(OS_NAME),linux)
 	done
 	$(LD) $(LDFLAGS) -o $(KERNEL) $(KERNEL_OBJ_FILES)
 
+	install -D -m 644 vendor/libpayload-usb/LICENSE $(OUTPUT_DIR)/usr/share/doc/libpayload-usb/LICENSE
+
 	@echo Syncing Limine assets
 	@set -eu; \
 	limine_path="$(LIMINE_PATH)"; \
@@ -1127,50 +1132,9 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-dynamic-elf test-locale test-unicode test-ext2 test-random test-rbtree test-vm-region test-ahci-dma test-scheduler test-percpu test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl test-cron
+	$(MAKE) test-dynamic-elf test-locale test-unicode test-usb test-ext2 test-random test-rbtree test-vm-region test-ahci-dma test-scheduler test-percpu test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl test-cron
 
-	# Skip host-unsafe tests until proper stubs land.
-	for file in $(HOST_TEST_SRCS); do \
-		gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
-			$$file \
-			test/unity.c \
-			test/stubs.c \
-			src/kernel/fs/core/file.c \
-		src/kernel/fs/vfs/vfs.c \
-		src/kernel/fs/core/pipe.c \
-		src/kernel/fs/tmpfs/tmpfs.c \
-		src/kernel/fs/procfs/procfs.c src/kernel/hw/inventory.c \
-		src/kernel/drivers/net/netdev.c \
-		src/kernel/fs/devfs/devfs.c \
-		src/kernel/ipc/futex.c \
-		src/kernel/syscall/syscall.c \
-		src/kernel/net/socket.c \
-		src/kernel/net/unix_socket.c \
-		src/kernel/syscall/entry.c \
-			src/kernel/mem/pmm.c \
-			src/kernel/console/vprintk.c \
-		src/kernel/console/ansi.c \
-		src/kernel/proc/kcondvar.c \
-		src/kernel/proc/kmutex.c \
-	src/kernel/proc/signal.c \
-	src/kernel/ipc/shm.c \
-	src/kernel/ipc/posix_shm.c \
-			src/kernel/core/rbtree.c src/kernel/user/vm_region.c \
-		src/kernel/timer/tsc.c \
-			src/kernel/block/block_cache.c \
-		test/stubs_framebuffer.c \
-		test/stubs_fat32.c \
-		src/libc/itoa.c \
-		src/libc/string.c src/libc/unicode.c src/libc/utf8proc.c \
-		src/libc/time.c \
-		src/libc/errno.c \
-		-o "$$file".bin ; \
-		echo "Testing $$file" ; \
-		"$$file".bin ; \
-		rc=$$?; \
-		rm "$$file".bin ; \
-		if [ $$rc -ne 0 ]; then exit $$rc; fi; \
-	done;
+	$(MAKE) test-core-host
 
 	# Host-stubbed allocator stress test exercises user/libc/stdlib.c explicitly.
 	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
@@ -1753,6 +1717,52 @@ binutils-host binutils-native: docker
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --platform linux/amd64 --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make $@"
 endif
 
+.PHONY: test-core-host
+test-core-host:
+	# Skip host-unsafe tests until proper stubs land.
+	@mkdir -p $(BUILD_DIR)/test
+	set -e; for file in $(HOST_TEST_SRCS); do \
+		gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
+			$$file \
+			test/unity.c \
+			test/stubs.c \
+			src/kernel/fs/core/file.c \
+		src/kernel/fs/vfs/vfs.c \
+		src/kernel/fs/core/pipe.c \
+		src/kernel/fs/tmpfs/tmpfs.c \
+		src/kernel/fs/procfs/procfs.c src/kernel/hw/inventory.c \
+		src/kernel/drivers/net/netdev.c \
+		src/kernel/fs/devfs/devfs.c \
+		src/kernel/ipc/futex.c \
+		src/kernel/syscall/syscall.c \
+		src/kernel/net/socket.c \
+		src/kernel/net/unix_socket.c \
+		src/kernel/syscall/entry.c \
+			src/kernel/mem/pmm.c \
+			src/kernel/console/vprintk.c \
+		src/kernel/console/ansi.c \
+		src/kernel/proc/kcondvar.c \
+		src/kernel/proc/kmutex.c \
+	src/kernel/proc/signal.c \
+	src/kernel/ipc/shm.c \
+	src/kernel/ipc/posix_shm.c \
+			src/kernel/core/rbtree.c src/kernel/user/vm_region.c \
+		src/kernel/timer/tsc.c \
+			src/kernel/block/block_cache.c \
+		test/stubs_framebuffer.c \
+		test/stubs_fat32.c \
+		src/libc/itoa.c \
+		src/libc/string.c src/libc/unicode.c src/libc/utf8proc.c \
+		src/libc/time.c \
+		src/libc/errno.c \
+		-o "$(BUILD_DIR)/test/$$(basename "$$file" .c).bin" ; \
+		echo "Testing $$file" ; \
+		"$(BUILD_DIR)/test/$$(basename "$$file" .c).bin" ; \
+		rc=$$?; \
+		rm "$(BUILD_DIR)/test/$$(basename "$$file" .c).bin" ; \
+		if [ $$rc -ne 0 ]; then exit $$rc; fi; \
+	done;
+
 HOST_TEST_SRCS = \
 	test/test_ansi.c \
 	test/test_atomic.c \
@@ -2117,6 +2127,11 @@ ifeq ($(OS_NAME),linux)
 		src/kernel/drivers/input/ps2kb/keytext.c src/libc/string.c src/libc/errno.c src/libc/unicode.c src/libc/utf8proc.c \
 		-o $(BUILD_DIR)/test/test_unicode_console
 	$(BUILD_DIR)/test/test_unicode_console
+	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -fno-builtin -Iinclude \
+		test/test_unicode_stream.c test/unity.c user/libc/multibyte.c user/libc/wideio.c \
+		src/libc/string.c src/libc/errno.c -ffunction-sections -fdata-sections -Wl,--gc-sections \
+		-o $(BUILD_DIR)/test/test_unicode_stream
+	$(BUILD_DIR)/test/test_unicode_stream
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) --platform linux/amd64 -v "$$(pwd):/mnt" -w /mnt $(DOCKER_IMAGE) make test-unicode
 endif
@@ -2141,4 +2156,31 @@ ifeq ($(OS_NAME),linux)
 	$(BUILD_DIR)/test/test_locale
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) --platform linux/amd64 -v "$$(pwd):/mnt" -w /mnt $(DOCKER_IMAGE) make test-locale
+endif
+
+.PHONY: test-unicode-coverage
+test-unicode-coverage:
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/unicode-coverage/test
+	@find $(BUILD_DIR)/unicode-coverage/test -name '*.gcda' -delete
+	$(MAKE) GCOV=1 BUILD_DIR=$(BUILD_DIR)/unicode-coverage HOST_TEST_SRCS=test/test_fat32_lfn.c test-core-host test-unicode test-locale
+	python3 scripts/unicode_coverage.py $(BUILD_DIR)/unicode-coverage/test
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) --platform linux/amd64 -v "$$(pwd):/mnt" -w /mnt $(DOCKER_IMAGE) make test-unicode-coverage
+endif
+
+.PHONY: test-usb
+test-usb:
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	gcc -std=gnu11 -DMENIOS_HOST_TEST -DMENIOS_NO_DEBUG -DUNITY_EXCLUDE_SETJMP_H -Iinclude \
+		-Ivendor/libpayload-usb/include test/test_usb_host.c src/kernel/drivers/usb/urb.c \
+		src/kernel/drivers/usb/report.c test/unity.c -o $(BUILD_DIR)/test/test_usb
+	$(BUILD_DIR)/test/test_usb
+	gcc -std=gnu11 -DMENIOS_HOST_TEST -DMENIOS_NO_DEBUG -DUNITY_EXCLUDE_SETJMP_H -Iinclude \
+		-Ivendor/libpayload-usb/include -ffunction-sections -fdata-sections -Wl,--gc-sections \
+		test/test_usb_protocol.c vendor/libpayload-usb/usb_dev.c test/unity.c -o $(BUILD_DIR)/test/test_usb_protocol
+	$(BUILD_DIR)/test/test_usb_protocol
+else
+	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) --platform linux/amd64 -v "$$(pwd):/mnt" -w /mnt $(DOCKER_IMAGE) make test-usb
 endif

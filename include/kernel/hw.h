@@ -15,9 +15,10 @@ typedef struct {
 void hardware_initialize(void);
 int fw_cfg_read_boot_utc(uint64_t* utc);
 bool hardware_tls_clock_snapshot(char** out, size_t* size);
-// Boot enumerators publish before userspace starts. Source names have static lifetime. Addresses and details are copied.
+// Boot and hotplug enumerators publish records. Source names have static lifetime. Addresses and details are copied.
 void hardware_publish(const char* source, const char* address, hardware_binding_t binding,
                       const char* details, ...);
+void hardware_remove(const char *source, const char *address);
 bool hardware_lookup(const char* source, const char* address, hardware_binding_t* binding);
 bool hardware_snapshot(char** out, size_t* size);
 

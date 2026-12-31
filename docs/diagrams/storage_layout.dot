@@ -14,6 +14,9 @@ digraph storage {
   rootpath -> home;
   home -> policy [style=dashed];
   bootpath -> policy [style=dashed];
+  usb [label="USB mass storage · BOT\nusbN (one disk per LUN)"];
+  slice [label="/dev/usbNpM\nmount on demand"];
+  usb -> slice [label="partition scan"];
   disk -> {bios esp root};
   esp -> bootpath [label="mount"];
   root -> rootpath [label="mount"];

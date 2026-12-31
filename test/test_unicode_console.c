@@ -105,6 +105,27 @@ static void keyboard(void) {
   TEST_ASSERT_EQUAL_UINT(128502,cp);
 }
 
+static void bounded_codec(void) {
+  const char mixed[] = "Aé€🍌";
+  TEST_ASSERT_EQUAL_UINT(4, utf8_strlen(mixed));
+  TEST_ASSERT_TRUE(utf8_validate(mixed, sizeof(mixed)-1));
+  TEST_ASSERT_FALSE(utf8_validate(mixed, sizeof(mixed)-2));
+  TEST_ASSERT_EQUAL_UINT((size_t)-1, utf8_strlen("\xed\xa0\x80"));
+  TEST_ASSERT_TRUE(utf8_validate("a\0é",4));
+  TEST_ASSERT_FALSE(utf8_validate("a\0\xff",3));
+  for (uint32_t cp=0; cp<=0x10ffff; ++cp) {
+    char bytes[5] = {0,0,0,0,85};
+    size_t n=utf8_encode(cp, bytes), used;
+    uint32_t decoded;
+    if (cp>=0xd800 && cp<=0xdfff) { TEST_ASSERT_EQUAL_UINT(0,n); continue; }
+    TEST_ASSERT_EQUAL_UINT(85, bytes[4]);
+    TEST_ASSERT_EQUAL_INT(0,utf8_decode_n(bytes,n,&decoded,&used));
+    TEST_ASSERT_EQUAL_UINT(cp,decoded);
+    TEST_ASSERT_EQUAL_UINT(n,used);
+    TEST_ASSERT_EQUAL_INT(-2,utf8_decode_n(bytes,n-1,&decoded,&used));
+  }
+}
+
 static void processing(void) {
   char buf[32];
   int order = 9;
@@ -135,6 +156,7 @@ static void processing(void) {
 
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(bounded_codec);
   RUN_TEST(render_and_edit);
   RUN_TEST(keyboard);
   RUN_TEST(processing);

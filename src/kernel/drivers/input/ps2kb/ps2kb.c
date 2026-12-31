@@ -7,6 +7,7 @@
 #include <kernel/fs/devfs/devfs.h>
 #include <kernel/kernel.h>
 #include <kernel/input.h>
+#include <kernel/spinlock.h>
 #include <kernel/serial.h>
 #include <kernel/tsc.h>
 #include <kernel/arch/x86_64/idt.h>
@@ -36,13 +37,8 @@ static volatile uint8_t key_buffer[KB_BUFFER_SIZE];
 static volatile uint8_t buffer_head;
 static volatile uint8_t buffer_tail;
 
-static bool left_shift;
-static bool right_shift;
-static bool left_ctrl;
-static bool right_ctrl;
-static bool left_alt;
-static bool right_alt;
-static bool caps_lock;
+static keyboard_state_t ps2_state;
+static spinlock_t text_lock;
 static bool extended_code;
 static bool pic_remapped;
 static bool ps2kb_device_registered;
@@ -105,11 +101,12 @@ static inline bool buffer_empty(void) {
   return buffer_head == buffer_tail;
 }
 
-static keytext_t keytext;
+
 
 static void queue_text(const char *bytes, unsigned n) {
   if(!n) return;
   /* Drop a new sequence as a unit if this consumer is behind. */
+  uint64_t flags = spinlock_lock_irqsave(&text_lock);
   unsigned available = (buffer_tail + KB_BUFFER_SIZE - buffer_head - 1) % KB_BUFFER_SIZE;
   if(n <= available) {
     for(unsigned i = 0; i < n; ++i) {
@@ -117,6 +114,7 @@ static void queue_text(const char *bytes, unsigned n) {
       buffer_head = (buffer_head + 1) % KB_BUFFER_SIZE;
     }
   }
+  spinlock_unlock_irqrestore(&text_lock, flags);
   stdin_enqueue_bytes((const uint8_t *)bytes, n);
 }
 
@@ -124,10 +122,10 @@ static void buffer_push(uint8_t byte) {
   queue_text((const char *)&byte, 1);
 }
 
-static void input_text(uint8_t code, bool extended, bool pressed, uint8_t ascii) {
+static void input_text(keyboard_state_t *state, uint8_t code, bool extended, bool pressed, uint8_t ascii) {
   char bytes[8];
-  unsigned n = keytext_event(&keytext, code, extended, pressed,
-                             left_ctrl || right_ctrl, left_alt, ascii, bytes);
+  unsigned n = keytext_event(&state->keytext, code, extended, pressed,
+                             state->left_ctrl || state->right_ctrl, state->left_alt, ascii, bytes);
   queue_text(bytes, n);
 }
 
@@ -146,14 +144,14 @@ static bool is_alpha(char ch) {
   return (ch >= 'a' && ch <= 'z');
 }
 
-static char translate_scancode(uint8_t code) {
+static char translate_scancode(keyboard_state_t *state, uint8_t code) {
   char base = scancode_unshift[code];
   if(base == 0) {
     return 0;
   }
 
-  bool shift = left_shift || right_shift;
-  bool ctrl = left_ctrl || right_ctrl;
+  bool shift = state->left_shift || state->right_shift;
+  bool ctrl = state->left_ctrl || state->right_ctrl;
 
   if(ctrl) {
     char temp = base;
@@ -181,7 +179,7 @@ static char translate_scancode(uint8_t code) {
   }
 
   if(is_alpha(base)) {
-    bool upper = shift ^ caps_lock;
+    bool upper = shift ^ state->caps_lock;
     if(upper) {
       base = (char)(base - ('a' - 'A'));
     }
@@ -195,7 +193,7 @@ static char translate_scancode(uint8_t code) {
     }
   }
 
-  if(caps_lock && (base == ' ')) {
+  if(state->caps_lock && (base == ' ')) {
     return base;
   }
 
@@ -206,31 +204,31 @@ static inline void io_wait(void) {
   outb(0x80, 0);
 }
 
-static uint8_t current_modifiers(void) {
+static uint8_t current_modifiers(keyboard_state_t *state) {
   uint8_t mods = 0;
-  if(left_shift || right_shift) {
+  if(state->left_shift || state->right_shift) {
     mods |= MENIOS_KEY_MOD_SHIFT;
   }
-  if(left_ctrl || right_ctrl) {
+  if(state->left_ctrl || state->right_ctrl) {
     mods |= MENIOS_KEY_MOD_CTRL;
   }
-  if(left_alt || right_alt) {
+  if(state->left_alt || state->right_alt) {
     mods |= MENIOS_KEY_MOD_ALT;
   }
-  if(caps_lock) {
+  if(state->caps_lock) {
     mods |= MENIOS_KEY_MOD_CAPS;
   }
   return mods;
 }
 
-static void emit_key_event(uint8_t scancode, bool pressed, bool extended, uint8_t ascii) {
+static void emit_key_event(keyboard_state_t *state, uint8_t scancode, bool pressed, bool extended, uint8_t ascii) {
   menios_key_event_t event;
   memset(&event, 0, sizeof(event));
   event.scancode = scancode;
   event.ascii = ascii;
   event.pressed = pressed ? 1u : 0u;
   event.extended = extended ? 1u : 0u;
-  event.modifiers = current_modifiers();
+  event.modifiers = current_modifiers(state);
   keyboard_event_push(&event);
 }
 
@@ -308,25 +306,26 @@ void ps2kb_handler() {
     return;
   }
 
-  bool release = (scancode & 0x80) != 0;
-  uint8_t code = scancode & 0x7F;
+  keyboard_set1(&ps2_state, scancode & 127, extended_code, !(scancode & 128));
+  extended_code = false;
+  irq_eoi();
+}
 
-  if(extended_code) {
-    extended_code = false;
+void keyboard_set1(keyboard_state_t *state, uint8_t code, bool extended, bool pressed) {
+  if(code >= 128) return;
+  if(extended) {
     if(code == 0x1D) { // Right Control
-      right_ctrl = !release;
-      emit_key_event(code, !release, true, 0);
-      irq_eoi();
+      state->right_ctrl = pressed;
+      emit_key_event(state, code, pressed, true, 0);
       return;
     }
     if(code == 0x38) { // Right Alt
-      right_alt = !release;
-      emit_key_event(code, !release, true, 0);
-      irq_eoi();
+      state->right_alt = pressed;
+      emit_key_event(state, code, pressed, true, 0);
       return;
     }
-    input_text(code, true, !release, 0);
-    if(!release) {
+    input_text(state, code, true, pressed, 0);
+    if(pressed) {
       switch(code) {
         case 0x48: // Up
           buffer_push('\x1b'); buffer_push('['); buffer_push('A'); break;
@@ -350,58 +349,51 @@ void ps2kb_handler() {
           break;
       }
     }
-    emit_key_event(code, !release, true, 0);
-    irq_eoi();
+    emit_key_event(state, code, pressed, true, 0);
     return;
   }
 
   switch(code) {
     case 0x2A: // Left Shift
-      left_shift = !release;
-      emit_key_event(code, !release, false, 0);
-      irq_eoi();
+      state->left_shift = pressed;
+      emit_key_event(state, code, pressed, false, 0);
       return;
     case 0x36: // Right Shift
-      right_shift = !release;
-      emit_key_event(code, !release, false, 0);
-      irq_eoi();
+      state->right_shift = pressed;
+      emit_key_event(state, code, pressed, false, 0);
       return;
     case 0x1D: // Left Control
-      left_ctrl = !release;
-      emit_key_event(code, !release, false, 0);
-      irq_eoi();
+      state->left_ctrl = pressed;
+      emit_key_event(state, code, pressed, false, 0);
       return;
     case 0x38: // Left Alt
-      input_text(code, false, !release, 0);
-      left_alt = !release;
-      emit_key_event(code, !release, false, 0);
-      irq_eoi();
+      input_text(state, code, false, pressed, 0);
+      state->left_alt = pressed;
+      emit_key_event(state, code, pressed, false, 0);
       return;
     case 0x3A: // Caps Lock
-      if(!release) {
-        caps_lock = !caps_lock;
+      if(pressed) {
+        state->caps_lock = !state->caps_lock;
       }
-      emit_key_event(code, !release, false, 0);
-      irq_eoi();
+      emit_key_event(state, code, pressed, false, 0);
       return;
     default:
       break;
   }
 
-  if(!release) {
-    char ch = translate_scancode(code);
-    serial_printf("ps2kb: translated '%c' (code=0x%02x)\n", ch ? ch : '?', code);
-    if(code == 0x0F && (left_shift || right_shift)) {
+  if(pressed) {
+    char ch = translate_scancode(state, code);
+    serial_printf("keyboard: translated '%c' (code=0x%02x)\n", ch ? ch : '?', code);
+    if(code == 0x0F && (state->left_shift || state->right_shift)) {
       buffer_push('\x1b'); buffer_push('['); buffer_push('Z');
     } else {
-      input_text(code, false, true, (uint8_t)ch);
+      input_text(state, code, false, true, (uint8_t)ch);
     }
-    emit_key_event(code, true, false, (uint8_t)ch);
+    emit_key_event(state, code, true, false, (uint8_t)ch);
   } else {
-    emit_key_event(code, false, false, 0);
+    emit_key_event(state, code, false, false, 0);
   }
 
-  irq_eoi();
 }
 
 static bool ps2_read_byte(uint8_t *out) {
@@ -491,9 +483,8 @@ static char_device_t ps2kb_char_device = {
 };
 
 void ps2kb_start(void) {
-  keytext = (keytext_t){0};
+  ps2_state = (keyboard_state_t){0};
   buffer_head = buffer_tail = 0;
-  left_shift = right_shift = left_ctrl = right_ctrl = left_alt = right_alt = caps_lock = false;
   extended_code = false;
 
   pic_remap();
@@ -578,9 +569,9 @@ void ps2kb_shutdown(void) {
 
 static uint8_t ps2kb_read(void) {
   uint8_t ch = 0;
-  disable_interrupts();
+  uint64_t flags = spinlock_lock_irqsave(&text_lock);
   ch = buffer_pop();
-  enable_interrupts();
+  spinlock_unlock_irqrestore(&text_lock, flags);
   return ch;
 }
 

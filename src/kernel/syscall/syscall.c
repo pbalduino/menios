@@ -359,9 +359,11 @@ static uint64_t syscall_mount_handler(syscall_frame_t* frame) {
   if(strcmp(type,"ext2") && strcmp(type,"fat32")) { return -ENODEV; }
   if(strncmp(source,"/dev/",5)) { return -ENODEV; }
   block_device_t* disk = block_device_lookup(source+5);
-  if(!disk || !disk->parent) { return -ENODEV; }
-  return !strcmp(type,"ext2") ? ext2_mount_at(disk,absolute,frame->r10) :
+  if(!disk || !disk->parent) { block_device_put(disk); return -ENODEV; }
+  rc = !strcmp(type,"ext2") ? ext2_mount_at(disk,absolute,frame->r10) :
                                 vfs_mount_fat32_slice(disk,absolute,frame->r10);
+  block_device_put(disk);
+  return rc;
 }
 
 static uint64_t syscall_link_handler(syscall_frame_t* frame) {

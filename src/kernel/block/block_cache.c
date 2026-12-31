@@ -9,7 +9,6 @@
 
 #define BCACHE_MAX_BUFFERS        512u
 #define BCACHE_HASH_BUCKETS       256u
-#define BCACHE_MAX_BLOCK_BYTES    4096u
 #define BCACHE_DIRTY_LIMIT        128u
 
 typedef struct buffer_slot {
@@ -167,7 +166,7 @@ static buffer_head_t* bcache_get_locked(block_device_t* device, uint64_t lba, bo
   }
 
   while(true) {
-    if(bcache_stopping || !bcache_initialized) {
+    if(__atomic_load_n(&block_device_origin(device)->removed,__ATOMIC_ACQUIRE) || bcache_stopping || !bcache_initialized) {
       return NULL;
     }
     buffer_head_t* bh = bcache_hash_lookup(device, lba);
@@ -222,7 +221,8 @@ static buffer_head_t* bcache_get_locked(block_device_t* device, uint64_t lba, bo
 
     // Writeback dropped the cache mutex. A different caller may have
     // reserved the destination in the meantime; use that reservation.
-    if(bcache_hash_lookup(device, lba) != NULL) {
+    if(__atomic_load_n(&block_device_origin(device)->removed, __ATOMIC_ACQUIRE) ||
+       bcache_hash_lookup(device, lba) != NULL) {
       victim->busy = false;
       kcondvar_broadcast(&bcache_cv);
       continue;
@@ -464,7 +464,10 @@ void block_cache_invalidate_device(block_device_t* device) {
     }
     if(bh->device == device) {
       if(bh->dirty && bh->valid) {
-        if(!bcache_flush_locked(bh)) {
+        if(__atomic_load_n(&device->removed, __ATOMIC_ACQUIRE)) {
+          block_device_writeback_failed(device);
+          if(bcache_dirty_count) --bcache_dirty_count;
+        } else if(!bcache_flush_locked(bh)) {
           serial_printf("block_cache: invalidate flush failed (device=%p lba=%llu)\n",
                         device,
                         (unsigned long long)bh->lba);

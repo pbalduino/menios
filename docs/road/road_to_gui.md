@@ -118,7 +118,7 @@ With a complete GUI stack, meniOS will support:
 │  │         Input Drivers (Keyboard, Mouse, Touch)          │ │
 │  │  - PS/2 keyboard (#37)                                  │ │
 │  │  - PS/2 mouse (#143)                                    │ │
-│  │  - USB HID (future)                                     │ │
+│  │  - USB HID keyboard and mouse                           │ │
 │  └────────────────────────────────────────────────────────┘ │
 │  ┌────────────────────────────────────────────────────────┐ │
 │  │         Shared Memory & IPC (Client Communication)      │ │

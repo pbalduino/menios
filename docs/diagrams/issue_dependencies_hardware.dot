@@ -1,5 +1,5 @@
 digraph Issues {
-    graph [label="Hardware, network and audio | 2026-12-17", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
+    graph [label="Hardware, USB, network and audio | 2026-12-31", labelloc=t, bgcolor=white, fontname="Helvetica", fontsize=17];
     node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, color="#475569"];
     edge [color="#475569", arrowsize=0.65];
     rankdir=LR;
@@ -12,6 +12,14 @@ digraph Issues {
     issue71 [label="#71  closed\nTrack BSD socket API and libc\nintegration", fillcolor="#d7eddf"];
     issue72 [label="#72  closed\nDeliver network tools and\nregression tests alongside each\nprotocol", fillcolor="#d7eddf"];
     issue73 [label="#73  open\nTrack DHCP, DNS and deferred\nnetworking extensions", fillcolor="#fff0c5"];
+    issue114 [label="#114  closed\nImplement kernel block device\nabstraction layer", fillcolor="#d7eddf"];
+    issue115 [label="#115  closed\nImplement DMA-friendly allocation\nhelpers", fillcolor="#d7eddf"];
+    issue121 [label="#121  closed\nImplement USB host controller\ninfrastructure (xHCI/EHCI)", fillcolor="#d7eddf"];
+    issue122 [label="#122  closed\nImplement USB core device\nmanagement and enumeration", fillcolor="#d7eddf"];
+    issue123 [label="#123  closed\nImplement USB transfer management\nand URB processing", fillcolor="#d7eddf"];
+    issue124 [label="#124  closed\nImplement USB hub driver and port\nmanagement", fillcolor="#d7eddf"];
+    issue125 [label="#125  closed\nImplement USB HID class driver for\nkeyboards and mice", fillcolor="#d7eddf"];
+    issue126 [label="#126  closed\nImplement USB mass storage class\ndriver", fillcolor="#d7eddf"];
     issue276 [label="#276  closed\nReview and implement UACPI kernel\ninterface functions using current\nmultitasking primitives", fillcolor="#d7eddf"];
     issue278 [label="#278  closed\nImplement kernel work queue system\nfor deferred work execution", fillcolor="#d7eddf"];
     issue279 [label="#279  closed\nImplement dynamic IRQ handler\nregistration/unregistration API", fillcolor="#d7eddf"];
@@ -45,6 +53,17 @@ digraph Issues {
     issue71 -> issue431 [style=dashed, color="#3b76a0"];
     issue72 -> issue431 [style=dashed, color="#3b76a0"];
     issue73 -> issue431 [style=dashed, color="#3b76a0"];
+    issue114 -> issue126;
+    issue115 -> issue121;
+    issue121 -> issue122;
+    issue121 -> issue123;
+    issue122 -> issue124;
+    issue122 -> issue125;
+    issue122 -> issue126;
+    issue123 -> issue122;
+    issue123 -> issue124;
+    issue123 -> issue125;
+    issue123 -> issue126;
     issue278 -> issue276;
     issue279 -> issue67;
     issue279 -> issue276;

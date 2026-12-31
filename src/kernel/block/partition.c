@@ -91,6 +91,11 @@ static bool slice_write(block_device_t* s, uint64_t lba, const void* buf, size_t
 static bool slice_flush(block_device_t* s) { return block_device_flush(s->parent); }
 static const block_device_ops_t slice_ops = {slice_read, slice_write, slice_flush};
 
+static void release_slice(block_device_t *s) {
+  block_device_put(s->parent);
+  kfree(s);
+}
+
 bool partition_scan(block_device_t* d) {
   if(!d || d->parent || d->block_count < 3 || d->block_size < 512 || d->block_size > 4096) { return false; }
   struct table* t = kcalloc(1,sizeof(*t));
@@ -112,11 +117,15 @@ bool partition_scan(block_device_t* d) {
     s->ops = &slice_ops;
     if(strlen(d->name) > sizeof(s->name)-6) { kfree(s); ok = false; break; }
     vprintk(s->name,"%sp%u",d->name,p->slot);
-    if(!block_device_register(s)) { kfree(s); ok = false; break; }
+    if(d->release) {
+      block_device_get(d);
+      s->release = release_slice;
+    }
+    if(!block_device_register(s)) { block_device_put(d); kfree(s); ok = false; break; }
     slices[made++] = s;
   }
   if(!ok) {
-    while(made) { block_device_t* s = slices[--made]; block_device_unregister(s); kfree(s); }
+    while(made) { block_device_t* s = slices[--made]; block_device_unregister(s); if(!d->release) kfree(s); }
   }
   kfree(t); kfree(buf);
   return ok;

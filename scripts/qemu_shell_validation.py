@@ -4,7 +4,9 @@ import argparse
 import json
 from pathlib import Path
 import re
+import shutil
 import socket
+import struct
 import subprocess
 import tempfile
 import time
@@ -16,6 +18,7 @@ def main():
     parser.add_argument("--cpus", type=int, choices=(1, 2), default=2)
     parser.add_argument("--timeout", type=float, default=600)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--usb", choices=("xhci","ehci"), help="verify USB storage, hotplug and input")
     mode.add_argument("--unicode-only", action="store_true", help="exercise the international PS/2 layout through Mosh")
     mode.add_argument("--interactive-only", action="store_true", help="skip the guest script suite")
     mode.add_argument("--powerdown-only", action="store_true", help="verify SCI defers shutdown to the worker")
@@ -39,6 +42,14 @@ def main():
                    "-drive", f"file={args.image.resolve()},format=raw,if=none,id=hd0",
                    "-serial", f"file:{serial}", "-qmp", f"unix:{qmp_path},server=on,wait=off",
                    "-rtc", "base=utc,clock=host"]
+        if args.usb:
+            hc = "qemu-xhci" if args.usb == "xhci" else "usb-ehci"
+            command.extend(["-device", hc + ",id=usb"])
+            if args.usb == "xhci":
+                command.extend(["-device", "usb-hub,bus=usb.0,port=1,id=hub",
+                                "-device", "usb-hub,bus=usb.0,port=1.1,id=nested",
+                                "-device", "usb-kbd,bus=usb.0,port=1.1.1,id=kbd",
+                                "-device", "usb-mouse,bus=usb.0,port=1.2,id=mouse"])
         with (out / "qemu.stderr").open("w") as errors:
             process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors)
             connection = None
@@ -110,12 +121,78 @@ def main():
                 qmp("qmp_capabilities")
                 wait_for(lambda t: "[mosh] entering main loop" in t or "[mosh] main entry" in t, "shell boot")
                 time.sleep(2)
+                if args.usb:
+                    # Named block nodes outlive device_del. A fresh attachment must
+                    # see the on-disk contents through a new kernel device identity.
+                    flash = Path(sockets) / "flash.hdd"
+                    shutil.copyfile(args.image, flash)
+                    qmp("blockdev-add", {"driver": "raw", "node-name": "flash",
+                                         "file": {"driver": "file", "filename": str(flash)}})
+                    spare = Path(sockets) / "spare.raw"
+                    with spare.open("wb") as f:
+                        f.truncate(2*1024*1024)
+                    qmp("blockdev-add", {"driver": "raw", "node-name": "spare",
+                                         "file": {"driver": "file", "filename": str(spare)}})
+                    def attach(index):
+                        qmp("device_add", {"driver":"usb-bot", "bus":"usb.0","port":"2",
+                                           "id":"stick","attached":False})
+                        for lun, drive in enumerate(("flash","spare")):
+                            qmp("device_add", {"driver":"scsi-hd", "bus":"stick.0",
+                                               "drive":drive, "lun":lun, "scsi-id":0})
+                        qmp("qom-set", {"path":"/machine/peripheral/stick", "property":"attached","value":True})
+                        wait_for(lambda t: f"registered block device 'usb{index}p3'" in t and
+                                 f"registered block device 'usb{index+1}' (4096 blocks of 512 bytes)" in t,
+                                 "two LUNs and partition scan")
+                    if args.usb == "xhci":
+                        wait_for(lambda t: "keyboard ready" in t and "mouse ready" in t, "nested USB HID")
+                    def checked(text, program):
+                        start = len(log())
+                        line(text)
+                        wait_for(lambda t: f"Process {program} exited with status 0" in t[start:], text)
+                    def inventory():
+                        start = len(log())
+                        checked("lsh > /dev/ttyS0", "lsh")
+                        return log()[start:]
+                    attach(0)
+                    if "driver=usb-storage" not in inventory():
+                        raise AssertionError("USB storage missing from lsh")
+                    checked("mount -t ext2 /dev/usb0p3 /home", "mount")
+                    checked("echo usb-persist > /home/home/usb-check", "echo")
+                    checked("umount /home","umount")
+                    start = len(log())
+                    line("echo first-done > /dev/ttyS0")
+                    wait_for(lambda t: "\nfirst-done\n" in t[start:], "USB write and unmount")
+                    qmp("device_del", {"id": "stick"})
+                    wait_for(lambda t: "usb: detached address=" in t[start:], "USB removal")
+                    if "driver=usb-storage" in inventory():
+                        raise AssertionError("Removed USB storage still present in lsh")
+                    attach(2)
+                    checked("mount -t ext2 /dev/usb2p3 /home", "mount")
+                    start = len(log())
+                    line("cat /home/home/usb-check > /dev/ttyS0")
+                    wait_for(lambda t: "\nusb-persist\n" in t[start:], "persisted USB file after reconnect")
+                    if args.usb == "xhci":
+                        start = len(serial.read_bytes())
+                        qmp("input-send-event", {"events":[{"type":"rel","data":{"axis":"x","value":5}},
+                                                          {"type":"rel","data":{"axis":"y","value":-3}}]})
+                        line("cat /dev/mouse0 > /dev/ttyS0")
+                        wait_for(lambda _: struct.pack("<iiiii",5,-3,0,0,0) in serial.read_bytes()[start:],
+                                 "relative pointer event through /dev/mouse0")
+                        start = len(log())
+                        qmp("device_del", {"id":"hub"})
+                        wait_for(lambda t: t[start:].count("usb: detached address=") >= 4, "nested hub teardown")
+                    print(f"PASS {args.usb} ext2 write, unplug, reconnect and read")
+                    return
                 if args.unicode_only:
                     start = len(log())
                     type_text("echo ")
                     key("ctrl-alt-f2")
                     key("apostrophe")
                     key("e")
+                    key("compose")
+                    key("a")
+                    key("e")
+                    key("backspace")  # delete the complete UTF-8 scalar
                     key("compose")
                     key("a")
                     key("e")
