@@ -254,6 +254,8 @@ See [issue #191 (CLOSED)](https://github.com/pbalduino/menios/issues/191) for th
 
 ## Documentation
 
+The [USB stack diagram](docs/diagrams/usb_stack.png) follows a device from PCI discovery to its guest interface. For an unplugged ext2 volume, see [unmount behavior and recovery](docs/architecture/filesystem.md#unmount-after-usb-removal).
+
 - [Roadmaps](docs/road/) — milestone breakdowns for shell, buddy allocator, GCC toolchain, Doom integration, **GUI stack**, and more.
   - [docs/road/road_to_gui.md](docs/road/road_to_gui.md) — complete GUI roadmap (Cairo, compositor, window manager, desktop environment)
 - [mosh](docs/userspace/mosh.md), [moe](docs/userspace/moe.md), [ls](docs/userspace/ls.md), and [network usage](docs/userspace/network.md) — guest commands, examples and limits.

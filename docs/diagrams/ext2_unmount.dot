@@ -1,0 +1,22 @@
+digraph unmount {
+  graph [bgcolor="white", pad=0.25, nodesep=0.42, ranksep=0.45];
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, color="#40596b", fillcolor="#edf4f7"];
+  edge [fontname="Helvetica", fontsize=10, color="#516878"];
+  start [label="umount of an idle ext2 mount"];
+  attached [label="Medium present"];
+  removed [label="Permanent removal confirmed"];
+  normal [label="Normal ext2 unmount\nFlush writable data and clean superblock"];
+  report [label="Writable mount\nReport EIO once", fillcolor="#fff0c5"];
+  retained [label="Report I/O error\nKeep mount for retry", fillcolor="#fff0c5"];
+  discard [label="Discard disconnected volume cache\nRelease mount without device I/O"];
+  released [label="Mount released", fillcolor="#d7eddf"];
+  start -> {attached removed};
+  attached -> normal [label="no pending error"];
+  attached -> retained [label="unreported writeback error"];
+  normal -> retained [label="flush fails"];
+  normal -> released [label="success"];
+  removed -> report [label="first writable unmount"];
+  report -> discard [label="retry"];
+  removed -> discard [label="read-only mount"];
+  discard -> released;
+}

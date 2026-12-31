@@ -20,6 +20,7 @@ digraph Issues {
     issue124 [label="#124  closed\nImplement USB hub driver and port\nmanagement", fillcolor="#d7eddf"];
     issue125 [label="#125  closed\nImplement USB HID class driver for\nkeyboards and mice", fillcolor="#d7eddf"];
     issue126 [label="#126  closed\nImplement USB mass storage class\ndriver", fillcolor="#d7eddf"];
+    issue144 [label="#144  open\nImplement USB mouse support\nthrough HID class driver", fillcolor="#fff0c5"];
     issue276 [label="#276  closed\nReview and implement UACPI kernel\ninterface functions using current\nmultitasking primitives", fillcolor="#d7eddf"];
     issue278 [label="#278  closed\nImplement kernel work queue system\nfor deferred work execution", fillcolor="#d7eddf"];
     issue279 [label="#279  closed\nImplement dynamic IRQ handler\nregistration/unregistration API", fillcolor="#d7eddf"];
@@ -64,6 +65,7 @@ digraph Issues {
     issue123 -> issue124;
     issue123 -> issue125;
     issue123 -> issue126;
+    issue125 -> issue144;
     issue278 -> issue276;
     issue279 -> issue67;
     issue279 -> issue276;

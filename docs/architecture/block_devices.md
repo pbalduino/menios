@@ -13,8 +13,8 @@ to higher layers.
   - `write_blocks()` (optional) handles writes.
   - `flush()` (optional) persists outstanding buffered writes.
 - **Registry** – The block layer maintains a global list of registered devices,
-  guarded by a mutex. Drivers call `block_device_register()` when ready; lookup
-  APIs (`block_device_lookup`, `block_device_first/next`) provide discovery.
+  guarded by a mutex. Drivers call `block_device_register()` when ready.
+  `block_device_lookup()` returns an owned reference. Call `block_device_put()` when finished. The boot scanner uses `block_device_first/next` before USB hotplug processing begins.
 - **Synchronous helpers** – Kernel clients can use
   `block_device_read()`/`block_device_write()` and `block_device_flush()` to
   issue simple operations without worrying about the driver details.
@@ -36,11 +36,11 @@ clear a later write's dirty state or complete against a reused cache slot.
 
 A failed eviction retains the old key, data and dirty count and returns a failed
 acquisition. Failed writeback during invalidation or shutdown also retains the
-recoverable dirty copy. A failed read removes its reservation and wakes waiters
+recoverable dirty copy while the disk remains attached. For a permanently removed USB disk, invalidation waits for busy buffers, records a writeback error for lost dirty data and releases the cache entries. A failed read removes its reservation and wakes waiters
 so they can retry. `make test-block-cache` exercises these paths with controlled
 concurrent I/O and injected backend errors.
 
-A partition flush resolves to its physical disk. `block_cache_flush_device` reports whether every dirty buffer was written. After a successful drain, `block_device_flush` requires confirmation from the backend. AHCI selects the FLUSH CACHE command advertised by ATA IDENTIFY and waits for completion under the port lock. A missing flush operation, command error or timeout fails the barrier. A per-disk error counter records failed writeback, including eviction, so an ext2 descriptor can report a failure after the original write returned.
+A partition flush resolves to its physical disk. `block_cache_flush_device` reports whether every dirty buffer was written. After a successful drain, `block_device_flush` requires confirmation from the backend. AHCI selects the FLUSH CACHE command advertised by ATA IDENTIFY and waits for completion under the port lock. USB mass storage sends SCSI SYNCHRONIZE CACHE to the LUN. A missing flush operation, command error or timeout fails the barrier. A per-disk error counter records failed writeback, including eviction, so an ext2 descriptor can report a failure after the original write returned.
 
 ## Initialization Flow
 

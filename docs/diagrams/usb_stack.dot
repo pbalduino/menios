@@ -1,0 +1,22 @@
+digraph usb {
+  graph [rankdir=LR, bgcolor="white", pad=0.25, nodesep=0.35, ranksep=0.48];
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, color="#40596b", fillcolor="#edf4f7"];
+  edge [fontname="Helvetica", fontsize=10, color="#516878"];
+  controller [label="PCI host controller\nxHCI or EHCI"];
+  worker [label="USB bus worker\nService transfers and port changes"];
+  classes [label="Enumerate device\nBind each active interface"];
+  hid [label="HID reports"];
+  hub [label="Hub port change"];
+  bot [label="Bulk-Only Transport\nProbe each SCSI LUN"];
+  keyboard [label="Keyboard\nSet 1 → console input", fillcolor="#d7eddf"];
+  mouse [label="Pointer events\n/dev/mouse0", fillcolor="#d7eddf"];
+  disk [label="usbN → partitions\n/dev/usbNpM", fillcolor="#d7eddf"];
+  inventory [label="/proc/hardware\nlsh | less", fillcolor="#d7eddf"];
+  controller -> worker [label="INTx wakeup or\n8 ms polling deadline"];
+  worker -> classes;
+  classes -> {hid hub bot};
+  classes -> inventory [label="publish / remove"];
+  hub -> classes [label="attached child", constraint=false];
+  hid -> {keyboard mouse};
+  bot -> disk;
+}

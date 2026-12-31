@@ -56,6 +56,12 @@ Two configured virtual CPUs do not establish SMP support. Snapshot runs do not
 validate persistence across boots. These checks complement host unit tests;
 they do not establish correctness of every shell feature or every filesystem.
 
+## USB and international input checks
+
+Run `python3 scripts/qemu_shell_validation.py --usb xhci` or `--usb ehci` against the standard disk image to exercise two LUNs, the live hardware inventory and ext2 unmount after clean and surprise removal. The xHCI case also reads a signed mouse movement and disconnects a nested hub. [USB validation](architecture/usb.md#validation)
+
+Use `--unicode-only` to type a dead-key sequence and a Compose character through the international PS/2 layout, delete a complete UTF-8 character, retype it and verify the bytes printed by Mosh. [Unicode checks and coverage](userspace/unicode.md#reproducing-the-checks)
+
 ## Script execution
 
 Mosh accepts `mosh path/to/script` and `mosh -c command` (one command argument).

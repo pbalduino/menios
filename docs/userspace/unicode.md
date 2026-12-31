@@ -65,6 +65,8 @@ curl -fLo /tmp/NormalizationTest.txt https://www.unicode.org/Public/17.0.0/ucd/N
 python3 scripts/unicode_conformance.py /tmp/menios-unicode.so /tmp/NormalizationTest.txt
 ```
 
+The [libc dependency diagram](../diagrams/issue_dependencies_libc.png) connects the codec, fonts, framebuffer, keyboard, filenames, normalization and locales to the regression suite (#134).
+
 ## Component coverage and interactive examples
 
 The Filesystems CI job runs gcov against the host fixtures and requires more than 90% executable line coverage **for each component**. For files shared with unrelated facilities, the gate selects the UTF-8 codec, framebuffer cell operations and FAT long-name and short-alias routines by function name. The guest test separately exercises the real stdio backend and formatter. [Coverage definitions](../../scripts/unicode_coverage.py)

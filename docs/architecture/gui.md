@@ -41,7 +41,7 @@ The GUI stack follows a **Wayland-style compositor model** rather than the legac
                            │
 ┌──────────────────────────▼──────────────────────────────────┐
 │                  Kernel Graphics & Input                     │
-│  - Framebuffer (/dev/fb0)  - PS/2 Keyboard (#37)            │
+│  - Framebuffer (/dev/fb0)  - PS/2 Keyboard (#21)            │
 │  - Shared Memory           - PS/2 Mouse (#143)              │
 │  - Unix Sockets            - Event Queues                   │
 └─────────────────────────────────────────────────────────────┘
@@ -469,6 +469,8 @@ void ps2_mouse_interrupt(struct registers *regs) {
     event_queue_push(&global_event_queue, &evt);
 }
 ```
+
+The current USB HID driver already delivers timestamped pointer records through `/dev/mouse0`. A compositor can wait for `POLLIN` and read whole `menios_pointer_event_t` records. Turning these into window-relative events and drawing a cursor are GUI tasks (#399 and #400). The PS/2 mouse driver is tracked separately in #143. [USB input ABI](usb.md#discovery-and-input)
 
 #### 8. Mouse Cursor (#400)
 **Purpose:** Render hardware or software cursor on screen

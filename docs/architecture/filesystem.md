@@ -44,7 +44,13 @@ Call `fsync(fd)` on an open ext2 file to wait for completed writes and inode upd
 
 The implementation drains the volume's lwext4 cache, writes the superblock, drains the parent disk's block cache and waits for the device flush. Files sharing the disk may therefore incur each other's latency and see each other's writeback errors. A failed write keeps dirty buffers available for retry. A failed hardware flush requires another successful barrier.
 
-Each independent open records the disk's error counter. Its next `fsync` or explicit `close` reports `EIO` for failures since its previous observation. Descriptors shared by `dup` or `fork` share that observation. An open after a failure starts at the current counter. `close` releases the descriptor even on error and issues no durability barrier. Use `fsync` while the descriptor is still available for retry. An ext2 `umount` reports unobserved errors for the mount and flushes data before marking the superblock clean. On failure the volume remains mounted for another attempt. If a mount request fails before the VFS can publish it and rollback also encounters a write error, the driver retains its dirty cache and retries teardown on the next mount request for that device.
+Each independent open records the disk's error counter. Its next `fsync` or explicit `close` reports `EIO` for failures since its previous observation. Descriptors shared by `dup` or `fork` share that observation. An open after a failure starts at the current counter. `close` releases the descriptor even on error and issues no durability barrier. Use `fsync` while the descriptor is still available for retry. An ext2 `umount` reports unobserved errors for the mount and flushes data before marking the superblock clean. While the medium is present, a failed barrier leaves the volume mounted so the caller can retry the writeback. If a mount request fails before the VFS can publish it and rollback also encounters a write error, the driver retains its dirty cache and retries teardown on the next mount request for that device.
+
+### Unmount after USB removal
+
+Once the VFS busy checks pass, ext2 uses the original disk identity to choose the teardown path. If a writable medium has disappeared, the first unmount reports `EIO`. Retrying releases its mount and discards the old cache without writing a clean superblock. A read-only mount can release the disconnected medium on the first attempt. Reconnecting a disk to the same port creates a new block-device identity. [USB storage](usb.md)
+
+![How ext2 handles unmount on present and disconnected media](../diagrams/ext2_unmount.png)
 
 ## FAT32 driver
 

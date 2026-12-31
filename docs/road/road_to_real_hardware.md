@@ -99,7 +99,7 @@ can boot and cryptographic reads retain their initial wait or return
 - ✅ Framebuffer initialization
 - **Status**: Works in QEMU, should work on real hardware
 
-#### **USB Installer Creation** ⛳ **TODO** (No existing issue)
+#### **USB Installer Creation** ⛳ **TODO** ([issue #415](https://github.com/pbalduino/menios/issues/415))
 - **Scope**:
   - Create bootable USB stick with Limine
   - FAT32 EFI System Partition with kernel and boot files, plus an ext2 root for userspace
@@ -301,7 +301,7 @@ For the A1181 with BCM4321 (`14e4:4328`), Linux b43 reports partial support for 
 The **minimum viable path** to boot meniOS on real hardware:
 
 ### **Week 1-2: Bootable USB Creation**
-1. **Create USB installer** (No issue yet)
+1. **Create USB installer** ([issue #415](https://github.com/pbalduino/menios/issues/415))
    - Build bootable USB stick with Limine
    - Include kernel and essential binaries
    - Test USB boot process
@@ -344,14 +344,14 @@ The **minimum viable path** to boot meniOS on real hardware:
 ### **Success Criteria**
 
 meniOS will be "real hardware ready" when:
-- ✅ Boots from USB on all three target laptops
-- ✅ Kernel starts and reaches userland init
-- ✅ Serial console shows boot messages
-- ✅ Can mount and read from USB stick or internal HDD
-- ✅ Keyboard input works (PS/2 on ACER/Dell, USB on MacBook)
-- ✅ Framebuffer console displays text
-- ✅ Shell (mosh) is interactive and usable
-- ✅ Can run basic `/bin` utilities
+- [ ] Boots from USB on all three target laptops
+- [ ] Kernel starts and reaches userland init
+- [ ] Serial console shows boot messages
+- [ ] Can mount and read from USB stick or internal HDD
+- [ ] Keyboard input works (PS/2 on ACER/Dell, USB on MacBook)
+- [ ] Framebuffer console displays text
+- [ ] Shell (mosh) is interactive and usable
+- [ ] Can run basic `/bin` utilities
 
 ### **Stretch Goals**
 
@@ -452,16 +452,16 @@ meniOS will be "real hardware ready" when:
 ## 🔍 **Success Metrics**
 
 ### **Phase 1 Success: Boot & Display** (2-4 weeks)
-- ✅ Boots from USB on at least one laptop
-- ✅ Serial console shows kernel messages
-- ✅ Framebuffer console displays text
-- ✅ Kernel reaches userland init
+- [ ] Boots from USB on at least one laptop
+- [ ] Serial console shows kernel messages
+- [ ] Framebuffer console displays text
+- [ ] Kernel reaches userland init
 
 ### **Phase 2 Success: Interactive Shell** (6-8 weeks)
-- ✅ PS/2 keyboard input works (ACER or Dell)
-- ✅ USB keyboard works (MacBook)
-- ✅ Shell is usable and responsive
-- ✅ Can navigate filesystem and run commands
+- [ ] PS/2 keyboard input works (ACER or Dell)
+- [ ] USB keyboard works (MacBook)
+- [ ] Shell is usable and responsive
+- [ ] Can navigate filesystem and run commands
 
 ### **Phase 3 Success: Storage Access** (8-10 weeks)
 - [ ] Read files from the USB stick or internal drive
@@ -547,7 +547,7 @@ When complete, meniOS will:
 2. Provide an interactive shell with keyboard input
 3. Support storage access via SATA/AHCI
 4. Display graphics via framebuffer
-5. Eventually support modern features (USB 3.0, NVMe, etc.)
+5. Validate xHCI on physical USB 3 ports and add support for NVMe storage.
 
 This transforms meniOS from a **virtual machine project** into a **real operating system** that can run on physical hardware, opening doors to:
 - Community testing on diverse hardware
@@ -557,7 +557,7 @@ This transforms meniOS from a **virtual machine project** into a **real operatin
 
 ---
 
-**Last Updated**: 2025-10-17
+**Last Updated**: 2026-12-31
 **Next Steps**: Create USB installer, test first boot on ACER Extensa 5620
 **Target Milestone**: First real hardware boot within 4-6 weeks
 

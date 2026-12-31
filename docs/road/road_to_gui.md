@@ -116,7 +116,7 @@ With a complete GUI stack, meniOS will support:
 │  └────────────────────────────────────────────────────────┘ │
 │  ┌────────────────────────────────────────────────────────┐ │
 │  │         Input Drivers (Keyboard, Mouse, Touch)          │ │
-│  │  - PS/2 keyboard (#37)                                  │ │
+│  │  - PS/2 keyboard (#21)                                  │ │
 │  │  - PS/2 mouse (#143)                                    │ │
 │  │  - USB HID keyboard and mouse                           │ │
 │  └────────────────────────────────────────────────────────┘ │
@@ -236,8 +236,8 @@ int main() {
 - [ ] Example: Interactive drawing program
 
 #### Dependencies
-- Blocks on: #143 (PS/2 Mouse Driver)
-- Uses: #37 (PS/2 Keyboard - already complete)
+- USB HID pointer events are available at `/dev/mouse0` for compositor development. #143 tracks the PS/2 input path. [USB input](../architecture/usb.md#discovery-and-input)
+- Uses: #21 (PS/2 Keyboard - already complete)
 
 ---
 
@@ -491,8 +491,8 @@ void compositor_render(struct compositor *comp) {
 
 ### Kernel Features Required
 - ✅ Framebuffer driver (`/dev/fb0`)
-- ✅ Keyboard driver (#37 - PS/2 keyboard)
-- ⏳ Mouse driver (#143 - PS/2 mouse) - **CRITICAL BLOCKER**
+- ✅ Keyboard driver (#21 - PS/2 keyboard)
+- ⏳ PS/2 mouse driver (#143). USB mice already supply pointer events.
 - ✅ POSIX shared memory (#401)
 - ✅ Unix domain sockets (#105)
 - ✅ Process management (fork/exec)
@@ -570,7 +570,7 @@ void compositor_render(struct compositor *comp) {
 ## Related Issues
 
 ### Blockers
-- #143 - PS/2 Mouse Driver (CRITICAL - needed for GUI input)
+- #143 - PS/2 mouse driver for machines with that input device
 - #109 - pthread API (needed for compositor threading)
 - #339 - Thread-safe libc (needed for multi-threaded apps)
 
