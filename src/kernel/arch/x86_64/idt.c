@@ -1,3 +1,4 @@
+#include <kernel/arch/x86_64/uaccess.h>
 #include <kernel/console.h>
 #include <kernel/framebuffer.h>
 #include <kernel/smp_scheduler.h>
@@ -181,6 +182,7 @@ void idt_pf_isr_handler(idt_exception_p cpu_state) {
   asm volatile ("mov %%cr2, %0" : "=r"(cr2));
 
 #ifdef MENIOS_KERNEL
+  if(!privilege_transition && x86_fixup_user_fault(cpu_state, frame, cr2)) return;
   if(privilege_transition && smp_current_index()) {
     // A peer may populate or remove this mapping during the handoff. Retry
     // the user instruction under the BSP's current page tables and permissions.

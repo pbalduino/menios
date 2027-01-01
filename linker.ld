@@ -34,6 +34,12 @@ SECTIONS
         *(.rodata .rodata.*)
     } :rodata
 
+    .menios_ex_table ALIGN(8) : {
+        __user_fixups_start = .;
+        KEEP(*(menios_ex_table))
+        __user_fixups_end = .;
+    } :rodata
+
     /* Move to the next memory page for .data */
     . += CONSTANT(MAXPAGESIZE);
 

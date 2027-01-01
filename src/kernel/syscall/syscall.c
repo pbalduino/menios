@@ -1,3 +1,4 @@
+#include <kernel/uaccess.h>
 #include <kernel/signal_fp.h>
 #include <kernel/futex.h>
 #include <kernel/arch/x86_64/gdt.h>
@@ -86,26 +87,6 @@ void syscall_trace_return(uint64_t value) {
 #endif
 
 #define SYSCALL_MAX 256
-
-static bool syscall_copy_from_user(void* dest, const void* user_src, size_t size) {
-  if(size == 0) {
-    return true;
-  }
-  if(dest == NULL || user_src == NULL || current == NULL) {
-    return false;
-  }
-  return proc_user_copy_in(current, dest, (virt_addr_t)(uintptr_t)user_src, size);
-}
-
-static bool syscall_copy_to_user(void* user_dest, const void* src, size_t size) {
-  if(size == 0) {
-    return true;
-  }
-  if(user_dest == NULL || src == NULL || current == NULL) {
-    return false;
-  }
-  return proc_user_copy_out(current, (virt_addr_t)(uintptr_t)user_dest, src, size);
-}
 
 static uint64_t syscall_stub_unimplemented(syscall_frame_t* frame);
 static uint64_t syscall_read_handler(syscall_frame_t* frame);
@@ -313,22 +294,9 @@ static void microseconds_to_timeval(uint64_t usec, struct timeval* tv) {
   tv->tv_usec = (suseconds_t)(usec % 1000000ull);
 }
 
-// Return the byte count including NUL. A terminator at the end of a mapping
-// is sufficient even when the following page is inaccessible.
-static int copy_user_string(const char* source, char* dest, size_t capacity) {
-  uintptr_t address = (uintptr_t)source;
-  for(size_t i = 0; i < capacity; i++) {
-    if(!syscall_copy_from_user(&dest[i], (const void*)(address + i), 1)) {
-      return -EFAULT;
-    }
-    if(dest[i] == '\0') { return (int)(i + 1); }
-  }
-  return -ENAMETOOLONG;
-}
-
 static uint64_t syscall_posix_shm_handler(syscall_frame_t* frame) {
   char name[256];
-  int rc = copy_user_string((const char*)frame->rdi, name, sizeof(name));
+  int rc = uaccess_string(current, (const char*)frame->rdi, name, sizeof(name));
   if(rc < 0) { return rc; }
   if(name[0] != '/' || !name[1] || strchr(name + 1, '/') ||
      !strcmp(name, "/.") || !strcmp(name, "/..")) { return -EINVAL; }
@@ -339,7 +307,7 @@ static uint64_t syscall_posix_shm_handler(syscall_frame_t* frame) {
 static uint64_t syscall_mount_handler(syscall_frame_t* frame) {
   char target[VFS_PATH_MAX], absolute[VFS_PATH_MAX];
   const char* user_target = (const char*)(frame->rax == SYS_UMOUNT ? frame->rdi : frame->rsi);
-  int rc = copy_user_string(user_target, target, sizeof(target));
+  int rc = uaccess_string(current, user_target, target, sizeof(target));
   if(rc < 0) { return rc; }
   if(!*target) { return -ENOENT; }
   int absolute_rc = vfs_walk_path(proc_group(current)->cwd, target, absolute, sizeof(absolute), true);
@@ -347,10 +315,10 @@ static uint64_t syscall_mount_handler(syscall_frame_t* frame) {
   if(frame->rax == SYS_UMOUNT) { return vfs_unmount(absolute); }
   if((frame->r10 & ~(MS_RDONLY | MS_NOEXEC)) || frame->r8) { return -EINVAL; }
   char type[32], source[VFS_PATH_MAX] = {0};
-  rc = copy_user_string((const char*)frame->rdx, type, sizeof(type));
+  rc = uaccess_string(current, (const char*)frame->rdx, type, sizeof(type));
   if(rc < 0) { return rc; }
   if(frame->rdi) {
-    rc = copy_user_string((const char*)frame->rdi, source, sizeof(source));
+    rc = uaccess_string(current, (const char*)frame->rdi, source, sizeof(source));
     if(rc < 0) { return rc; }
   }
   fs_path_info_t info;
@@ -370,18 +338,18 @@ static uint64_t syscall_mount_handler(syscall_frame_t* frame) {
 static uint64_t syscall_link_handler(syscall_frame_t* frame) {
   bool creating = frame->rax == SYS_SYMLINK;
   char path[VFS_PATH_MAX], absolute[VFS_PATH_MAX], target[VFS_PATH_MAX];
-  int rc = copy_user_string((const char*)(creating ? frame->rsi : frame->rdi),path,sizeof(path));
+  int rc = uaccess_string(current, (const char*)(creating ? frame->rsi : frame->rdi),path,sizeof(path));
   if(rc < 0) { return rc; }
   rc = vfs_walk_path(proc_group(current)->cwd,path,absolute,sizeof(absolute),false);
   if(rc < 0) { return rc; }
   if(creating) {
-    rc = copy_user_string((const char*)frame->rdi,target,sizeof(target));
+    rc = uaccess_string(current, (const char*)frame->rdi,target,sizeof(target));
     return rc < 0 ? rc : vfs_symlink(target,absolute);
   }
   if(!frame->rdx) { return -EINVAL; }
   size_t size = frame->rdx < sizeof(target) ? frame->rdx : sizeof(target);
   rc = vfs_readlink(absolute,target,size);
-  if(rc > 0 && !syscall_copy_to_user((void*)frame->rsi,target,rc)) { return -EFAULT; }
+  if(rc > 0 && !uaccess_write(current, (void*)frame->rsi,target,rc)) { return -EFAULT; }
   return rc;
 }
 
@@ -522,7 +490,7 @@ static bool listdir_iter_callback(const fs_dir_entry_t* entry, void* context) {
   line[offset++] = '\n';
   line[offset] = '\0';
 
-  if(!syscall_copy_to_user(ctx->user_buffer + ctx->length, line, offset)) {
+  if(!uaccess_write(current, ctx->user_buffer + ctx->length, line, offset)) {
     ctx->error = -EFAULT;
     return false;
   }
@@ -613,8 +581,7 @@ static int clone_user_vector(const char* const* user_vec, size_t max_entries,
   int error = 0;
   while(true) {
     const char* entry;
-    uintptr_t slot = (uintptr_t)user_vec + count * sizeof(entry);
-    if(!syscall_copy_from_user(&entry, (const void*)slot, sizeof(entry))) {
+    if(!uaccess_pointer_at(current, user_vec, count, &entry)) {
       error = -EFAULT;
       break;
     }
@@ -631,7 +598,7 @@ static int clone_user_vector(const char* const* user_vec, size_t max_entries,
         break;
       }
     }
-    int length = copy_user_string(entry, scratch, EXECVE_MAX_STRING);
+    int length = uaccess_string(current, entry, scratch, EXECVE_MAX_STRING);
     if(length < 0) {
       error = length == -ENAMETOOLONG ? -E2BIG : length;
       break;
@@ -1019,7 +986,7 @@ static uint64_t syscall_resize_handler(syscall_frame_t* frame) {
   if((int64_t)frame->rsi < 0) { return -EINVAL; }
   if(frame->rax == SYS_TRUNCATE) {
     char path[VFS_PATH_MAX], absolute[VFS_PATH_MAX];
-    int rc = copy_user_string((const char*)frame->rdi,path,sizeof(path));
+    int rc = uaccess_string(current, (const char*)frame->rdi,path,sizeof(path));
     if(rc < 0) { return rc; }
     rc = vfs_walk_path(proc_group(current)->cwd,path,absolute,sizeof(absolute),true);
     return rc < 0 ? rc : vfs_truncate(absolute,frame->rsi);
@@ -1070,7 +1037,7 @@ static uint64_t syscall_open_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  int path_length = copy_user_string(user_path, path, sizeof(path));
+  int path_length = uaccess_string(current, user_path, path, sizeof(path));
   if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
@@ -1119,7 +1086,7 @@ static int kernel_stat_copy_to_user(const char* user_path, struct stat* user_buf
   }
 
   char path[SYSCALL_PATH_MAX];
-  int path_length = copy_user_string(user_path, path, sizeof(path));
+  int path_length = uaccess_string(current, user_path, path, sizeof(path));
   if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
@@ -1130,7 +1097,7 @@ static int kernel_stat_copy_to_user(const char* user_path, struct stat* user_buf
   int rc = vfs_stat(absolute, &kstat);
   if(rc) { return rc; }
 
-  if(!syscall_copy_to_user(user_buf, &kstat, sizeof(kstat))) {
+  if(!uaccess_write(current, user_buf, &kstat, sizeof(kstat))) {
     return -EFAULT;
   }
   return 0;
@@ -1177,7 +1144,7 @@ static uint64_t syscall_fstat_handler(syscall_frame_t* frame) {
     return frame->rax;
   }
 
-  if(!syscall_copy_to_user(user_buf, &kstat, sizeof(kstat))) {
+  if(!uaccess_write(current, user_buf, &kstat, sizeof(kstat))) {
     frame->rax = (uint64_t)(-EFAULT);
     return frame->rax;
   }
@@ -1346,7 +1313,7 @@ static uint64_t syscall_map_image_handler(syscall_frame_t* frame) {
   menios_image_segment_t* segments = kmalloc(bytes);
   if(!segments) { return frame->rax = -ENOMEM; }
   long rc = -EFAULT;
-  if(syscall_copy_from_user(segments, (const void*)frame->r8, bytes)) {
+  if(uaccess_read(current, segments, (const void*)frame->r8, bytes)) {
     rc = kmap_file_image((int)frame->rdi, frame->rsi, frame->rdx, frame->r10, segments, count);
   }
   kfree(segments);
@@ -1408,7 +1375,7 @@ static uint64_t syscall_pipe_handler(syscall_frame_t* frame) {
   file_unref(write_end);
 
   int fds_local[2] = { read_fd, write_fd };
-  if(!syscall_copy_to_user(fds, fds_local, sizeof(fds_local))) {
+  if(!uaccess_write(current, fds, fds_local, sizeof(fds_local))) {
     proc_file_close(current, read_fd);
     proc_file_close(current, write_fd);
     frame->rax = (uint64_t)(-EFAULT);
@@ -1491,7 +1458,7 @@ static uint64_t syscall_execve_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  int path_length = copy_user_string(user_path, path, sizeof(path));
+  int path_length = uaccess_string(current, user_path, path, sizeof(path));
   if(path_length < 0) {
     current->err_no = -path_length;
     return path_length;
@@ -1562,7 +1529,7 @@ static uint64_t syscall_waitpid_handler(syscall_frame_t* frame) {
 
     if(result > 0) {
       if(status_ptr != NULL) {
-        if(!syscall_copy_to_user(status_ptr, &status, sizeof(status))) {
+        if(!uaccess_write(current, status_ptr, &status, sizeof(status))) {
           caller->waitpid_waiting = false;
           caller->waitpid_target = -1;
           frame->rax = (uint64_t)(-EFAULT);
@@ -1617,7 +1584,7 @@ static uint64_t syscall_listdir_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  int path_length = copy_user_string(user_path, path, sizeof(path));
+  int path_length = uaccess_string(current, user_path, path, sizeof(path));
   if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
@@ -1644,7 +1611,7 @@ static uint64_t syscall_listdir_handler(syscall_frame_t* frame) {
 
   if(!list_only && ctx.length < ctx.capacity) {
     char nul = '\0';
-    if(!syscall_copy_to_user(user_buffer + ctx.length, &nul, 1)) {
+    if(!uaccess_write(current, user_buffer + ctx.length, &nul, 1)) {
       frame->rax = (uint64_t)(-EFAULT);
       return frame->rax;
     }
@@ -1667,7 +1634,7 @@ static uint64_t syscall_chdir_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  int path_length = copy_user_string(user_path, path, sizeof(path));
+  int path_length = uaccess_string(current, user_path, path, sizeof(path));
   if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
@@ -1724,7 +1691,7 @@ static uint64_t syscall_getcwd_handler(syscall_frame_t* frame) {
     return frame->rax;
   }
 
-  if(!syscall_copy_to_user(user_buffer, proc_group(current)->cwd, needed)) {
+  if(!uaccess_write(current, user_buffer, proc_group(current)->cwd, needed)) {
     frame->rax = (uint64_t)(-EFAULT);
     return frame->rax;
   }
@@ -1745,7 +1712,7 @@ static uint64_t syscall_unlink_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  int path_length = copy_user_string(user_path, path, sizeof(path));
+  int path_length = uaccess_string(current, user_path, path, sizeof(path));
   if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
@@ -1771,7 +1738,7 @@ static uint64_t syscall_mkdir_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  int path_length = copy_user_string(user_path, path, sizeof(path));
+  int path_length = uaccess_string(current, user_path, path, sizeof(path));
   if(path_length < 0) { return path_length; }
 
   if(path[0] == '\0') {
@@ -1801,7 +1768,7 @@ static uint64_t syscall_rmdir_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  int path_length = copy_user_string(user_path, path, sizeof(path));
+  int path_length = uaccess_string(current, user_path, path, sizeof(path));
   if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
@@ -1827,11 +1794,11 @@ static uint64_t syscall_rename_handler(syscall_frame_t* frame) {
   }
 
   char old_path[SYSCALL_PATH_MAX];
-  int old_path_length = copy_user_string(old_user, old_path, sizeof(old_path));
+  int old_path_length = uaccess_string(current, old_user, old_path, sizeof(old_path));
   if(old_path_length < 0) { return old_path_length; }
 
   char new_path[SYSCALL_PATH_MAX];
-  int new_path_length = copy_user_string(new_user, new_path, sizeof(new_path));
+  int new_path_length = uaccess_string(current, new_user, new_path, sizeof(new_path));
   if(new_path_length < 0) { return new_path_length; }
 
   char old_absolute[VFS_PATH_MAX];
@@ -1868,7 +1835,7 @@ static uint64_t syscall_mknod_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  int path_length = copy_user_string(user_path, path, sizeof(path));
+  int path_length = uaccess_string(current, user_path, path, sizeof(path));
   if(path_length < 0) { return path_length; }
 
   if(path[0] == '\0') {
@@ -1900,7 +1867,7 @@ static uint64_t syscall_chmod_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  int path_length = copy_user_string(user_path, path, sizeof(path));
+  int path_length = uaccess_string(current, user_path, path, sizeof(path));
   if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
@@ -1948,7 +1915,7 @@ static uint64_t syscall_utime_handler(syscall_frame_t* frame) {
   }
 
   char path[SYSCALL_PATH_MAX];
-  int path_length = copy_user_string(user_path, path, sizeof(path));
+  int path_length = uaccess_string(current, user_path, path, sizeof(path));
   if(path_length < 0) { return path_length; }
 
   char absolute[VFS_PATH_MAX];
@@ -1960,7 +1927,7 @@ static uint64_t syscall_utime_handler(syscall_frame_t* frame) {
 
   if(user_times != NULL) {
     struct utimbuf tmp;
-    if(!syscall_copy_from_user(&tmp, user_times, sizeof(tmp))) {
+    if(!uaccess_read(current, &tmp, user_times, sizeof(tmp))) {
       frame->rax = (uint64_t)(-EFAULT);
       return frame->rax;
     }
@@ -2087,7 +2054,7 @@ static uint64_t syscall_proc_list_handler(syscall_frame_t* frame) {
   }
 
   output[out_len] = '\0';
-  if(!syscall_copy_to_user(user_buffer, output, out_len + 1)) {
+  if(!uaccess_write(current, user_buffer, output, out_len + 1)) {
     frame->rax = (uint64_t)(-EFAULT);
     return frame->rax;
   }
@@ -2120,7 +2087,7 @@ static uint64_t syscall_input_event_handler(syscall_frame_t* frame) {
     return frame->rax;
   }
 
-  if(!syscall_copy_to_user(user_event, &event, sizeof(event))) {
+  if(!uaccess_write(current, user_event, &event, sizeof(event))) {
     keyboard_event_push(&event);
     frame->rax = (uint64_t)(-EFAULT);
     return frame->rax;
@@ -2188,7 +2155,7 @@ static uint64_t syscall_sigaction_handler(syscall_frame_t* frame) {
   struct sigaction new_action;
   struct sigaction* new_action_ptr = NULL;
   if(user_act != NULL) {
-    if(!syscall_copy_from_user(&new_action, user_act, sizeof(new_action))) {
+    if(!uaccess_read(current, &new_action, user_act, sizeof(new_action))) {
       frame->rax = (uint64_t)(-EFAULT);
       return frame->rax;
     }
@@ -2205,7 +2172,7 @@ static uint64_t syscall_sigaction_handler(syscall_frame_t* frame) {
   }
 
   if(user_oldact != NULL) {
-    if(!syscall_copy_to_user(user_oldact, &old_action, sizeof(old_action))) {
+    if(!uaccess_write(current, user_oldact, &old_action, sizeof(old_action))) {
       frame->rax = (uint64_t)(-EFAULT);
       return frame->rax;
     }
@@ -2230,7 +2197,7 @@ static uint64_t syscall_sigprocmask_handler(syscall_frame_t* frame) {
 
   if(user_set != NULL) {
     sigset_t mask_value;
-    if(!syscall_copy_from_user(&mask_value, user_set, sizeof(mask_value))) {
+    if(!uaccess_read(current, &mask_value, user_set, sizeof(mask_value))) {
       frame->rax = (uint64_t)(-EFAULT);
       return frame->rax;
     }
@@ -2245,7 +2212,7 @@ static uint64_t syscall_sigprocmask_handler(syscall_frame_t* frame) {
 
   if(user_oldset != NULL) {
     sigset_t value = (sigset_t)previous_mask;
-    if(!syscall_copy_to_user(user_oldset, &value, sizeof(value))) {
+    if(!uaccess_write(current, user_oldset, &value, sizeof(value))) {
       frame->rax = (uint64_t)(-EFAULT);
       return frame->rax;
     }
@@ -2269,7 +2236,7 @@ static uint64_t syscall_sigpending_handler(syscall_frame_t* frame) {
   }
 
   sigset_t pending = (sigset_t)(current->signal_pending);
-  if(!syscall_copy_to_user(user_set, &pending, sizeof(pending))) {
+  if(!uaccess_write(current, user_set, &pending, sizeof(pending))) {
     frame->rax = (uint64_t)(-EFAULT);
     return frame->rax;
   }
@@ -2295,7 +2262,7 @@ static uint64_t syscall_sigwaitinfo_handler(syscall_frame_t* frame) {
   }
 
   sigset_t set_value;
-  if(!syscall_copy_from_user(&set_value, user_set, sizeof(set_value))) {
+  if(!uaccess_read(current, &set_value, user_set, sizeof(set_value))) {
     frame->rax = (uint64_t)(-EFAULT);
     return frame->rax;
   }
@@ -2313,7 +2280,7 @@ static uint64_t syscall_sigwaitinfo_handler(syscall_frame_t* frame) {
   uint64_t timeout_ns = 0;
   struct timespec timeout;
   if(user_timeout != NULL) {
-    if(!syscall_copy_from_user(&timeout, user_timeout, sizeof(timeout))) {
+    if(!uaccess_read(current, &timeout, user_timeout, sizeof(timeout))) {
       frame->rax = (uint64_t)(-EFAULT);
       return frame->rax;
     }
@@ -2346,7 +2313,7 @@ static uint64_t syscall_sigwaitinfo_handler(syscall_frame_t* frame) {
       caller->signal_wait_capture_info = false;
       caller->signal_wait_result_ready = false;
       if(capture_info) {
-        if(!syscall_copy_to_user(user_info, &info_local, sizeof(info_local))) {
+        if(!uaccess_write(current, user_info, &info_local, sizeof(info_local))) {
           frame->rax = (uint64_t)(-EFAULT);
           return frame->rax;
         }
@@ -2478,7 +2445,7 @@ static uint64_t syscall_sigsuspend_handler(syscall_frame_t* frame) {
   }
 
   sigset_t mask_value;
-  if(!syscall_copy_from_user(&mask_value, user_mask, sizeof(mask_value))) {
+  if(!uaccess_read(current, &mask_value, user_mask, sizeof(mask_value))) {
     frame->rax = (uint64_t)(-EFAULT);
     return frame->rax;
   }
@@ -2606,7 +2573,7 @@ static uint64_t syscall_nanosleep_handler(syscall_frame_t* frame) {
   }
 
   struct timespec req;
-  if(!syscall_copy_from_user(&req, user_req, sizeof(req))) {
+  if(!uaccess_read(current, &req, user_req, sizeof(req))) {
     frame->rax = (uint64_t)(-EFAULT);
     return frame->rax;
   }
@@ -2619,7 +2586,7 @@ static uint64_t syscall_nanosleep_handler(syscall_frame_t* frame) {
   if(req.tv_sec == 0 && req.tv_nsec == 0) {
     if(user_rem != NULL) {
       struct timespec zero = {0, 0};
-      if(!syscall_copy_to_user(user_rem, &zero, sizeof(zero))) {
+      if(!uaccess_write(current, user_rem, &zero, sizeof(zero))) {
         frame->rax = (uint64_t)(-EFAULT);
         return frame->rax;
       }
@@ -2664,7 +2631,7 @@ static uint64_t syscall_nanosleep_handler(syscall_frame_t* frame) {
       struct timespec rem;
       rem.tv_sec = (time_t)(remaining_us / 1000000ull);
       rem.tv_nsec = (long)((remaining_us % 1000000ull) * 1000ull);
-      if(!syscall_copy_to_user(user_rem, &rem, sizeof(rem))) {
+      if(!uaccess_write(current, user_rem, &rem, sizeof(rem))) {
         frame->rax = (uint64_t)(-EFAULT);
         return frame->rax;
       }
@@ -2675,7 +2642,7 @@ static uint64_t syscall_nanosleep_handler(syscall_frame_t* frame) {
 
   if(user_rem != NULL) {
     struct timespec zero = {0, 0};
-    if(!syscall_copy_to_user(user_rem, &zero, sizeof(zero))) {
+    if(!uaccess_write(current, user_rem, &zero, sizeof(zero))) {
       frame->rax = (uint64_t)(-EFAULT);
       return frame->rax;
     }
@@ -2718,7 +2685,7 @@ static uint64_t syscall_clock_gettime_handler(syscall_frame_t* frame) {
       return frame->rax;
   }
 
-  if(!syscall_copy_to_user(user_tp, &ts, sizeof(ts))) {
+  if(!uaccess_write(current, user_tp, &ts, sizeof(ts))) {
     frame->rax = (uint64_t)(-EFAULT);
     return frame->rax;
   }
@@ -2741,7 +2708,7 @@ static uint64_t syscall_clock_settime_handler(syscall_frame_t* frame) {
   }
 
   struct timespec ts;
-  if(!syscall_copy_from_user(&ts, user_tp, sizeof(ts))) {
+  if(!uaccess_read(current, &ts, user_tp, sizeof(ts))) {
     frame->rax = (uint64_t)(-EFAULT);
     return frame->rax;
   }
@@ -2782,7 +2749,7 @@ static uint64_t syscall_clock_getres_handler(syscall_frame_t* frame) {
       return frame->rax;
   }
 
-  if(user_res && !syscall_copy_to_user(user_res, &ts, sizeof(ts))) {
+  if(user_res && !uaccess_write(current, user_res, &ts, sizeof(ts))) {
     frame->rax = (uint64_t)(-EFAULT);
     return frame->rax;
   }
@@ -2822,7 +2789,7 @@ static uint64_t syscall_setitimer_handler(syscall_frame_t* frame) {
 
   struct itimerval new_value;
   if(user_new == NULL ||
-     !syscall_copy_from_user(&new_value, user_new, sizeof(new_value))) {
+     !uaccess_read(current, &new_value, user_new, sizeof(new_value))) {
     frame->rax = (uint64_t)(-EFAULT);
     return frame->rax;
   }
@@ -2839,7 +2806,7 @@ static uint64_t syscall_setitimer_handler(syscall_frame_t* frame) {
       old_value.it_value.tv_usec = 0;
     }
     microseconds_to_timeval(timer->interval_us, &old_value.it_interval);
-    if(!syscall_copy_to_user(user_old, &old_value, sizeof(old_value))) {
+    if(!uaccess_write(current, user_old, &old_value, sizeof(old_value))) {
       frame->rax = (uint64_t)(-EFAULT);
       return frame->rax;
     }
@@ -2911,7 +2878,7 @@ static uint64_t syscall_getitimer_handler(syscall_frame_t* frame) {
   }
 
   microseconds_to_timeval(timer->interval_us, &value.it_interval);
-  if(!syscall_copy_to_user(user_value, &value, sizeof(value))) {
+  if(!uaccess_write(current, user_value, &value, sizeof(value))) {
     frame->rax = (uint64_t)(-EFAULT);
     return frame->rax;
   }
@@ -3264,7 +3231,7 @@ static uint64_t syscall_shmctl_handler(syscall_frame_t* frame) {
       info.shm_perm.mode = shm_region_mode(region);
       info.shm_segsz = shm_region_size(region);
       info.shm_nattch = (unsigned short)shm_region_attachment_count(region);
-      if(!syscall_copy_to_user(user_buf, &info, sizeof(info))) {
+      if(!uaccess_write(current, user_buf, &info, sizeof(info))) {
         result = (uint64_t)(-EFAULT);
         break;
       }
@@ -3291,7 +3258,7 @@ static uint64_t syscall_time_handler(syscall_frame_t* frame) {
   time_t now = (time_t)(now_us / 1000000ull);
 
   if(user_ptr != NULL) {
-    if(!syscall_copy_to_user(user_ptr, &now, sizeof(now))) {
+    if(!uaccess_write(current, user_ptr, &now, sizeof(now))) {
       frame->rax = (uint64_t)(-EFAULT);
       return frame->rax;
     }
@@ -3311,7 +3278,7 @@ static uint64_t syscall_gettimeofday_handler(syscall_frame_t* frame) {
     struct timeval tv_local;
     tv_local.tv_sec = (time_t)(now_us / 1000000ull);
     tv_local.tv_usec = (suseconds_t)(now_us % 1000000ull);
-    if(!syscall_copy_to_user(tv, &tv_local, sizeof(tv_local))) {
+    if(!uaccess_write(current, tv, &tv_local, sizeof(tv_local))) {
       frame->rax = (uint64_t)(-EFAULT);
       return frame->rax;
     }
@@ -3319,7 +3286,7 @@ static uint64_t syscall_gettimeofday_handler(syscall_frame_t* frame) {
 
   if(tz != NULL) {
     struct timezone tz_local = {0, 0};
-    if(!syscall_copy_to_user(tz, &tz_local, sizeof(tz_local))) {
+    if(!uaccess_write(current, tz, &tz_local, sizeof(tz_local))) {
       frame->rax = (uint64_t)(-EFAULT);
       return frame->rax;
     }

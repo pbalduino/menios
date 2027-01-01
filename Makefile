@@ -196,6 +196,7 @@ KERNEL_SRC = $(USB_SOURCES) src/libc/qsort.c src/kernel/fs/ext2/ext2.c $(EXT2_SO
 	src/libc/time.c
 
 KERNEL_ASM = \
+	src/kernel/arch/x86_64/uaccess.S \
 	src/kernel/arch/x86_64/context_switch.S \
 	src/kernel/arch/x86_64/ap_entry.S \
 	src/kernel/arch/x86_64/proc_entry.S \
@@ -1790,6 +1791,7 @@ HOST_TEST_SRCS = \
 	test/test_shm_cleanup.c \
 	test/test_shm_manager.c \
 	test/test_shutdown_command.c \
+	test/test_uaccess_window.c \
 	test/test_signal_syscalls.c \
 	test/test_signal.c \
 	test/test_spinlock.c \

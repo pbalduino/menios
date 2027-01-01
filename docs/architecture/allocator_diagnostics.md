@@ -139,7 +139,7 @@ after masking interrupts and include lock acquisition. The wait measurement ends
 after acquiring the lock. IRQ duration ends just before unlocking. PMM operation
 timings measure work under the bitmap lock. The counter is the guest TSC read
 after LFENCE. Quantiles include instrumentation and QEMU scheduling effects.
-The baseline guest reported no calibrated TSC frequency, so results use raw ticks.
+The baseline selected HPET and measured the TSC at 1,000,100,000 Hz (one vCPU) and 1,000,200,000 Hz (two). Results retain raw ticks.
 
 ### Backing and frame ownership
 

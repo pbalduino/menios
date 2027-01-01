@@ -1,3 +1,4 @@
+#include <kernel/uaccess.h>
 #include "runqueue.h"
 #include <kernel/percpu.h>
 #include <kernel/smp.h>
@@ -1995,7 +1996,7 @@ bool proc_user_buffer_accessible(proc_info_p proc, const void* ptr, size_t lengt
   return proc_user_touch_range(proc, (virt_addr_t)ptr, length, false);
 }
 
-bool proc_user_touch_range(proc_info_p proc, virt_addr_t addr, size_t length, bool write) {
+static bool proc_touch_range_locked(proc_info_p proc, virt_addr_t addr, size_t length, bool write) {
   proc = proc_group(proc);
   if(proc == NULL) {
     return false;
@@ -2003,8 +2004,7 @@ bool proc_user_touch_range(proc_info_p proc, virt_addr_t addr, size_t length, bo
   if(length == 0) {
     return true;
   }
-  const virt_addr_t user_limit = 0x0000800000000000ull;
-  if(addr == 0 || addr >= user_limit || length > user_limit - addr || proc->address_space_root == 0) {
+  if(!uaccess_range(addr, length) || proc->address_space_root == 0) {
     return false;
   }
   size_t offset = 0;
@@ -2040,6 +2040,13 @@ bool proc_user_touch_range(proc_info_p proc, virt_addr_t addr, size_t length, bo
   return true;
 }
 
+bool proc_user_touch_range(proc_info_p proc, virt_addr_t addr, size_t length, bool write) {
+  uint64_t flags = interrupts_save_disable();
+  bool ok = proc_touch_range_locked(proc, addr, length, write);
+  interrupts_restore(flags);
+  return ok;
+}
+
 bool proc_user_write64(proc_info_p proc, virt_addr_t addr, uint64_t value) {
   return proc_user_copy_out(proc, addr, &value, sizeof(value));
 }
@@ -2050,13 +2057,14 @@ static bool proc_user_copy(proc_info_p proc, uintptr_t user_addr, void* buffer,
                            size_t length, bool to_user) {
   if(!length) { return true; }
   uint64_t flags = interrupts_save_disable();
-  bool ok = proc_user_touch_range(proc, user_addr, length, to_user);
+  proc = proc_group(proc);
+  bool ok = proc && buffer && proc_touch_range_locked(proc, user_addr, length, to_user);
   if(ok) {
     phys_addr_t root = proc->address_space_root;
     phys_addr_t original = read_cr3();
     if(original != root) { write_cr3(root); }
-    if(to_user) { cpu_copy_user_bytes((void*)user_addr, buffer, length); }
-    else { cpu_copy_user_bytes(buffer, (const void*)user_addr, length); }
+    if(to_user) { ok = cpu_copy_user_bytes((void*)user_addr, buffer, length, true) == 0; }
+    else { ok = cpu_copy_user_bytes(buffer, (const void*)user_addr, length, false) == 0; }
     if(original != root) { write_cr3(original); }
   }
   interrupts_restore(flags);

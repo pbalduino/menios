@@ -1,3 +1,4 @@
+#include <kernel/arch/x86_64/uaccess.h>
 #include <kernel/allocator_metrics.h>
 #include <kernel/object_cache.h>
 #include <kernel/fs/procfs/procfs.h>
@@ -499,7 +500,11 @@ static bool procfs_generate_meminfo(char** out_buffer, size_t* out_size) {
 
   struct vm_image_stats image;
   vm_image_stats_read(&image);
-  char* buffer = kmalloc(384);
+  uint64_t recovered = 0, unmatched = 0;
+#ifdef MENIOS_KERNEL
+  x86_user_fault_counts(&recovered, &unmatched);
+#endif
+  char* buffer = kmalloc(512);
   if(buffer == NULL) {
     return false;
   }
@@ -510,13 +515,14 @@ static bool procfs_generate_meminfo(char** out_buffer, size_t* out_size) {
                         "used_bytes: %llu\n"
                         "usable_pages: %zu\n"
                         "free_pages: %zu\n"
-                        "image_shared_frames: %zu\nimage_shared_mappings: %zu\nimage_private_pages: %zu\n",
+                        "image_shared_frames: %zu\nimage_shared_mappings: %zu\nimage_private_pages: %zu\n"
+                        "user_copy_recoveries: %lu\nunmatched_kernel_faults: %lu\n",
                         (unsigned long long)usable_bytes,
                         (unsigned long long)free_bytes,
                         (unsigned long long)used_bytes,
                         stats.usable_pages,
-                        stats.free_pages, image.frames, image.mappings, image.private_pages);
-  if(written < 0 || written >= 384) {
+                        stats.free_pages, image.frames, image.mappings, image.private_pages, recovered, unmatched);
+  if(written < 0 || written >= 512) {
     kfree(buffer);
     return false;
   }

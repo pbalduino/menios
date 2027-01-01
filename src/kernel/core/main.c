@@ -1,4 +1,5 @@
 #include <kernel/smp.h>
+#include <kernel/arch/x86_64/uaccess.h>
 #include <kernel/net.h>
 /*
  * meniOS - An operating system project written from scratch for fun.
@@ -190,6 +191,9 @@ void _start() {
   smp_start_aps();
   
   scheduler_initialize();
+#ifdef MENIOS_UACCESS_SELFTEST
+  serial_printf("UACCESS_SELFTEST %s\n", x86_user_copy_selftest() ? "PASS" : "FAIL");
+#endif
   workqueue_start();
 
   random_initialize();

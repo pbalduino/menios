@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 
 static inline void cpu_cpuid(uint32_t eax, uint32_t ecx, uint32_t* regs) {
 #ifdef __x86_64__
@@ -18,6 +19,6 @@ static inline void cpu_cpuid(uint32_t eax, uint32_t ecx, uint32_t* regs) {
 
 void cpu_initialize(void);
 // The caller validates the user mapping and disables interrupts for the copy.
-void cpu_copy_user_bytes(void* dest, const void* src, size_t length);
+size_t cpu_copy_user_bytes(void* dest, const void* src, size_t length, bool to_user);
 
 #endif /* MENIOS_INCLUDE_KERNEL_ARCH_X86_64_CPU_H */

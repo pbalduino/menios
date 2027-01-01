@@ -12,17 +12,21 @@ static bool touch_ok;
 void* kmalloc(size_t size) { return malloc(size); }
 void kfree(void* ptr) { free(ptr); }
 bool proc_user_touch_range(proc_info_p proc, virt_addr_t addr, size_t size, bool write) {
-  (void)proc; (void)addr; (void)size; (void)write;
-  return touch_ok;
+  (void)proc;
+  return touch_ok && uaccess_range(addr, size) && l4.present && l3.present && l2.present && l1.present &&
+         l4.user && l3.user && l2.user && l1.user &&
+         (!write || (l4.writable && l3.writable && l2.writable && l1.writable));
 }
 pml4_walk_result_t pmm_walk_address(phys_addr_t root, virt_addr_t addr) {
   (void)root; (void)addr;
   return (pml4_walk_result_t){&l4, &l3, &l2, &l1};
 }
 bool proc_user_copy_in(proc_info_p proc, void* dest, virt_addr_t src, size_t size) {
+  if(!proc_user_touch_range(proc, src, size, false)) return false;
   (void)proc; memcpy(dest, (void*)src, size); return true;
 }
 bool proc_user_copy_out(proc_info_p proc, virt_addr_t dest, const void* src, size_t size) {
+  if(!proc_user_touch_range(proc, dest, size, true)) return false;
   (void)proc; memcpy((void*)dest, src, size); return true;
 }
 static int64_t receive(file_t* file, void* data, size_t size) {
