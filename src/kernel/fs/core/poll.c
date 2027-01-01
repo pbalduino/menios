@@ -12,6 +12,19 @@
 #include <sys/select.h>
 #include <sys/epoll.h>
 
+#ifdef MENIOS_UACCESS_SELFTEST
+#include <kernel/mman.h>
+#include <kernel/vm.h>
+
+// Private boot fixture, never entered in the scheduler or process table.
+static struct {
+  proc_info_t task;
+  struct pollfd* output;
+  file_t* writer;
+  bool delivered;
+} copy_fixture;
+#endif
+
 _Static_assert(sizeof(struct pollfd) == 8, "poll descriptor ABI");
 spinlock_t poll_lock;
 static poll_waiter_t* poll_waiters;
@@ -117,6 +130,23 @@ int poll_wait(poll_waiter_t* w, uint64_t generation) {
   poll_waiters = w;
   while(!w->done) {
     current->state = PROC_STATE_WAITING;
+#ifdef MENIOS_UACCESS_SELFTEST
+    if(current == &copy_fixture.task) {
+      spinlock_unlock(&poll_lock);
+      // Deliver one pipe event after enrollment, while the waiter owns its
+      // kernel snapshot. Keep the private task off the real scheduler.
+      bool writable, user;
+      bool delivered = !copy_fixture.delivered &&
+                       kmprotect(copy_fixture.output, PAGE_SIZE, PROT_READ) == 0 &&
+                       pmm_get_mapping(current->address_space_root, (uintptr_t)copy_fixture.output,
+                                       NULL, &writable, &user) && user && !writable &&
+                       file_write_kernel(copy_fixture.writer, "p", 1) == 1;
+      spinlock_lock(&poll_lock);
+      copy_fixture.delivered = delivered && w->done;
+      if(!copy_fixture.delivered) { poll_complete(w, -EIO); }
+      continue;
+    }
+#endif
     proc_request_yield();
     spinlock_unlock(&poll_lock);
 #ifdef MENIOS_HOST_TEST
@@ -309,3 +339,55 @@ uint64_t poll_syscall(syscall_frame_t* f) {
   kfree(fds);
   return f->rax = rc;
 }
+
+#ifdef MENIOS_UACCESS_SELFTEST
+bool poll_copy_out_selftest(void) {
+  uint64_t flags = interrupts_save_disable();
+  proc_info_p original = current;
+  proc_info_p task = &copy_fixture.task;
+  task->address_space_root = pmm_clone_kernel_address_space();
+  if(!task->address_space_root) {
+    interrupts_restore(flags);
+    return false;
+  }
+  task->user_mode = true;
+  task->mmap_base = VM_MMAP_BASE;
+  task->mmap_limit = VM_MMAP_LIMIT;
+  task->state = PROC_STATE_RUNNING;
+  proc_file_table_initialize(task);
+  current = task;
+
+  bool ok = false;
+  file_t* reader = NULL;
+  copy_fixture.delivered = false;
+  copy_fixture.writer = NULL;
+  copy_fixture.output = kmmap(NULL, PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  if(copy_fixture.output != MAP_FAILED && pipe_create(&reader, &copy_fixture.writer) == 0) {
+    int fd = proc_file_install(task, reader, 0);
+    struct pollfd input = {.fd = fd, .events = POLLIN, .revents = -1};
+    struct pollfd result;
+    syscall_frame_t frame = {.rax = SYS_POLL, .rdi = (uintptr_t)copy_fixture.output,
+                             .rsi = 1, .rdx = (uint64_t)-1};
+    ok = fd >= 0 && uaccess_write(task, copy_fixture.output, &input, sizeof(input)) &&
+         (int64_t)poll_syscall(&frame) == -EFAULT && copy_fixture.delivered &&
+         !poll_waiters && !reader->subscriptions &&
+         uaccess_read(task, &result, copy_fixture.output, sizeof(result)) &&
+         !memcmp(&result, &input, sizeof(input)) &&
+         kmprotect(copy_fixture.output, PAGE_SIZE, PROT_READ | PROT_WRITE) == 0;
+    frame.rax = SYS_POLL;
+    frame.rdx = 0;
+    ok = ok && poll_syscall(&frame) == 1 &&
+         uaccess_read(task, &result, copy_fixture.output, sizeof(result)) &&
+         result.fd == fd && result.events == POLLIN && result.revents == POLLIN;
+    if(fd >= 0) { proc_file_close(task, fd); }
+    file_unref(reader);
+    file_unref(copy_fixture.writer);
+  }
+  vm_unmap_all(task);
+  current = original;
+  pmm_free_pages(task->address_space_root, 1);
+  memset(&copy_fixture, 0, sizeof(copy_fixture));
+  interrupts_restore(flags);
+  return ok;
+}
+#endif

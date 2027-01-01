@@ -1,4 +1,5 @@
 #include <kernel/smp.h>
+#include <kernel/poll.h>
 #include <kernel/arch/x86_64/uaccess.h>
 #include <kernel/net.h>
 /*
@@ -192,6 +193,7 @@ void _start() {
   
   scheduler_initialize();
 #ifdef MENIOS_UACCESS_SELFTEST
+  serial_printf("POLL_COPY_OUT_SELFTEST %s\n", poll_copy_out_selftest() ? "PASS" : "FAIL");
   serial_printf("UACCESS_SELFTEST %s\n", x86_user_copy_selftest() ? "PASS" : "FAIL");
 #endif
   workqueue_start();

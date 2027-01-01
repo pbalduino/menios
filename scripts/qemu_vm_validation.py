@@ -69,7 +69,7 @@ def main():
     parser.add_argument('--image', type=Path, default=Path('menios.hdd'))
     parser.add_argument('--payload', type=Path, default=Path('build/bin/vm_check.elf'))
     parser.add_argument('--cpus', type=int, choices=(1, 2, 4, 8, 16), default=2)
-    parser.add_argument('--uaccess-selftest', action='store_true', help='require the private-root copy fixture at boot')
+    parser.add_argument('--uaccess-selftest', action='store_true', help='require the private-root user-copy and poll fixtures at boot')
     parser.add_argument('--cpu-protection', choices=('none', 'smep', 'smap', 'both'),
                         help='select SMEP/SMAP support and verify CR4 on every vCPU')
     parser.add_argument('--mutex-timing', action='store_true', help='check the 1 ms error budget with TIMER_SELFTEST=1')
@@ -206,8 +206,11 @@ def run_guest(args, scratch=None, storage_mode=None):
 
                 qmp('qmp_capabilities')
                 boot = wait_for(r'\[mosh\] entering main loop|\[mosh\] main entry')
-                if args.uaccess_selftest and 'UACCESS_SELFTEST PASS' not in boot:
-                    raise AssertionError('missing successful user-copy self-test')
+                if args.uaccess_selftest:
+                    for marker in ('UACCESS_SELFTEST', 'POLL_COPY_OUT_SELFTEST'):
+                        if f'{marker} PASS' not in boot.splitlines():
+                            raise AssertionError(f'missing successful {marker} in {serial}')
+                        print(f'PASS {marker}', flush=True)
                 if args.cpu_protection:
                     expected = (int(smep) << 20) | (int(smap) << 21)
                     cpus = qmp('query-cpus-fast')

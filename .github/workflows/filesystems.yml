@@ -78,7 +78,7 @@ jobs:
           pandoc --standalone -M pagetitle="Filesystem operations and diagnostics" --include-in-header="$RUNNER_TEMP/fs-base.html" docs/filesystem/README.md -o build/fs-report/guide.html
       - name: Check user-copy recovery and protection modes
         run: |
-          make -B src/kernel/core/main.o src/kernel/arch/x86_64/cpu.o EXTRA_CFLAGS=-DMENIOS_UACCESS_SELFTEST
+          make -B src/kernel/core/main.o src/kernel/arch/x86_64/cpu.o src/kernel/fs/core/poll.o EXTRA_CFLAGS=-DMENIOS_UACCESS_SELFTEST
           make build IMAGE_NAME=build/test/uaccess DISK_SIZE_MIB=288
           for protection in none smep smap both; do
             python3 scripts/qemu_vm_validation.py --uaccess-selftest --image build/test/uaccess.hdd --cpu-protection "$protection" --cpus 2 --timeout 180

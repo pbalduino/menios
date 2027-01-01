@@ -97,9 +97,22 @@ timer tick so a permission change during a wait has deterministic ordering.
 | Futexes and shared memory | Futex calls read aligned words. Shared mappings also have a lifetime across waits, forks and descriptor closure. | `futex-wait-requeue`, `futex-cancel-fork-unmap`, `user-shared-remap` and `shared-surface-permissions` run in the guest. |
 | Unix sockets | `sendmsg` reads message data and control records. `recvmsg` returns data and descriptor information. | The guest IPC payload transfers buffers and file descriptors. Its datagram test sends two segments of two and three bytes, receives them in segments of three and two bytes, and checks that the queue is empty after one receive. |
 
-Guest coverage of a mapping changing during a blocking I/O call, broader
-per-argument error coverage for directory results and socket message vectors, and the
-remaining isolation tests are tracked in [#507](https://github.com/pbalduino/menios/issues/507).
+The diagnostic kernel runs `POLL_COPY_OUT_SELFTEST` at boot. It gives a private
+task a pipe and one writable user page for its poll descriptor. Once the waiter
+is registered, a boot-only event changes the page to read-only, verifies its
+effective page-table permissions and writes a byte to the pipe. The checked
+writeback must return `EFAULT`, preserve the original descriptor and detach the
+waiter and its subscription. After restoring write access the same descriptor
+must report `POLLIN`. The kernel serializes that event before starting userspace.
+The check covers the registered wait and writeback in a fixed order. Interleavings
+between independently scheduled user threads remain outside this fixture.
+
+CI builds this image with `MENIOS_UACCESS_SELFTEST`. The VM runner requires both
+boot markers when passed `--uaccess-selftest` and runs the regular userspace suite
+afterwards. To repeat against the diagnostic disk produced by the workflow, run
+`python3 scripts/qemu_vm_validation.py --image build/test/uaccess.hdd --uaccess-selftest --cpus 2 --cpu-protection both`.
+The standard kernel omits the fixture. Broader syscall error coverage and the
+remaining isolation checks are tracked in [#507](https://github.com/pbalduino/menios/issues/507).
 
 After building the disk image and VM test payload, exercise the four feature
 combinations with QEMU. The runner reads CR4 on every vCPU and then runs the

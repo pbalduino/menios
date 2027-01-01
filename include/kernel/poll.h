@@ -39,4 +39,7 @@ void poll_file_final(file_t* file);
 void poll_tick(void);
 uint64_t epoll_syscall(syscall_frame_t* frame);
 uint64_t poll_syscall(syscall_frame_t* frame);
+#ifdef MENIOS_UACCESS_SELFTEST
+bool poll_copy_out_selftest(void);
+#endif
 #endif
