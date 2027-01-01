@@ -1,3 +1,4 @@
+#include <kernel/allocator_metrics.h>
 #include <kernel/fs/procfs/procfs.h>
 
 #include <errno.h>
@@ -646,13 +647,42 @@ static bool procfs_generate_heapinfo(char** out_buffer, size_t* out_size) {
   return true;
 }
 
+#ifdef MENIOS_ALLOC_PROFILE
+static bool procfs_allocator_metrics(char* buffer, size_t capacity, size_t* used) {
+  heap_metrics_t h;
+  pmm_metrics_t p;
+  heap_metrics_snapshot(&h);
+  pmm_metrics_snapshot(&p, 1, UINT64_MAX);
+  if(!procfs_append(buffer, capacity, used,
+      "heap_allocs: %lu\nheap_frees: %lu\nheap_reallocs: %lu\nheap_failures: %lu\n"
+      "heap_grows: %lu\nheap_retires: %lu\nlive_requested: %lu\npeak_requested: %lu\n"
+      "peak_block_bytes: %lu\npeak_committed: %lu\nfree_blocks: %lu\nlargest_free: %lu\n"
+      "pmm_failures: %lu\npmm_free_pages: %lu\npmm_largest_run: %lu\npmm_limited: %lu\n",
+      h.allocs, h.frees, h.reallocs, h.failures, h.grows, h.retires, h.live_requested,
+      h.peak_requested, h.peak_block_bytes, h.peak_committed, h.free_blocks, h.largest_free,
+      p.failures, p.free_pages, p.largest_run, p.limited_requests)) return false;
+  const struct { const char* name; const alloc_quantiles_t* data; } rows[] = {
+    {"heap_scan", &h.scan}, {"heap_alloc_ticks", &h.alloc_ticks}, {"heap_free_ticks", &h.free_ticks},
+    {"heap_wait_ticks", &h.wait_ticks}, {"heap_irq_ticks", &h.irq_ticks},
+    {"pmm_pages", &p.pages}, {"pmm_alignment", &p.alignment}, {"pmm_words", &p.words},
+    {"pmm_bits", &p.bits}, {"pmm_alloc_ticks", &p.ticks}, {"pmm_free_ticks", &p.free_ticks}
+  };
+  for(size_t i = 0; i < sizeof(rows)/sizeof(rows[0]); ++i) {
+    const alloc_quantiles_t* q = rows[i].data;
+    if(!procfs_append(buffer, capacity, used, "%s: %lu %lu %lu %lu %lu\n",
+        rows[i].name, q->samples, q->p50, q->p95, q->p99, q->maximum)) return false;
+  }
+  return true;
+}
+#endif
+
 static bool procfs_generate_heap_profile(char** out_buffer, size_t* out_size) {
   menios_alloc_profile_t summary;
   if(heap_profile_snapshot(&summary, NULL, 0) < 0) {
     return false;
   }
   size_t count = summary.enabled ? MENIOS_PROFILE_CAPACITY : 0;
-  size_t capacity = 2048 + count * 100;
+  size_t capacity = 4096 + count * 100;
   char* buffer = kmalloc(capacity);
   menios_alloc_record_t* records = count ? kmalloc(count * sizeof(*records)) : NULL;
   if(buffer == NULL || (count && records == NULL)) {
@@ -673,6 +703,9 @@ static bool procfs_generate_heap_profile(char** out_buffer, size_t* out_size) {
     ok = procfs_append(buffer, capacity, &used, "size_bucket_%u: %llu\n",
                       (unsigned)i, (unsigned long long)summary.size_histogram[i]);
   }
+#ifdef MENIOS_ALLOC_PROFILE
+  if(ok) ok = procfs_allocator_metrics(buffer, capacity, &used);
+#endif
   if(ok) {
     ok = procfs_append(buffer, capacity, &used, "pointer caller requested_bytes sequence\n");
   }

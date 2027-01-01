@@ -1,4 +1,5 @@
 #include <kernel/pmm.h>
+#include <kernel/allocator_metrics.h>
 #include <unity.h>
 #include <string.h>
 #include "host_sync.h"
@@ -145,8 +146,27 @@ static void test_bitmap_physical_limit(void) {
   TEST_ASSERT_EQUAL_UINT8(PAGE_USED, get_page_status(limit));
 }
 
+#ifdef MENIOS_ALLOC_PROFILE
+static void test_fragmentation_snapshot_obeys_alignment_and_ceiling(void) {
+  pmm_page_bitmap_initialize();
+  pmm_free_pages(3 * PAGE_SIZE, 7);
+  pmm_free_pages(16 * PAGE_SIZE, 3);
+  pmm_metrics_t p;
+  pmm_metrics_snapshot(&p, 4, 8 * PAGE_SIZE - 1);
+  TEST_ASSERT_EQUAL_UINT(10, p.free_pages);
+  TEST_ASSERT_EQUAL_UINT(4, p.largest_run);
+  TEST_ASSERT_EQUAL_UINT64(0, pmm_alloc_pages(8));
+  pmm_metrics_snapshot(&p, 1, UINT64_MAX);
+  TEST_ASSERT_EQUAL_UINT(7, p.largest_run);
+  TEST_ASSERT_GREATER_THAN_UINT(0, p.failures);
+}
+#endif
+
 int main(void) {
   UNITY_BEGIN();
+#ifdef MENIOS_ALLOC_PROFILE
+  RUN_TEST(test_fragmentation_snapshot_obeys_alignment_and_ceiling);
+#endif
   RUN_TEST(test_bitmap_physical_limit);
   RUN_TEST(test_page_table_allocation_failure_releases_unpublished_path);
   RUN_TEST(test_usable_range_counts_only_newly_free_pages);

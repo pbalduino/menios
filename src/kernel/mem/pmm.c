@@ -1,4 +1,5 @@
 #include <kernel/spinlock.h>
+#include <kernel/allocator_metrics.h>
 #include <kernel/smp.h>
 #include <kernel/smp_scheduler.h>
 #include <boot/limine.h>
@@ -757,6 +758,13 @@ static void set_page_row_free(uintptr_t physical_address) {
   }
 }
 
+#ifdef MENIOS_ALLOC_PROFILE
+static struct {
+  uint64_t failures, limited, word_steps, bit_steps;
+  alloc_distribution_t pages, alignment, words, bits, ticks, free_ticks;
+} bitmap_metrics;
+#endif
+
 static phys_addr_t pmm_alloc_internal(size_t page_count,
                                       size_t alignment,
                                       phys_addr_t max_phys_addr) {
@@ -777,6 +785,9 @@ static phys_addr_t pmm_alloc_internal(size_t page_count,
   size_t run_start = 0;
 
   for(size_t index = 0; index < PAGE_BITMAP_SIZE; index++) {
+#ifdef MENIOS_ALLOC_PROFILE
+    ++bitmap_metrics.word_steps;
+#endif
     uint64_t row = page_bitmap[index];
 
     if(row == PAGE_BITMAP_FULL) {
@@ -785,6 +796,9 @@ static phys_addr_t pmm_alloc_internal(size_t page_count,
     }
 
     for(size_t bit = 0; bit < 64; bit++) {
+#ifdef MENIOS_ALLOC_PROFILE
+      ++bitmap_metrics.bit_steps;
+#endif
       size_t page_number = (index * 64) + bit;
 
       if((row & (1UL << bit)) == 0) {
@@ -839,7 +853,20 @@ phys_addr_t pmm_alloc_aligned_pages(size_t page_count,
                                     size_t alignment,
                                     phys_addr_t max_phys_addr) {
   uint64_t flags = bitmap_acquire();
+#ifdef MENIOS_ALLOC_PROFILE
+  uint64_t start = alloc_ticks();
+  bitmap_metrics.word_steps = bitmap_metrics.bit_steps = 0;
+#endif
   phys_addr_t result = pmm_alloc_internal(page_count, alignment, max_phys_addr);
+#ifdef MENIOS_ALLOC_PROFILE
+  alloc_observe(&bitmap_metrics.ticks, alloc_ticks() - start);
+  alloc_observe(&bitmap_metrics.pages, page_count);
+  alloc_observe(&bitmap_metrics.alignment, alignment);
+  alloc_observe(&bitmap_metrics.words, bitmap_metrics.word_steps);
+  alloc_observe(&bitmap_metrics.bits, bitmap_metrics.bit_steps);
+  if(!result) alloc_count(&bitmap_metrics.failures);
+  if(max_phys_addr != UINT64_MAX) alloc_count(&bitmap_metrics.limited);
+#endif
   bitmap_release(flags);
   return result;
 }
@@ -849,11 +876,44 @@ void pmm_free_pages(phys_addr_t base_address, size_t page_count) {
      page_count > (PMM_BITMAP_LIMIT - base_address) / PAGE_SIZE) { return; }
 
   uint64_t flags = bitmap_acquire();
+#ifdef MENIOS_ALLOC_PROFILE
+  uint64_t start = alloc_ticks();
+#endif
   for(size_t page = 0; page < page_count; page++) {
     set_page_free(base_address + (page * PAGE_SIZE));
   }
+#ifdef MENIOS_ALLOC_PROFILE
+  alloc_observe(&bitmap_metrics.free_ticks, alloc_ticks() - start);
+#endif
   bitmap_release(flags);
 }
+
+#ifdef MENIOS_ALLOC_PROFILE
+void pmm_metrics_snapshot(pmm_metrics_t* out, size_t alignment_pages, phys_addr_t ceiling) {
+  uint64_t flags = bitmap_acquire();
+  *out = (pmm_metrics_t){
+    .failures = bitmap_metrics.failures, .limited_requests = bitmap_metrics.limited,
+    .free_pages = pmm_free_page_count, .pages = alloc_summary(&bitmap_metrics.pages),
+    .alignment = alloc_summary(&bitmap_metrics.alignment), .words = alloc_summary(&bitmap_metrics.words),
+    .bits = alloc_summary(&bitmap_metrics.bits), .ticks = alloc_summary(&bitmap_metrics.ticks),
+    .free_ticks = alloc_summary(&bitmap_metrics.free_ticks)
+  };
+  if(!alignment_pages) alignment_pages = 1;
+  size_t run = 0;
+  for(size_t word = 0; word < PAGE_BITMAP_SIZE; ++word) {
+    if(page_bitmap[word] == PAGE_BITMAP_FULL) { run = 0; continue; }
+    for(size_t bit = 0; bit < 64; ++bit) {
+      size_t page = word * 64 + bit;
+      if((page + 1) * PAGE_SIZE - 1 > ceiling) goto finished;
+      if(page_bitmap[word] & (1ull << bit)) run = 0;
+      else if(run || page % alignment_pages == 0) ++run;
+      if(run > out->largest_run) out->largest_run = run;
+    }
+  }
+finished:
+  bitmap_release(flags);
+}
+#endif
 
 uint8_t get_page_status(uintptr_t physical_address) {
   if(physical_address >= PMM_BITMAP_LIMIT) { return PAGE_USED; }

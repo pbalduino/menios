@@ -325,6 +325,32 @@ void test_heap_profile_tracks_requests_without_affecting_allocations(void) {
 }
 
 #ifdef MENIOS_ALLOC_PROFILE
+static void test_metrics_survive_record_overflow_and_reallocation(void) {
+  alloc_distribution_t d = {0};
+  for(unsigned i = 0; i < 100; ++i) alloc_observe(&d, i);
+  TEST_ASSERT_EQUAL_UINT(63, alloc_percentile(&d, 50));
+  TEST_ASSERT_EQUAL_UINT(99, alloc_percentile(&d, 99));
+  d.samples = d.bins[0] = UINT64_MAX;
+  alloc_observe(&d, 0);
+  TEST_ASSERT_EQUAL_UINT64(UINT64_MAX, d.samples);
+  TEST_ASSERT_EQUAL_UINT64(UINT64_MAX, d.bins[0]);
+  void* slots[MENIOS_PROFILE_CAPACITY + 8];
+  for(unsigned i = 0; i < MENIOS_PROFILE_CAPACITY + 8; ++i) slots[i] = kmalloc(17);
+  TEST_ASSERT_EQUAL_PTR(slots[0], krealloc(slots[0], 5));
+  TEST_ASSERT_NULL(kmalloc(SIZE_MAX));
+  heap_metrics_t before, after;
+  heap_metrics_snapshot(&before);
+  heap_metrics_snapshot(&after);
+  TEST_ASSERT_EQUAL_UINT64(sizeof(slots)/sizeof(slots[0]) * 17 - 12, before.live_requested);
+  TEST_ASSERT_EQUAL_UINT64(before.live_requested + 12, after.peak_requested);
+  TEST_ASSERT_EQUAL_UINT64(1, after.failures);
+  TEST_ASSERT_EQUAL_UINT64(1, after.reallocs);
+  for(unsigned i = 0; i < MENIOS_PROFILE_CAPACITY + 8; ++i) kfree(slots[i]);
+  heap_metrics_snapshot(&after);
+  TEST_ASSERT_EQUAL_UINT64(0, after.live_requested);
+  TEST_ASSERT_EQUAL_UINT64(after.grows, after.retires);
+}
+
 void test_full_profile_table_does_not_limit_heap_allocations(void) {
   void* pointers[MENIOS_PROFILE_CAPACITY + 8];
   for(size_t i = 0; i < MENIOS_PROFILE_CAPACITY + 8; i++) {
@@ -356,6 +382,7 @@ int main(void) {
   RUN_TEST(test_invalid_free_diagnostics_preserve_heap_and_record_origin);
   RUN_TEST(test_heap_profile_tracks_requests_without_affecting_allocations);
 #ifdef MENIOS_ALLOC_PROFILE
+  RUN_TEST(test_metrics_survive_record_overflow_and_reallocation);
   RUN_TEST(test_full_profile_table_does_not_limit_heap_allocations);
 #endif
 #ifdef MENIOS_HEAP_VERIFY_POINTERS

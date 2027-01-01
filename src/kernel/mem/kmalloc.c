@@ -4,6 +4,7 @@
 #include <types.h>
 
 #include <kernel/heap.h>
+#include <kernel/allocator_metrics.h>
 #include <kernel/kernel.h>
 #include <kernel/spinlock.h>
 #include <kernel/pmm.h>
@@ -43,6 +44,20 @@ static heap_region_t   heap_region_entries[HEAP_REGION_CAP];
 static bool            heap_region_used[HEAP_REGION_CAP];
 static virt_addr_t     heap_next_vaddr = KHEAP_BASE;
 
+#ifdef MENIOS_ALLOC_PROFILE
+static struct {
+  heap_metrics_t counts;
+  uint64_t block_bytes, committed, scan_steps, lock_start;
+  alloc_distribution_t scan, alloc_ticks, free_ticks, wait_ticks, irq_ticks;
+} metrics;
+#define HEAP_MEASURE(code) do { code; } while(0)
+static void heap_peak(uint64_t* peak, uint64_t value) {
+  if(value > *peak) *peak = value;
+}
+#else
+#define HEAP_MEASURE(code) do {} while(0)
+#endif
+
 typedef struct heap_vrange_t {
   virt_addr_t base;
   size_t      size;
@@ -70,11 +85,16 @@ static inline void heap_reset_lock(void) {
 // another task or interrupt spinning on a lock it cannot release.
 static uint64_t heap_lock_acquire(void) {
   uint64_t flags = interrupts_save_disable();
+#ifdef MENIOS_ALLOC_PROFILE
+  uint64_t start = alloc_ticks();
+#endif
   spinlock_lock(&heap_lock);
+  HEAP_MEASURE(metrics.lock_start = start; alloc_observe(&metrics.wait_ticks, alloc_ticks() - start));
   return flags;
 }
 
 static void heap_lock_release(uint64_t flags) {
+  HEAP_MEASURE(alloc_observe(&metrics.irq_ticks, alloc_ticks() - metrics.lock_start));
   spinlock_unlock(&heap_lock);
   interrupts_restore(flags);
 }
@@ -546,6 +566,7 @@ static void heap_release_region_if_unused(heap_node_p node) {
   node->next = NULL;
 
   virt_addr_t base = (virt_addr_t)region->base;
+  HEAP_MEASURE(alloc_count(&metrics.counts.retires); metrics.committed -= region->size_bytes);
   heap_unmap_pages(base, region->page_count);
 
   heap_virtual_release(base, region->size_bytes);
@@ -621,6 +642,8 @@ static bool heap_grow(size_t minimum_size) {
     return false;
   }
 
+  HEAP_MEASURE(alloc_count(&metrics.counts.grows); metrics.committed += requested;
+               heap_peak(&metrics.counts.peak_committed, metrics.committed));
   return true;
 }
 
@@ -656,6 +679,7 @@ static heap_node_p heap_find_suitable_node(size_t size) {
   heap_node_p candidate = heap;
 
   while(candidate) {
+    HEAP_MEASURE(alloc_count(&metrics.scan_steps));
     if(candidate->magic != HEAP_MAGIC) {
       serial_printf("heap_find_suitable_node: corrupted node at %p\n", candidate);
       return NULL;
@@ -681,6 +705,7 @@ void heap_initialize(void* addr, size_t size) {
   heap_reset_lock();
   memset(&heap_diagnostics, 0, sizeof(heap_diagnostics));
   memset(&heap_profiler, 0, sizeof(heap_profiler));
+  HEAP_MEASURE(memset(&metrics, 0, sizeof(metrics)));
   heap_freed = false;
   heap_released_pages = 0;
   heap = NULL;
@@ -757,6 +782,13 @@ HEAP_INSPECT_RESULT inspect_heap(uint32_t node_index, heap_node_p* node) {
  */
 static void* heap_allocate(size_t size, uintptr_t caller) {
   size_t requested = size;
+#ifdef MENIOS_ALLOC_PROFILE
+  if(size == 0 || size > KHEAP_SIZE - HEAP_HEADER_SIZE) {
+    uint64_t flags = heap_lock_acquire();
+    alloc_count(&metrics.counts.failures);
+    heap_lock_release(flags);
+  }
+#endif
   if(size == 0) {
     serial_printf("kmalloc: size is 0\n");
     return NULL;
@@ -771,6 +803,7 @@ static void* heap_allocate(size_t size, uintptr_t caller) {
 
   uint64_t irq_flags = heap_lock_acquire();
 
+  HEAP_MEASURE(metrics.scan_steps = 0);
   heap_node_p node = heap_find_suitable_node(size);
 
   if(node == NULL) {
@@ -779,6 +812,7 @@ static void* heap_allocate(size_t size, uintptr_t caller) {
         size,
         heap_calculate_free_bytes());
       heap_set_errno(ENOMEM);
+      HEAP_MEASURE(alloc_count(&metrics.counts.failures); alloc_observe(&metrics.scan, metrics.scan_steps));
       heap_lock_release(irq_flags);
       return NULL;
     }
@@ -788,12 +822,20 @@ static void* heap_allocate(size_t size, uintptr_t caller) {
     if(node == NULL) {
       serial_printf("kmalloc: no block even after grow\n");
       heap_set_errno(ENOMEM);
+      HEAP_MEASURE(alloc_count(&metrics.counts.failures); alloc_observe(&metrics.scan, metrics.scan_steps));
       heap_lock_release(irq_flags);
       return NULL;
     }
   }
 
   heap_split_node(node, size);
+  HEAP_MEASURE(node->requested = requested; alloc_count(&metrics.counts.allocs);
+               metrics.counts.live_requested += requested;
+               metrics.block_bytes += node->size + HEAP_HEADER_SIZE;
+               heap_peak(&metrics.counts.peak_requested, metrics.counts.live_requested);
+               heap_peak(&metrics.counts.peak_block_bytes, metrics.block_bytes);
+               alloc_observe(&metrics.scan, metrics.scan_steps);
+               alloc_observe(&metrics.alloc_ticks, alloc_ticks() - metrics.lock_start));
   menios_profile_add(&heap_profiler, node->data, requested, caller);
 
   heap_lock_release(irq_flags);
@@ -826,6 +868,11 @@ void* kcalloc(size_t nelem, size_t elsize) {
 }
 
 void* krealloc(void* ptr, size_t size) {
+#ifdef MENIOS_ALLOC_PROFILE
+  uint64_t count_flags = heap_lock_acquire();
+  alloc_count(&metrics.counts.reallocs);
+  heap_lock_release(count_flags);
+#endif
   if(ptr == NULL) {
     return heap_allocate(size, (uintptr_t)__builtin_return_address(0));
   }
@@ -850,6 +897,9 @@ void* krealloc(void* ptr, size_t size) {
 
   old_size = node->size;
   if(size <= old_size) {
+    HEAP_MEASURE(metrics.counts.live_requested -= node->requested;
+                 node->requested = size; metrics.counts.live_requested += size;
+                 heap_peak(&metrics.counts.peak_requested, metrics.counts.live_requested));
     menios_profile_add(&heap_profiler, ptr, size, (uintptr_t)__builtin_return_address(0));
   }
   heap_lock_release(irq_flags);
@@ -905,6 +955,8 @@ void kfree(void* ptr) {
     return;
   }
 
+  HEAP_MEASURE(alloc_count(&metrics.counts.frees); metrics.counts.live_requested -= node->requested;
+               metrics.block_bytes -= node->size + HEAP_HEADER_SIZE);
   menios_profile_remove(&heap_profiler, ptr);
   node->status = HEAP_FREE;
   heap_freed = true;
@@ -928,6 +980,7 @@ void kfree(void* ptr) {
     node->next->prev = node;
   }
   heap_release_region_if_unused(node);
+  HEAP_MEASURE(alloc_observe(&metrics.free_ticks, alloc_ticks() - metrics.lock_start));
 
   heap_lock_release(irq_flags);
 }
@@ -1054,5 +1107,24 @@ size_t __kmalloc_debug_free_range_count(void) {
 
 virt_addr_t __kmalloc_debug_next_vaddr(void) {
   return heap_next_vaddr;
+}
+#endif
+
+#ifdef MENIOS_ALLOC_PROFILE
+void heap_metrics_snapshot(heap_metrics_t* out) {
+  uint64_t flags = heap_lock_acquire();
+  *out = metrics.counts;
+  out->scan = alloc_summary(&metrics.scan);
+  out->alloc_ticks = alloc_summary(&metrics.alloc_ticks);
+  out->free_ticks = alloc_summary(&metrics.free_ticks);
+  out->wait_ticks = alloc_summary(&metrics.wait_ticks);
+  out->irq_ticks = alloc_summary(&metrics.irq_ticks);
+  for(heap_node_p n = heap; n; n = n->next) {
+    if(n->status == HEAP_FREE) {
+      ++out->free_blocks;
+      heap_peak(&out->largest_free, n->size);
+    }
+  }
+  heap_lock_release(flags);
 }
 #endif

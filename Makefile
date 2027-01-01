@@ -1581,7 +1581,7 @@ ifeq ($(OS_NAME),linux)
 	$(BUILD_DIR)/test/test_vm_lazy
 	gcc -std=gnu11 -pthread -c test/host_sync.c -o $(BUILD_DIR)/test/pmm_host_sync.o
 	gcc $(GCOV_FLAGS) -std=gnu11 -DMENIOS_NO_DEBUG -DMENIOS_HOST_TEST -DUNITY_EXCLUDE_SETJMP_H -I./include \
-		-ffunction-sections -fdata-sections test/test_pmm_accounting.c test/unity.c test/stubs.c \
+		-DMENIOS_ALLOC_PROFILE -ffunction-sections -fdata-sections test/test_pmm_accounting.c test/unity.c test/stubs.c \
 		src/kernel/mem/pmm.c src/libc/errno.c $(BUILD_DIR)/test/pmm_host_sync.o -pthread -Wl,--gc-sections -o $(BUILD_DIR)/test/test_pmm_accounting
 	$(BUILD_DIR)/test/test_pmm_accounting
 else

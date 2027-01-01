@@ -28,6 +28,9 @@ typedef struct heap_node_t {
   uint32_t             magic;  // 4 bytes
   uint8_t              status; // 1 byte
   uint32_t             size;   // 4 bytes
+#ifdef MENIOS_ALLOC_PROFILE
+  uint32_t             requested; // occupies existing header padding on AMD64
+#endif
   struct heap_node_t*  next;   // 8 bytes
   struct heap_node_t*  prev;   // 8 bytes
   uint8_t              data[];

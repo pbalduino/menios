@@ -130,6 +130,7 @@ def main():
     mode.add_argument("--mouse", choices=("none", "ps2", "usb", "both"), help="verify the interactive mouse command")
     mode.add_argument("--usb", choices=("xhci","ehci"), help="verify USB storage, hotplug and input")
     mode.add_argument("--unicode-only", action="store_true", help="exercise the international PS/2 layout through Mosh")
+    mode.add_argument("--allocator-profile", action="store_true", help="collect kernel heap/PMM measurements")
     mode.add_argument("--interactive-only", action="store_true", help="skip the guest script suite")
     mode.add_argument("--powerdown-only", action="store_true", help="verify SCI defers shutdown to the worker")
     mode.add_argument("--listings-only", action="store_true", help="check directory listings in a fresh snapshot")
@@ -239,6 +240,24 @@ def main():
                 qmp("qmp_capabilities")
                 wait_for(lambda t: "[mosh] entering main loop" in t or "[mosh] main entry" in t, "shell boot")
                 time.sleep(2)
+                if args.allocator_profile:
+                    for cmd, program in (("malloc_stress 2048", "malloc_stress"),
+                                         ("ls /home", "ls"), ("cat /proc/netdev", "cat")):
+                        start = len(log())
+                        line(cmd)
+                        wait_for(lambda t: f"Process {program} exited with status 0" in t[start:], cmd)
+                    start = len(log())
+                    line("cat /proc/heap_profile > /dev/ttyS0")
+                    result = wait_for(lambda t: "Process cat exited with status 0" in t[start:],
+                                      "allocator profile")[start:]
+                    values = {k: [int(x) for x in row.split()] for k, row in
+                              re.findall(r"(?m)^([a-z][a-z0-9_]*): ([0-9]+(?: [0-9]+)*)$", result)}
+                    if not values.get("heap_scan", [0])[0] or not values.get("pmm_words", [0])[0]:
+                        raise AssertionError("missing instrumented kernel measurements")
+                    report = {"vcpu": args.cpus, "seed": "0xc0ffee", "iterations": 2048, "metrics": values}
+                    (out / "allocator.json").write_text(json.dumps(report, indent=2) + "\n")
+                    print("PASS allocator profile", flush=True)
+                    return
                 if args.mouse:
                     exercise_mouse(args.mouse, qmp, hmp, log, wait_for, line, key)
                     return
