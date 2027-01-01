@@ -123,6 +123,22 @@ static struct {
 } __attribute__((aligned(PAGE_SIZE))) header;
 static menios_fb_mode_t mode __attribute__((aligned(PAGE_SIZE)));
 
+// This fixture installs real page tables in host memory. Use their effective
+// permissions for preflight and for the shared checked-copy host adapter.
+bool proc_user_touch_range(proc_info_p task, virt_addr_t addr, size_t length, bool write) {
+  if(!task || !task->user_mode) return true;
+  while(length) {
+    bool writable, user;
+    if(!pmm_get_mapping(task->address_space_root, addr, NULL, &writable, &user) ||
+       !user || (write && !writable)) return false;
+    size_t step = PAGE_SIZE - addr % PAGE_SIZE;
+    if(step >= length) break;
+    length -= step;
+    addr += step;
+  }
+  return true;
+}
+
 static void map_test_buffer(void* buffer, bool writable) {
   uintptr_t addr = (uintptr_t)buffer;
   tables.root.entries[(addr >> 39) & 511] = (page_map_l4_entry_t){

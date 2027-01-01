@@ -198,6 +198,7 @@ bool __attribute__((weak)) proc_user_copy_in(proc_info_p proc, void* dest, virt_
   if(length == 0) {
     return true;
   }
+  if(!proc_user_touch_range(proc, src, length, false)) return false;
   memcpy(dest, (const void*)(uintptr_t)src, length);
   return true;
 }
@@ -207,6 +208,7 @@ bool proc_user_copy_out(proc_info_p proc, virt_addr_t dest, const void* src, siz
   if(length == 0) {
     return true;
   }
+  if(!proc_user_touch_range(proc, dest, length, true)) return false;
   memcpy((void*)(uintptr_t)dest, src, length);
   return true;
 }
@@ -346,7 +348,7 @@ bool vm_map_backing_pages(proc_info_p proc, virt_addr_t base, size_t length, uin
   return vm_map_physical(proc, base, 0, length, flags, backing);
 }
 
-bool proc_user_touch_range(proc_info_p proc,
+bool __attribute__((weak)) proc_user_touch_range(proc_info_p proc,
                            virt_addr_t addr,
                            size_t length,
                            bool write) {
