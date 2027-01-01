@@ -381,7 +381,7 @@ static bool reserve_page_tables(phys_addr_t* frames, unsigned count) {
 }
 
 static bool pmm_map_page_in_root_locked(phys_addr_t root_phys, virt_addr_t vaddr, phys_addr_t paddr,
-                                        bool writable, bool user, bool executable) {
+                                        bool writable, bool user, bool executable, bool replace) {
   if((paddr & (PAGE_SIZE - 1)) != 0 || root_phys == 0) {
     return false;
   }
@@ -433,6 +433,7 @@ static bool pmm_map_page_in_root_locked(phys_addr_t root_phys, virt_addr_t vaddr
   uint16_t pt_index = (vaddr >> 12) & 0x1ff;
   page_table_entry_t* pt_entry = &pt->entries[pt_index];
 
+  if(pt_entry->present && !replace) return false;
   if(user) {
     pml4_entry->user = 1;
     pdpt_entry->user = 1;
@@ -456,7 +457,14 @@ bool pmm_map_page_with_permissions(phys_addr_t root_phys, virt_addr_t vaddr, phy
                                    bool writable, bool user, bool executable) {
   if(!executable && !pmm_enable_nx()) { return false; }
   uint64_t flags = tables_acquire();
-  bool result = pmm_map_page_in_root_locked(root_phys, vaddr, paddr, writable, user, executable);
+  bool result = pmm_map_page_in_root_locked(root_phys, vaddr, paddr, writable, user, executable, true);
+  tables_release(flags);
+  return result;
+}
+
+bool pmm_map_new_kernel_page(phys_addr_t root, virt_addr_t addr, phys_addr_t frame) {
+  uint64_t flags = tables_acquire();
+  bool result = pmm_map_page_in_root_locked(root, addr, frame, true, false, true, false);
   tables_release(flags);
   return result;
 }

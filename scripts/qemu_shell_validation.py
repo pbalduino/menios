@@ -12,6 +12,20 @@ import tempfile
 import time
 
 
+def parse_allocator_metrics(serial):
+    # cat emits 512-byte writes; diagnostic reads can split a field mid-word.
+    start = serial.index("enabled: 1\n")
+    data = re.sub(r"syscall_read: pid=\d+ fd=\d+ (?:rc=-?\d+|len=\d+ buf=[a-f0-9]+)\n", "",
+                  serial[start:]).split("pointer caller requested_bytes sequence", 1)[0]
+    values = {key: [int(n) for n in row.split()] for key, row in
+              re.findall(r"(?m)^([a-z][a-z0-9_]*): ([0-9]+(?: [0-9]+)*)$", data)}
+    for key in ("heap_scan", "heap_alloc_ticks", "heap_free_ticks", "heap_wait_ticks", "heap_irq_ticks",
+                "pmm_pages", "pmm_alignment", "pmm_words", "pmm_bits", "pmm_alloc_ticks", "pmm_free_ticks"):
+        if len(values.get(key, [])) != 5 or not values[key][0]:
+            raise AssertionError(f"incomplete allocator profile: {key}")
+    return values
+
+
 def exercise_mouse(mode, qmp, hmp, log, wait_for, line, key):
     cursor = r"\x1b\[(\d+);(\d+)H\+"
     identity = r"(USB|PS/2) #(\d+)  ([^\n\x1b]+?)  \[q quit\]"
@@ -250,10 +264,7 @@ def main():
                     line("cat /proc/heap_profile > /dev/ttyS0")
                     result = wait_for(lambda t: "Process cat exited with status 0" in t[start:],
                                       "allocator profile")[start:]
-                    values = {k: [int(x) for x in row.split()] for k, row in
-                              re.findall(r"(?m)^([a-z][a-z0-9_]*): ([0-9]+(?: [0-9]+)*)$", result)}
-                    if not values.get("heap_scan", [0])[0] or not values.get("pmm_words", [0])[0]:
-                        raise AssertionError("missing instrumented kernel measurements")
+                    values = parse_allocator_metrics(result)
                     report = {"vcpu": args.cpus, "seed": "0xc0ffee", "iterations": 2048, "metrics": values}
                     (out / "allocator.json").write_text(json.dumps(report, indent=2) + "\n")
                     print("PASS allocator profile", flush=True)

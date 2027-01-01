@@ -170,6 +170,7 @@ bool pmm_enable_nx(void);
 bool pmm_map_page_with_permissions(phys_addr_t root, virt_addr_t address, phys_addr_t frame,
                                    bool writable, bool user, bool executable);
 bool pmm_set_page_executable(phys_addr_t root_phys, virt_addr_t vaddr, bool executable);
+bool pmm_map_new_kernel_page(phys_addr_t root, virt_addr_t addr, phys_addr_t frame);
 bool pmm_map_page(virt_addr_t vaddr, phys_addr_t paddr, bool writable, bool user);
 // Borrowed entries require a stable address space for the duration of use.
 // Use pmm_get_mapping for a synchronized snapshot.

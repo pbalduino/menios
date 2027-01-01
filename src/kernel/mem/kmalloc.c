@@ -25,7 +25,6 @@ typedef struct heap_region_t heap_region_t;
 struct heap_region_t {
   heap_node_p      base;
   size_t           size_bytes;
-  phys_addr_t      phys_base;
   size_t           page_count;
   bool             managed;
   heap_region_t*   next;
@@ -99,41 +98,61 @@ static void heap_lock_release(uint64_t flags) {
   interrupts_restore(flags);
 }
 
-static void* heap_map_region(phys_addr_t phys_base, size_t page_count) {
-  size_t bytes = page_count * PAGE_SIZE;
-  bool used_free_range = false;
-  virt_addr_t virt;
+/* Called under heap_lock or during single-CPU bootstrap. Page tables record
+ * frame ownership. A failed detach keeps the virtual span quarantined. */
+static size_t page_ranges;
+static bool heap_detach_pages(virt_addr_t base, size_t pages) {
+  phys_addr_t root = read_cr3();
+  bool clean = true;
+  for(size_t i = 0; i < pages; ++i) {
+    if(pmm_unmap_page_in_root(root, base + i * PAGE_SIZE)) ++heap_released_pages;
+    else clean = false;
+  }
+  return clean;
+}
 
-  if(!heap_virtual_acquire(bytes, &virt, &used_free_range)) {
-    serial_printf("heap_map_region: virtual arena exhausted (requested %zu bytes)\n", bytes);
+static void* heap_acquire_pages(size_t pages) {
+  if(!pages || pages > KHEAP_SIZE / PAGE_SIZE || page_ranges >= HEAP_REGION_CAP - 1) return NULL;
+  size_t bytes = pages * PAGE_SIZE;
+  bool from_hole;
+  virt_addr_t base;
+  if(!heap_virtual_acquire(bytes, &base, &from_hole)) return NULL;
+  phys_addr_t root = read_cr3();
+  size_t mapped = 0;
+  while(mapped < pages) {
+    phys_addr_t frame = pmm_alloc_pages(1);
+    if(!frame) break;
+    if(!pmm_map_new_kernel_page(root, base + mapped * PAGE_SIZE, frame)) {
+      pmm_free_pages(frame, 1);
+      break;
+    }
+    ++mapped;
+  }
+  if(mapped != pages) {
+    if(heap_detach_pages(base, mapped)) {
+      if(from_hole) heap_virtual_release(base, bytes);
+    } else {
+      if(!from_hole) heap_next_vaddr += bytes;
+      ++page_ranges;
+      serial_printf("heap: quarantined incomplete mapping at %lx\n", base);
+    }
     return NULL;
   }
+  if(!from_hole) heap_next_vaddr += bytes;
+  ++page_ranges;
+  HEAP_MEASURE(metrics.committed += bytes;
+               heap_peak(&metrics.counts.peak_committed, metrics.committed));
+  return (void*)base;
+}
 
-  phys_addr_t root = read_cr3();
-
-  for(size_t page = 0; page < page_count; page++) {
-    phys_addr_t phys = phys_base + (page * PAGE_SIZE);
-    virt_addr_t vaddr = virt + (page * PAGE_SIZE);
-    if(!pmm_map_page(vaddr, phys, true, false)) {
-      serial_printf("heap_map_region: map failed at %lx\n", (unsigned long)vaddr);
-      for(size_t rollback = 0; rollback < page; ++rollback) {
-        virt_addr_t rollback_vaddr = virt + (rollback * PAGE_SIZE);
-        if(!pmm_remove_mapping_in_root(root, rollback_vaddr)) {
-          serial_printf("heap_map_region: rollback failed at %lx\n", (unsigned long)rollback_vaddr);
-        }
-      }
-      if(used_free_range) {
-        heap_virtual_release(virt, bytes);
-      }
-      return NULL;
-    }
+static void heap_release_pages(virt_addr_t base, size_t pages) {
+  if(!heap_detach_pages(base, pages)) {
+    serial_printf("heap: quarantined incomplete release at %lx\n", base);
+    return;
   }
-
-  if(!used_free_range) {
-    heap_next_vaddr += bytes;
-  }
-
-  return (void*)virt;
+  --page_ranges;
+  HEAP_MEASURE(metrics.committed -= pages * PAGE_SIZE);
+  heap_virtual_release(base, pages * PAGE_SIZE);
 }
 
 void dump_heap(heap_node_p heap, size_t size) {
@@ -211,18 +230,6 @@ static void heap_free_region_entry(heap_region_t* region) {
       heap_region_used[idx] = false;
       heap_region_entries[idx] = (heap_region_t){0};
       return;
-    }
-  }
-}
-
-static void heap_unmap_pages(virt_addr_t base, size_t page_count) {
-  phys_addr_t root = read_cr3();
-  for(size_t page = 0; page < page_count; ++page) {
-    virt_addr_t vaddr = base + (page * PAGE_SIZE);
-    if(pmm_unmap_page_in_root(root, vaddr)) {
-      heap_released_pages++;
-    } else {
-      serial_printf("heap_unmap_pages: failed to unmap %lx\n", (unsigned long)vaddr);
     }
   }
 }
@@ -347,7 +354,6 @@ static bool heap_virtual_acquire(size_t bytes, virt_addr_t* out, bool* used_free
 
 static heap_region_t* heap_register_region(heap_node_p base,
                                            size_t size_bytes,
-                                           phys_addr_t phys_base,
                                            size_t page_count,
                                            bool managed) {
   heap_region_t* region = heap_allocate_region_entry();
@@ -359,7 +365,6 @@ static heap_region_t* heap_register_region(heap_node_p base,
 
   region->base = base;
   region->size_bytes = size_bytes;
-  region->phys_base = phys_base;
   region->page_count = page_count;
   region->managed = managed;
   region->next = NULL;
@@ -566,10 +571,8 @@ static void heap_release_region_if_unused(heap_node_p node) {
   node->next = NULL;
 
   virt_addr_t base = (virt_addr_t)region->base;
-  HEAP_MEASURE(alloc_count(&metrics.counts.retires); metrics.committed -= region->size_bytes);
-  heap_unmap_pages(base, region->page_count);
-
-  heap_virtual_release(base, region->size_bytes);
+  HEAP_MEASURE(alloc_count(&metrics.counts.retires));
+  heap_release_pages(base, region->page_count);
   heap_unregister_region(region);
 }
 
@@ -586,17 +589,8 @@ static bool heap_grow(size_t minimum_size) {
     requested = page_count * PAGE_SIZE;
   }
 
-  phys_addr_t phys_base = pmm_alloc_pages(page_count);
-  if(phys_base == 0) {
-    serial_printf("heap_grow: unable to allocate %zu pages\n", page_count);
-    return false;
-  }
-
-  void* base_address = heap_map_region(phys_base, page_count);
-  if(base_address == NULL) {
-    pmm_free_pages(phys_base, page_count);
-    return false;
-  }
+  void* base_address = heap_acquire_pages(page_count);
+  if(!base_address) return false;
 
   memset(base_address, 0, requested);
 
@@ -622,7 +616,7 @@ static bool heap_grow(size_t minimum_size) {
 
   heap_tail = node;
 
-  if(heap_register_region(node, requested, phys_base, page_count, true) == NULL) {
+  if(heap_register_region(node, requested, page_count, true) == NULL) {
     serial_printf("heap_grow: failed to register region\n");
 
     if(previous_tail) {
@@ -636,14 +630,12 @@ static bool heap_grow(size_t minimum_size) {
     node->prev = NULL;
     node->next = NULL;
 
-    heap_unmap_pages((virt_addr_t)node, page_count);
-    heap_virtual_release((virt_addr_t)node, requested);
+    heap_release_pages((virt_addr_t)node, page_count);
     // Unmapping already releases each frame through the PMM.
     return false;
   }
 
-  HEAP_MEASURE(alloc_count(&metrics.counts.grows); metrics.committed += requested;
-               heap_peak(&metrics.counts.peak_committed, metrics.committed));
+  HEAP_MEASURE(alloc_count(&metrics.counts.grows));
   return true;
 }
 
@@ -708,6 +700,7 @@ void heap_initialize(void* addr, size_t size) {
   HEAP_MEASURE(memset(&metrics, 0, sizeof(metrics)));
   heap_freed = false;
   heap_released_pages = 0;
+  page_ranges = 0;
   heap = NULL;
   heap_tail = NULL;
   heap_reset_regions();
@@ -732,7 +725,7 @@ void heap_initialize(void* addr, size_t size) {
     heap = node;
     heap_tail = node;
 
-    if(heap_register_region(node, aligned_size, 0, aligned_size / PAGE_SIZE, false) == NULL) {
+    if(heap_register_region(node, aligned_size, aligned_size / PAGE_SIZE, false) == NULL) {
       serial_printf("heap_initialize: failed to register static region\n");
     }
 

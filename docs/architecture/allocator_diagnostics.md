@@ -50,11 +50,11 @@ when changing flags; the build does not invalidate existing objects solely
 because a compiler flag changed. Profiling is disabled by default and the fixed
 record tables are absent from disabled builds.
 
-For example, inside the project build container, force recompilation of the two
+For example, inside the project build container, force recompilation of the
 instrumented translation units and build a separate image:
 
 ```sh
-make -B src/kernel/mem/kmalloc.o build/sdk/obj/user/libc/stdlib.o EXTRA_CFLAGS=-DMENIOS_ALLOC_PROFILE
+make -B src/kernel/mem/kmalloc.o src/kernel/mem/pmm.o src/kernel/fs/procfs/procfs.o build/sdk/obj/user/libc/stdlib.o EXTRA_CFLAGS=-DMENIOS_ALLOC_PROFILE
 make IMAGE_NAME=build/test/allocator-profile EXTRA_CFLAGS=-DMENIOS_ALLOC_PROFILE build
 ```
 
@@ -106,3 +106,51 @@ time, virtual/resident memory, and process lifecycle identifiers. CPU percentage
 would be computed from successive samples. Heap requested bytes cannot substitute
 for RSS because mappings, executable pages, stacks, and shared memory also matter.
 NUMA and memory quotas are outside this implementation.
+
+## Kernel allocation measurements
+
+Run the same workload on the profiling image with one and two virtual CPUs.
+
+```sh
+for cpu in 1 2; do
+  python3 scripts/qemu_shell_validation.py --allocator-profile --cpus "$cpu" \
+    --image build/test/allocator-profile.hdd --artifacts "/tmp/allocator-$cpu"
+done
+```
+
+The guest boots with e1000, starts processes, runs the fixed-seed mixed-lifetime
+`malloc_stress 2048` (seed `0xc0ffee`), lists ext2 and reads network state.
+The JSON records cumulative kernel activity from boot. Reboot to reset. Reading
+procfs allocates buffers. The heap and bitmap snapshots each hold their own
+lock. They can reflect slightly different instants. The constrained PMM snapshot
+counts the longest eligible run in pages. Only an explicit read scans the bitmap.
+The host fragmentation and concurrent ownership fixtures run in `make test-vm-region`.
+
+Distribution rows are sample count, p50, p95, p99 and maximum. Quantiles report
+upper bounds in log2 buckets capped at the maximum. Bucket counters saturate at
+UINT64_MAX. Heap request counts include successful internal allocations during a
+moving realloc. Realloc calls also have a separate counter. Size buckets include
+in-place updates. Peak requested bytes include all allocations, even if the live
+caller table overflows. Peak block bytes include allocated capacity and headers.
+Heap reserve is fixed at 256 MiB. Peak committed counts managed backing frames.
+
+All successful first-fit allocations and frees are sampled. Heap timings begin
+after masking interrupts and include lock acquisition. The wait measurement ends
+after acquiring the lock. IRQ duration ends just before unlocking. PMM operation
+timings measure work under the bitmap lock. The counter is the guest TSC read
+after LFENCE. Quantiles include instrumentation and QEMU scheduling effects.
+The baseline guest reported no calibrated TSC frequency, so results use raw ticks.
+
+### Backing and frame ownership
+
+Heap growth reserves a virtually contiguous span and maps independent physical
+frames into it. The heap lock serializes range allocation. The page-table lock
+protects leaf installation, and the PMM bitmap lock protects frame ownership.
+Published leaves record the frames. A failed map frees the uninstalled frame,
+detaches each installed leaf and restores the reservation. Detaching includes
+the existing higher-half SMP TLB invalidation before a frame can be reused.
+An unexpected detach failure quarantines the span. The upper-half PDPT is shared
+with process roots. The initial heap mapping is established before cloning roots.
+External static regions remain caller-owned. DMA uses the separate constrained
+physical allocator. At most 8,191 managed ranges can be outstanding, leaving
+capacity for virtual hole descriptors during rollback.

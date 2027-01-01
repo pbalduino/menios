@@ -74,12 +74,12 @@ void pmm_free_pages(phys_addr_t base, size_t count) {
   }
 }
 
-bool pmm_map_page(virt_addr_t addr, phys_addr_t phys, bool writable, bool user) {
-  (void)writable;
-  (void)user;
+static unsigned map_calls, fail_map;
+bool pmm_map_new_kernel_page(phys_addr_t root, virt_addr_t addr, phys_addr_t phys) {
+  (void)root;
+  if(++map_calls == fail_map) return false;
   size_t page = (addr - (uintptr_t)storage) / PAGE_SIZE;
-  TEST_ASSERT_LESS_THAN_UINT(TEST_PAGES, page);
-  TEST_ASSERT_EQUAL_HEX64(0, mappings[page]);
+  if(page >= TEST_PAGES || mappings[page]) return false;
   mappings[page] = phys;
   return true;
 }
@@ -118,6 +118,7 @@ void setUp(void) {
   irq_enabled = true;
   check_irqs = false;
   irq_saves = irq_restores = 0;
+  fail_map = map_calls = 0;
   heap_initialize(storage, PAGE_SIZE);
   // Supply writable host addresses for the kernel's normally high virtual heap.
   heap_next_vaddr = (uintptr_t)storage + PAGE_SIZE;
@@ -126,6 +127,36 @@ void setUp(void) {
 void tearDown(void) {
   TEST_ASSERT_EQUAL_UINT(0, duplicate_releases);
   TEST_ASSERT_EQUAL_UINT(irq_saves, irq_restores);
+}
+
+static void test_scattered_growth_and_mapping_rollback(void) {
+  for(size_t i = 1; i < TEST_PAGES; i += 2) frames[i] = true;
+  for(fail_map = 1; fail_map <= 3; ++fail_map) {
+    map_calls = 0;
+    TEST_ASSERT_FALSE(heap_grow(3 * PAGE_SIZE));
+    TEST_ASSERT_EQUAL_UINT(allocated_pages, released_pages);
+    TEST_ASSERT_EQUAL_UINT(0, page_ranges);
+    TEST_ASSERT_EQUAL_HEX64((uintptr_t)storage + PAGE_SIZE, heap_next_vaddr);
+  }
+  fail_map = 0;
+  for(unsigned available = 0; available < 3; ++available) {
+    memset(frames, 1, sizeof(frames));
+    for(unsigned i = 0; i < available; ++i) frames[2*i] = false;
+    TEST_ASSERT_FALSE(heap_grow(3 * PAGE_SIZE));
+    TEST_ASSERT_EQUAL_UINT(allocated_pages, released_pages);
+    TEST_ASSERT_EQUAL_UINT(0, page_ranges);
+  }
+  for(size_t i = 0; i < TEST_PAGES; ++i) frames[i] = (i % 2) != 0;
+  uint8_t* large = kmalloc(2 * PAGE_SIZE);
+  TEST_ASSERT_NOT_NULL(large);
+  TEST_ASSERT_EQUAL_UINT(2 * PAGE_SIZE, mappings[2] - mappings[1]);
+  memset(large, 0xad, 2 * PAGE_SIZE);
+  uint8_t* bigger = krealloc(large, 3 * PAGE_SIZE);
+  TEST_ASSERT_NOT_NULL(bigger);
+  for(size_t i = 0; i < 2 * PAGE_SIZE; ++i) TEST_ASSERT_EQUAL_HEX8(0xad, bigger[i]);
+  kfree(bigger);
+  TEST_ASSERT_EQUAL_UINT(0, page_ranges);
+  TEST_ASSERT_EQUAL_UINT(allocated_pages, released_pages);
 }
 
 void test_descriptor_exhaustion_releases_frames_once_and_reuses_span(void) {
@@ -372,6 +403,7 @@ void test_full_profile_table_does_not_limit_heap_allocations(void) {
 
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_scattered_growth_and_mapping_rollback);
   RUN_TEST(test_descriptor_exhaustion_releases_frames_once_and_reuses_span);
   RUN_TEST(test_free_does_not_merge_across_region_boundaries);
   RUN_TEST(test_compactor_preserves_region_boundaries);
