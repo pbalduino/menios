@@ -138,8 +138,8 @@ digraph Issues {
     issue140 [label="#140  closed\nImplement /dev/kbd0 and /dev/fb0\nhardware device interfaces", fillcolor="#d7eddf"];
     issue141 [label="#141  open\nExpose SATA disks and partitions\nas block devices in devfs", fillcolor="#fff0c5"];
     issue142 [label="#142  open\nImplement /dev/ttyS0 serial device\ninterface", fillcolor="#fff0c5"];
-    issue143 [label="#143  open\nImplement PS/2 mouse driver and\ninput support", fillcolor="#fff0c5"];
-    issue144 [label="#144  open\nImplement USB mouse support\nthrough HID class driver", fillcolor="#fff0c5"];
+    issue143 [label="#143  closed\nImplement PS/2 mouse driver and\ninput support", fillcolor="#d7eddf"];
+    issue144 [label="#144  closed\nImplement USB mouse support\nthrough HID class driver", fillcolor="#d7eddf"];
     issue145 [label="#145  closed\nImplement wait/waitpid syscall for\nprocess synchronization", fillcolor="#d7eddf"];
     issue146 [label="#146  closed\nImplement zombie process state and\norphan reparenting to init", fillcolor="#d7eddf"];
     issue147 [label="#147  closed\nImplement getcwd and chdir\nsyscalls for working directory\nmanagement", fillcolor="#d7eddf"];
@@ -492,6 +492,10 @@ digraph Issues {
     issue512 [label="#512  open\nEvaluate and optionally replace\nthe bitmap PMM with a physical-\npage buddy allocator", fillcolor="#fff0c5"];
     issue513 [label="#513  open\nEvaluate and add bounded per-CPU\nkernel slab caches for SMP\nscalability", fillcolor="#fff0c5"];
     issue514 [label="#514  closed\nFix Filesystems workflow failure\non the /proc/tls_clock listing", fillcolor="#d7eddf"];
+
+    issue515 [label="#515  open\nRelease v0.2.0: tag, release notes\nand comprehensive changelog", fillcolor="#fff0c5"];
+    issue516 [label="#516  closed\nDisplay a live cursor and identify\nthe active mouse", fillcolor="#d7eddf"];
+    issue517 [label="#517  closed\nExpose connected pointer devices\nand event source identity", fillcolor="#d7eddf"];
 
     issue6 -> issue99;
     issue12 -> issue101;
@@ -1149,4 +1153,9 @@ digraph Issues {
     issue508 -> issue513;
     issue85 -> issue513;
     issue513 -> issue500 [style=dashed, color="#3b76a0"];
+    issue517 -> issue143;
+    issue517 -> issue144;
+    issue517 -> issue516;
+    issue143 -> issue516;
+    issue144 -> issue516;
 }

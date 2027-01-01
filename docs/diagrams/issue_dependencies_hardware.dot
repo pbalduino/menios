@@ -20,7 +20,8 @@ digraph Issues {
     issue124 [label="#124  closed\nImplement USB hub driver and port\nmanagement", fillcolor="#d7eddf"];
     issue125 [label="#125  closed\nImplement USB HID class driver for\nkeyboards and mice", fillcolor="#d7eddf"];
     issue126 [label="#126  closed\nImplement USB mass storage class\ndriver", fillcolor="#d7eddf"];
-    issue144 [label="#144  open\nImplement USB mouse support\nthrough HID class driver", fillcolor="#fff0c5"];
+    issue143 [label="#143  closed\nImplement PS/2 mouse driver and\ninput support", fillcolor="#d7eddf"];
+    issue144 [label="#144  closed\nImplement USB mouse support\nthrough HID class driver", fillcolor="#d7eddf"];
     issue276 [label="#276  closed\nReview and implement UACPI kernel\ninterface functions using current\nmultitasking primitives", fillcolor="#d7eddf"];
     issue278 [label="#278  closed\nImplement kernel work queue system\nfor deferred work execution", fillcolor="#d7eddf"];
     issue279 [label="#279  closed\nImplement dynamic IRQ handler\nregistration/unregistration API", fillcolor="#d7eddf"];
@@ -40,6 +41,9 @@ digraph Issues {
     issue437 [label="#437  closed\nImplement a libc DNS stub resolver\nwith UDP and TCP fallback", fillcolor="#d7eddf"];
     issue444 [label="#444  closed\nGenerate and apply\n/etc/network.conf during system\nstartup", fillcolor="#d7eddf"];
     issue477 [label="#477  closed\nAdd lsh to list detected hardware\nand driver support", fillcolor="#d7eddf"];
+
+    issue516 [label="#516  closed\nDisplay a live cursor and identify\nthe active mouse", fillcolor="#d7eddf"];
+    issue517 [label="#517  closed\nExpose connected pointer devices\nand event source identity", fillcolor="#d7eddf"];
 
     issue22 -> issue477;
     issue67 -> issue68;
@@ -95,4 +99,9 @@ digraph Issues {
     issue436 -> issue444;
     issue437 -> issue73 [style=dashed, color="#3b76a0"];
     issue444 -> issue73 [style=dashed, color="#3b76a0"];
+    issue517 -> issue143;
+    issue517 -> issue144;
+    issue517 -> issue516;
+    issue143 -> issue516;
+    issue144 -> issue516;
 }

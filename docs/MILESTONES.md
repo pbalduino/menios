@@ -321,7 +321,7 @@ It is independent of the graphical editor planned in #410.
 **Phase 2: Input Stack** (4-5 weeks)
 - [ ] #399 - Implement GUI input event system
 - [ ] #400 - Implement mouse cursor rendering
-- USB HID (#125) supplies pointer records at `/dev/mouse0` for GUI input development. #143 tracks PS/2 mouse input. [Input architecture](architecture/usb.md#discovery-and-input)
+- PS/2 (#143) and USB HID (#144) supply source-tagged records at `/dev/mouse0` for GUI input development. [Input architecture](architecture/usb.md#discovery-and-input)
 
 **Phase 3: Shared Memory & IPC** (3-4 weeks)
 - [x] #401 - Implement shared memory (POSIX shm) for GUI
@@ -345,7 +345,7 @@ It is independent of the graphical editor planned in #410.
 - [ ] #410 - Develop core GUI applications (terminal, editor, file manager)
 
 #### Related Issues (Supporting Infrastructure)
-- [ ] #143 - PS/2 mouse driver
+- [x] #143 - PS/2 mouse driver
 - [x] #129 - Unicode text rendering in the framebuffer console
 - [ ] #109 - pthread API (needed for compositor threading)
 - [ ] #339 - Thread-safe libc (needed for multi-threaded apps)
@@ -362,7 +362,7 @@ It is independent of the graphical editor planned in #410.
 - Foundation for future 3D graphics (OpenGL/Vulkan)
 
 **Dependencies**:
-- #143 (PS/2 mouse) supplies the planned PS/2 pointer path
+- #143 (PS/2 mouse) supplies the PS/2 pointer path
 - #109 (pthread API) - Required for compositor threading
 - #339 (Thread-safe libc) - Required for multi-threaded GUI apps
 - #193 (libc) - Foundation for all userland code

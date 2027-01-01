@@ -445,32 +445,9 @@ void ps2_keyboard_interrupt(struct registers *regs) {
     event_queue_push(&global_event_queue, &evt);
 }
 
-// PS/2 mouse driver (src/kernel/drivers/input/ps2_mouse.c) - #143
-void ps2_mouse_interrupt(struct registers *regs) {
-    static struct {
-        uint8_t buttons;
-        int16_t dx, dy;
-    } mouse_state;
-
-    // Parse PS/2 mouse packet (3 bytes)
-    parse_ps2_packet(&mouse_state);
-
-    struct input_event evt = {
-        .timestamp = get_timestamp_us(),
-        .type = INPUT_MOUSE_MOTION,
-        .motion = {
-            .x = cursor_x + mouse_state.dx,
-            .y = cursor_y + mouse_state.dy,
-            .dx = mouse_state.dx,
-            .dy = mouse_state.dy,
-        }
-    };
-
-    event_queue_push(&global_event_queue, &evt);
-}
 ```
 
-The current USB HID driver already delivers timestamped pointer records through `/dev/mouse0`. A compositor can wait for `POLLIN` and read whole `menios_pointer_event_t` records. Turning these into window-relative events and drawing a cursor are GUI tasks (#399 and #400). The PS/2 mouse driver is tracked separately in #143. [USB input ABI](usb.md#discovery-and-input)
+The compositor can subscribe to `/dev/mouse0` for timestamped USB and PS/2 events, then wait for `POLLIN`. Window-relative dispatch and the graphical cursor are tracked in #399 and #400. The `mouse` console command exercises the underlying device interface. [Pointer discovery and event ABI](usb.md#pointer-devices)
 
 #### 8. Mouse Cursor (#400)
 **Purpose:** Render hardware or software cursor on screen

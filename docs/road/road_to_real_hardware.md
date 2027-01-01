@@ -150,18 +150,9 @@ directory, then reboot and check the contents and filesystem offline.
   - ✅ Dell Latitude E6420/E6430: PS/2 emulation via BIOS
 - **Priority**: **High** - Need full keyboard support for shell interaction
 
-#### **PS/2 Mouse** ⛳ **TODO** (Issue #143 - Mouse driver)
-- **Scope**:
-  - PS/2 mouse protocol implementation
-  - Trackpad support (may work as PS/2 mouse)
-  - Scroll wheel support
-- **Compatibility**:
-  - ✅ ACER Extensa 5620: Native PS/2 trackpad
-  - ❌ MacBook White: USB trackpad
-  - ✅ Dell Latitude: PS/2 emulation
-- **Impact**: Required for GUI applications and Doom
-- **Estimated effort**: 2-3 weeks
-- **Priority**: **Medium** - Nice to have but not critical for early testing
+#### PS/2 mouse (#143)
+
+The 8042 auxiliary driver supports standard, wheel and Explorer mice. QEMU exercises PS/2 movement and simultaneous USB input. On ACER and Dell laptops, run `mouse` to check whether the firmware exposes the trackpad as a PS/2 device. The MacBook USB trackpad and the laptop-specific input paths still require physical validation. [Pointer diagnostics](../architecture/usb.md#pointer-devices)
 
 #### USB controllers and HID on the target laptops
 
@@ -371,7 +362,7 @@ meniOS will be "real hardware ready" when:
 | **SATA/AHCI** | ✅ 200GB HDD | ✅ HDD/SSD | ✅ HDD/SSD | ✅ Driver exists |
 | **PS/2 Keyboard** | ✅ Native | ❌ USB only | ✅ Emulated | 🚧 Partial (#302) |
 | **USB Keyboard** | 🔌 External only | ✅ Internal | 🔌 External | QEMU verified, physical device pending |
-| **PS/2 Mouse** | ✅ Trackpad | ❌ USB only | ✅ Emulated | ❌ No driver (#143) |
+| **PS/2 Mouse** | ✅ Trackpad | ❌ USB only | ✅ Emulated | QEMU validated (#143), laptop test pending |
 | **USB Mouse** | 🔌 External | ✅ Trackpad | 🔌 External | QEMU verified, physical device pending |
 | **Framebuffer** | ✅ GMA X3100 | ✅ GMA/GeForce | ✅ Intel HD | ✅ Text mode, 🚧 Pixel (#301) |
 | **Ethernet** | ❌ None | ❌ None | ✅ Intel GbE | ❌ No driver |

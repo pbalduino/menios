@@ -258,6 +258,7 @@ The [USB stack diagram](docs/diagrams/usb_stack.png) follows a device from PCI d
 
 - [Roadmaps](docs/road/) — milestone breakdowns for shell, buddy allocator, GCC toolchain, Doom integration, **GUI stack**, and more.
   - [docs/road/road_to_gui.md](docs/road/road_to_gui.md) — complete GUI roadmap (Cairo, compositor, window manager, desktop environment)
+- Run `mouse` in the guest to try the cursor and identify the active PS/2 or USB mouse. Press `q` to exit. [Pointer devices](docs/architecture/usb.md#pointer-devices)
 - [mosh](docs/userspace/mosh.md), [moe](docs/userspace/moe.md), [ls](docs/userspace/ls.md), and [network usage](docs/userspace/network.md) — guest commands, examples and limits.
 - [Network architecture](docs/architecture/network.md) — driver, protocol/socket APIs, DHCP/DNS policy and validation.
 - [docs/tools.md](docs/tools.md) — overview of the Menios toolchain wrapper scripts.

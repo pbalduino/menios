@@ -164,3 +164,15 @@ passed all 34 VM checks; see [build tools](tools.md#build-integration).
 These runs validate the current scheduler with one or two configured vCPUs;
 they do not establish SMP support. The two full-suite exclusions remain native
 signal-frame verification and a large sbrk growth rejected by the host.
+
+## Interactive mouse
+
+After `make build`, run the four console configurations from the repository root.
+
+```sh
+for mode in none ps2 usb both; do
+    python3 scripts/qemu_shell_validation.py --mouse "$mode" || exit 1
+done
+```
+
+The no-mouse case writes a visible marker and checks for a diagnostic without a screen clear. With a mouse, the guest checks the device label, cursor displacement, keyboard exit, return to the shell and delivery to independent subscribers. USB coverage includes two simultaneous mice and replacement after the last mouse disconnects.
