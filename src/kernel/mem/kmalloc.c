@@ -212,6 +212,8 @@ static inline size_t align_up(size_t value, size_t alignment) {
   return (value + (alignment - 1)) & ~(alignment - 1);
 }
 
+#include "slab_internal.h"
+
 static heap_region_t* heap_allocate_region_entry(void) {
   for(size_t idx = 0; idx < HEAP_REGION_CAP; idx++) {
     if(!heap_region_used[idx]) {
@@ -701,6 +703,8 @@ void heap_initialize(void* addr, size_t size) {
   heap_freed = false;
   heap_released_pages = 0;
   page_ranges = 0;
+  memset(slab_index, 0, sizeof(slab_index));
+  slab_page_count = slab_live_count = slab_slot_bytes = 0;
   heap = NULL;
   heap_tail = NULL;
   heap_reset_regions();

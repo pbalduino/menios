@@ -129,6 +129,38 @@ void tearDown(void) {
   TEST_ASSERT_EQUAL_UINT(irq_saves, irq_restores);
 }
 
+static void test_cache_alignment_ownership_and_drain(void) {
+  object_cache_t cache = {0}, other = {0};
+  TEST_ASSERT_FALSE(object_cache_init(&cache, 31, 7));
+  TEST_ASSERT_TRUE(object_cache_init(&cache, 31, 64));
+  TEST_ASSERT_TRUE(object_cache_init(&other, 31, 64));
+  void* objects[128];
+  for(unsigned i = 0; i < 128; ++i) {
+    objects[i] = object_cache_alloc(&cache);
+    TEST_ASSERT_NOT_NULL(objects[i]);
+    TEST_ASSERT_EQUAL_UINT(0, (uintptr_t)objects[i] % 64);
+    memset(objects[i], i, 31);
+  }
+  TEST_ASSERT_FALSE(object_cache_destroy(&cache));
+  TEST_ASSERT_FALSE(object_cache_free(&other, objects[0]));
+  TEST_ASSERT_FALSE(object_cache_free(&cache, (uint8_t*)objects[0]+1));
+  TEST_ASSERT_FALSE(object_cache_free(&cache, (void*)0x23456));
+  for(unsigned i = 0; i < 128; ++i) {
+    TEST_ASSERT_EQUAL_UINT8(i, ((uint8_t*)objects[i])[30]);
+    TEST_ASSERT_TRUE(object_cache_free(&cache, objects[i]));
+  }
+  TEST_ASSERT_FALSE(object_cache_free(&cache, objects[127]));
+  TEST_ASSERT_EQUAL_UINT(1, cache.pages);
+  object_cache_drain(&cache);
+  TEST_ASSERT_EQUAL_UINT(0, cache.pages);
+  fail_map = map_calls + 1;
+  TEST_ASSERT_NULL(object_cache_alloc(&cache));
+  TEST_ASSERT_EQUAL_UINT(0, cache.live);
+  TEST_ASSERT_EQUAL_UINT(0, page_ranges);
+  TEST_ASSERT_TRUE(object_cache_destroy(&cache));
+  TEST_ASSERT_TRUE(object_cache_destroy(&other));
+}
+
 static void test_scattered_growth_and_mapping_rollback(void) {
   for(size_t i = 1; i < TEST_PAGES; i += 2) frames[i] = true;
   for(fail_map = 1; fail_map <= 3; ++fail_map) {
@@ -403,6 +435,7 @@ void test_full_profile_table_does_not_limit_heap_allocations(void) {
 
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_cache_alignment_ownership_and_drain);
   RUN_TEST(test_scattered_growth_and_mapping_rollback);
   RUN_TEST(test_descriptor_exhaustion_releases_frames_once_and_reuses_span);
   RUN_TEST(test_free_does_not_merge_across_region_boundaries);
