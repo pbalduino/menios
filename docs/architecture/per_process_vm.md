@@ -77,9 +77,28 @@ fields of imported structures, memory operations and callback arguments. It also
 checks compile-only fixtures in `test/uaccess`. Review cross-unit forwarding,
 integer encodings, pointer lifetimes and assembly manually. Architecture and VM
 maintainers should review the instruction and raw-copy allowlist whenever the
-transfer interface changes. Runtime coverage includes file permissions, exec
-vectors, framebuffer ioctls, signals, futexes and shared mappings. The broader
-coverage matrix is tracked in [#507](https://github.com/pbalduino/menios/issues/507).
+transfer interface changes.
+
+### Syscall buffer regression coverage
+
+The VM runner requires the named guest cases below. The IPC runner exercises
+Unix sockets and shared memory separately. The host poll fixture controls the
+timer tick so a permission change during a wait has deterministic ordering.
+
+| Interface | Transfer | Current checks |
+| --- | --- | --- |
+| File I/O | `write` reads the caller's bytes. `read` writes to the destination. | `file-buffer-permissions` checks rejected buffers and the next read on the same descriptor. `copy-to-untouched-bss` covers lazy destination pages. |
+| File metadata | `stat` reads a pathname and writes a structure. | `stat-buffer-permissions` checks a structure spanning two pages, a read-only destination and success after write access is restored. |
+| Execution | `execve` reads a path, pointer vectors and NUL-terminated strings. | `exec-user-page-boundaries` exercises page-end strings and vectors. Host exec tests check copy failures and argument cleanup. |
+| Descriptor readiness | `poll` reads descriptor interests and writes readiness. | `poll-buffer-permissions` spans two pages, checks readiness on each side of a pipe and calls `poll(NULL, 0, 0)`. The host test `test_poll_copy_out_after_wait` checks `EFAULT` at completion, waiter cleanup and a successful retry. |
+| Terminal and framebuffer | A query writes geometry or updates a request header and a nested array. | `tty-window-size` and `framebuffer-mode-queries` exercise the public ABI. The host ioctl test independently controls the write permission of each output. |
+| Time and signals | Clock queries write timespecs. Signal delivery writes a frame which sigreturn reads. | `extended-clocks`, `signal-handler-mask`, `sigsuspend-handler-mask` and `signal-fp-state` cover ordinary queries, masks and handler return. |
+| Futexes and shared memory | Futex calls read aligned words. Shared mappings also have a lifetime across waits, forks and descriptor closure. | `futex-wait-requeue`, `futex-cancel-fork-unmap`, `user-shared-remap` and `shared-surface-permissions` run in the guest. |
+| Unix sockets | `sendmsg` reads message data and control records. `recvmsg` returns data and descriptor information. | The guest IPC payload transfers buffers and file descriptors over Unix sockets. |
+
+Guest coverage of a mapping changing during a blocking I/O call, broader
+per-argument coverage for directory results and socket message vectors, and the
+remaining isolation tests are tracked in [#507](https://github.com/pbalduino/menios/issues/507).
 
 After building the disk image and VM test payload, exercise the four feature
 combinations with QEMU. The runner reads CR4 on every vCPU and then runs the

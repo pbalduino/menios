@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <dirent.h>
 #include <pthread.h>
+#include <poll.h>
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
@@ -392,6 +393,46 @@ static int file_buffer_permissions(void) {
   if(readonly != MAP_FAILED) { munmap(readonly, PAGE); }
   if(inaccessible != MAP_FAILED) { munmap(inaccessible, PAGE); }
   return ok;
+}
+
+static int poll_buffer_permissions(void) {
+  int ends[2];
+  if(pipe(ends) < 0) { return 0; }
+  char* pages = mmap(NULL, 2 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  int ok = 0;
+  if(pages != MAP_FAILED) {
+    // One descriptor on each page. Only the write end is initially ready.
+    struct pollfd* fds = (struct pollfd*)(pages + PAGE - sizeof(*fds));
+    fds[0] = (struct pollfd){.fd = ends[0], .events = POLLIN};
+    fds[1] = (struct pollfd){.fd = ends[1], .events = POLLOUT};
+    ok = poll(fds, 2, 0) == 1 && fds[0].revents == 0 && fds[1].revents == POLLOUT &&
+         mprotect(pages, 2 * PAGE, PROT_READ) == 0 &&
+         poll(fds, 2, 0) == -1 && errno == EFAULT &&
+         mprotect(pages, 2 * PAGE, PROT_READ | PROT_WRITE) == 0 &&
+         write(ends[1], "p", 1) == 1 && poll(fds, 2, 0) == 2 &&
+         fds[0].revents == POLLIN && fds[1].revents == POLLOUT &&
+         poll(NULL, 0, 0) == 0;
+    if(munmap(pages, 2 * PAGE) < 0) { ok = 0; }
+  }
+  close(ends[0]);
+  close(ends[1]);
+  return ok;
+}
+
+static int stat_buffer_permissions(void) {
+  char* pages = mmap(NULL, 2 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  if(pages == MAP_FAILED) { return 0; }
+  // Keep the structure aligned while placing its fields on both pages.
+  struct stat* result = (struct stat*)(pages + PAGE - _Alignof(struct stat));
+  struct stat expected;
+  int ok = stat("/tmp", &expected) == 0 && S_ISDIR(expected.st_mode) &&
+           stat("/tmp", result) == 0 && result->st_ino == expected.st_ino &&
+           result->st_mode == expected.st_mode &&
+           mprotect(pages, 2 * PAGE, PROT_READ) == 0 &&
+           stat("/tmp", result) == -1 && errno == EFAULT &&
+           mprotect(pages, 2 * PAGE, PROT_READ | PROT_WRITE) == 0 &&
+           stat("/tmp", result) == 0 && result->st_ino == expected.st_ino;
+  return munmap(pages, 2 * PAGE) == 0 && ok;
 }
 
 static int tmpfs_gap_check(void) {
@@ -785,6 +826,8 @@ int main(int argc, char** argv) {
   check(mount_lifetime(), "mount-lifetime");
   check(tmpfs_gap_check(), "tmpfs-zero-filled-gap");
   check(file_buffer_permissions(), "file-buffer-permissions");
+  check(poll_buffer_permissions(), "poll-buffer-permissions");
+  check(stat_buffer_permissions(), "stat-buffer-permissions");
   check(child_check(user_signal_mask_check), "signal-handler-mask");
   check(child_check(user_sigsuspend_mask_check), "sigsuspend-handler-mask");
   check(child_check(user_signal_fp_check), "signal-fp-state");

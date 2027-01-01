@@ -10,7 +10,7 @@ void proc_signal_set_blocked(proc_info_p p, uint32_t mask) {
   p->signal_blocked = mask & SIGNAL_ALLOWED_MASK & ~(sigbit(SIGSTOP)|sigbit(SIGKILL));
 }
 static unsigned cycles, action;
-enum { SHUT_PEER_READ = 6 };
+enum { SHUT_PEER_READ = 6, MAKE_OUTPUT_READONLY };
 static int event_fd;
 void poll_test_cycle(void) {
   cycles++; now+=1000000;
@@ -30,6 +30,7 @@ void poll_test_cycle(void) {
   if(action == SHUT_PEER_READ) {
     TEST_ASSERT_EQUAL_INT(0, call(SYS_SOCKET_SHUTDOWN, event_fd, SHUT_RD, 0, 0, 0, 0));
   }
+  if(action == MAKE_OUTPUT_READONLY) { l1.writable = 0; }
   action=0; net_tcp_poll(); poll_tick();
   TEST_ASSERT_LESS_THAN_UINT(1000,cycles);
 }
@@ -75,6 +76,26 @@ static void test_poll_wait_deadline_signal_and_validation(void) {
   TEST_ASSERT_EQUAL_INT(-EINVAL,poll_call(NULL,PROC_MAX_FILES+1,0));
   TEST_ASSERT_EQUAL_INT(-EFAULT,poll_call(NULL,1,0));
   l1.writable=0; TEST_ASSERT_EQUAL_INT(-EFAULT,poll_call(&f,1,0)); l1.writable=1;
+}
+static void test_poll_copy_out_after_wait(void) {
+  int ends[2];
+  pair(ends);
+  struct pollfd fd = {.fd = ends[0], .events = POLLIN, .revents = -1};
+  int live_before = live;
+  cycles = 0;
+  action = MAKE_OUTPUT_READONLY;
+  // The simulated timer advances one tick while the waiter is registered.
+  int result = poll_call(&fd, 1, 1);
+  l1.writable = 1;
+  TEST_ASSERT_EQUAL_INT(-EFAULT, result);
+  TEST_ASSERT_EQUAL_UINT(1, cycles);
+  TEST_ASSERT_EQUAL_INT(-1, fd.revents);
+  TEST_ASSERT_NULL(poll_waiters);
+  TEST_ASSERT_EQUAL_INT(live_before, live);
+  event_fd = ends[1];
+  action = 1;
+  TEST_ASSERT_EQUAL_INT(1, poll_call(&fd, 1, 5));
+  TEST_ASSERT_EQUAL_INT(POLLIN, fd.revents);
 }
 static int regular_stat(file_t* file,struct stat* st) { (void)file; st->st_mode=S_IFREG|0600; return 0; }
 static const file_ops_t regular_ops={.stat=regular_stat}, unknown_ops={0};
@@ -328,6 +349,7 @@ int main(void) {
   RUN_TEST(test_poll_regular_files_and_unsupported_devices);
   RUN_TEST(test_poll_masks_pipes_and_eof);
   RUN_TEST(test_poll_wait_deadline_signal_and_validation);
+  RUN_TEST(test_poll_copy_out_after_wait);
   RUN_TEST(test_poll_registration_race_and_descriptor_close);
   RUN_TEST(test_poll_tcp_connect_accept_halfclose_and_failure);
   RUN_TEST(test_poll_udp_empty_datagram_and_error);
