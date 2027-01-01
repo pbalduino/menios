@@ -154,3 +154,53 @@ with process roots. The initial heap mapping is established before cloning roots
 External static regions remain caller-owned. DMA uses the separate constrained
 physical allocator. At most 8,191 managed ranges can be outstanding, leaving
 capacity for virtual hole descriptors during rollback.
+
+### Object cache rollout and measurements
+
+`MENIOS_KERNEL_SLAB` opts generic allocations up to 16, 32 and 64 bytes into
+one-page caches. Larger requests and failed refills use first-fit. Each page
+owns a slot bitmap. A hash keyed by virtual page identifies ownership before
+access to a slab header. Cache links, slots, frame retirement and cross-CPU
+frees use the existing IRQ-saving heap lock. A cache retains at most one empty
+page. Compaction drains the generic caches. Explicit cache destruction requires
+zero live objects. Freeing a stale pointer after its slot is reused cannot
+identify the previous owner.
+
+`MENIOS_VM_REGION_CACHE` enables a separate cache for VM region descriptors.
+Backing vectors, protection runs and the RB tree keep their existing lifetimes.
+Insertion initializes every field, including a recycled node's tree links.
+Removal releases backing and run storage before returning the slot. The first
+descriptor allocates the first slab and the last release retains at most one
+page for the next address space. The first-fit and dedicated variants both ran
+the 1,024-mapping regression and six-worker fork/VM benchmark on one and two
+virtual CPUs. Both switches default off. Include `src/kernel/user/vm_region.o`
+when rebuilding with a different switch. The checked-in samples include the
+initial pre-change heap, the scattered backing provider alone, generic slabs
+and the VM descriptor pilot. [Raw guest measurements](kernel_allocator_samples.json)
+
+| QEMU workload, two vCPUs | First-fit baseline | Scattered backing | Generic slabs |
+| --- | ---: | ---: | ---: |
+| Allocation samples | 13,452 | 13,453 | 13,455 |
+| First-fit blocks visited, p95 upper bound | 3,622 | 3,622 | 31 |
+| Allocation ticks, p95 upper bound | 131,071 | 131,071 | 4,095 |
+| Heap lock wait ticks, p95 upper bound | 1,023 | 1,023 | 1,023 |
+| Peak committed bytes | 4,194,304 | 4,194,304 | 4,333,568 |
+| Bitmap words examined per request, maximum | 45 | 45 | 45 |
+
+The deterministic 1,024-object host fixture requested 16,384 bytes. First-fit
+committed 49,152 additional bytes beyond the external boot page. Generic slabs
+committed 20,480 bytes. The guest uses a 4 MiB initial heap. Slabs add pages
+alongside it, accounting for the 136 KiB increase in peak guest commitment.
+Profile builds also reserve space per page for exact requested-byte accounting.
+Revisit the boot reserve before enabling generic caches by default.
+
+The current decision for #510 is to retain the region and virtual-hole lists.
+The first-fit scan dominated this baseline and dropped sharply with generic
+dispatch. A region/hole index still needs a workload demonstrating expensive
+region lookups. For #512 the largest available run in the two-vCPU baseline
+contained 518,924 of 519,014 free pages and no bitmap search visited over 45
+words. Keep the bitmap PMM and repeat with sustained high memory pressure
+before considering a buddy migration. For #513 the measured p95 lock wait
+bound was identical on one and two vCPUs. Revisit per-CPU caches after measuring
+contention with more simultaneous kernel callers. These decisions apply to the
+measured guest configuration.

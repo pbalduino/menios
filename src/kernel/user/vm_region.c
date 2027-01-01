@@ -1,5 +1,6 @@
 #include <kernel/vm_region.h>
 #include <kernel/heap.h>
+#include <kernel/object_cache.h>
 #include <kernel/vm.h>
 #include <kernel/vm_layout.h>
 #include <kernel/file.h>
@@ -235,6 +236,35 @@ bool vm_range_overlaps(proc_info_p proc, virt_addr_t base, size_t length) {
   return r && vm_region_reserved_base(r) < base + length;
 }
 
+#ifdef MENIOS_VM_REGION_CACHE
+/* Boot-time descriptor. The tree owns each slot from insertion to removal. */
+_Static_assert(sizeof(vm_region_t) <= PAGE_SIZE/2 && _Alignof(vm_region_t) <= 16,
+               "region descriptor exceeds cache layout");
+static object_cache_t region_cache = {
+  .object_size = sizeof(vm_region_t), .alignment = 16,
+  .stride = (sizeof(vm_region_t) + 15u) & ~(size_t)15
+};
+void vm_region_cache_snapshot(object_cache_stats_t* out) {
+  object_cache_snapshot(&region_cache, out);
+}
+#endif
+
+static vm_region_t* region_allocate(void) {
+#ifdef MENIOS_VM_REGION_CACHE
+  return object_cache_alloc(&region_cache);
+#else
+  return kmalloc(sizeof(vm_region_t));
+#endif
+}
+
+static void region_release(vm_region_t* r) {
+#ifdef MENIOS_VM_REGION_CACHE
+  object_cache_free(&region_cache, r);
+#else
+  kfree(r);
+#endif
+}
+
 vm_region_t* vm_region_add(proc_info_p proc, virt_addr_t base, size_t length,
                            vm_region_type_t type, uint32_t flags) {
   size_t guard = flags & VM_REGION_FLAG_GUARDED ? PAGE_SIZE : 0;
@@ -244,12 +274,12 @@ vm_region_t* vm_region_add(proc_info_p proc, virt_addr_t base, size_t length,
   vm_region_map_t* map = &proc->regions;
   size_t limit = map->limit ? map->limit : CONFIG_VM_REGION_LIMIT;
   if(map->tree.count >= limit || vm_range_overlaps(proc, base - guard, length + 2 * guard)) { return NULL; }
-  vm_region_t* r = kmalloc(sizeof(*r));
+  vm_region_t* r = region_allocate();
   if(!r) { return NULL; }
   virt_addr_t initial = (flags & VM_REGION_FLAG_GROW_DOWN) ? base + length : base;
   *r = (vm_region_t){.base=base, .length=length, .type=type, .flags=flags,
                      .committed_base=initial, .committed_top=initial};
-  if(!rb_insert(&map->tree, &r->node, compare_start, NULL)) { kfree(r); return NULL; }
+  if(!rb_insert(&map->tree, &r->node, compare_start, NULL)) { region_release(r); return NULL; }
   if(map->tree.count > map->high_water) { map->high_water = map->tree.count; }
   return r;
 }
@@ -316,7 +346,7 @@ void vm_region_remove(proc_info_p proc, vm_region_t* region) {
   if(region && rb_remove(&proc->regions.tree, &region->node)) {
     vm_backing_unref(region->backing);
     if(region->runs) { kfree(region->runs); }
-    kfree(region);
+    region_release(region);
   }
 }
 

@@ -18,6 +18,14 @@ typedef struct {
 bool object_cache_init(object_cache_t* cache, size_t bytes, size_t alignment);
 void* object_cache_alloc(object_cache_t* cache);
 bool object_cache_free(object_cache_t* cache, void* ptr);
+typedef struct {
+  size_t size, pages, live, peak_live, capacity;
+  uint64_t failures, invalid_frees;
+} object_cache_stats_t;
+void object_cache_snapshot(const object_cache_t* cache, object_cache_stats_t* out);
+#ifdef MENIOS_VM_REGION_CACHE
+void vm_region_cache_snapshot(object_cache_stats_t* out);
+#endif
 void object_cache_drain(object_cache_t* cache);
 bool object_cache_destroy(object_cache_t* cache);
 

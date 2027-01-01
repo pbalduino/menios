@@ -165,6 +165,13 @@ bool object_cache_free(object_cache_t* cache, void* ptr) {
   return slot >= 0;
 }
 
+void object_cache_snapshot(const object_cache_t* cache, object_cache_stats_t* out) {
+  uint64_t flags = heap_lock_acquire();
+  *out = (object_cache_stats_t){cache->object_size, cache->pages, cache->live, cache->peak_live,
+                               cache->slots, cache->failures, cache->invalid_frees};
+  heap_lock_release(flags);
+}
+
 void object_cache_drain(object_cache_t* cache) {
   if(!cache) return;
   uint64_t flags = heap_lock_acquire();

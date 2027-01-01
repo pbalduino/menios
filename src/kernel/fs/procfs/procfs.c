@@ -1,4 +1,5 @@
 #include <kernel/allocator_metrics.h>
+#include <kernel/object_cache.h>
 #include <kernel/fs/procfs/procfs.h>
 
 #include <errno.h>
@@ -663,6 +664,14 @@ static bool procfs_allocator_metrics(char* buffer, size_t capacity, size_t* used
       h.allocs, h.frees, h.reallocs, h.failures, h.grows, h.retires, h.live_requested,
       h.peak_requested, h.peak_block_bytes, h.peak_committed, h.free_blocks, h.largest_free,
       p.failures, p.free_pages, p.largest_run, p.limited_requests)) return false;
+#ifdef MENIOS_VM_REGION_CACHE
+  object_cache_stats_t vm;
+  vm_region_cache_snapshot(&vm);
+  if(!procfs_append(buffer, capacity, used,
+      "vm_object_size: %zu\nvm_cache_pages: %zu\nvm_cache_live: %zu\nvm_cache_peak: %zu\n"
+      "vm_cache_slots: %zu\nvm_cache_failures: %lu\nvm_cache_invalid_frees: %lu\n",
+      vm.size, vm.pages, vm.live, vm.peak_live, vm.capacity, vm.failures, vm.invalid_frees)) return false;
+#endif
   const struct { const char* name; const alloc_quantiles_t* data; } rows[] = {
     {"heap_scan", &h.scan}, {"heap_alloc_ticks", &h.alloc_ticks}, {"heap_free_ticks", &h.free_ticks},
     {"heap_wait_ticks", &h.wait_ticks}, {"heap_irq_ticks", &h.irq_ticks},
