@@ -13,6 +13,7 @@ static spinlock_t lock;
 static file_t* open_files;
 #define POINTER_HISTORY 64
 struct pointer_source {
+  unsigned buttons;
   menios_pointer_device_t info;
   pointer_source_t* next;
 };
@@ -80,8 +81,12 @@ static bool ready(pointer_reader_t* reader) {
     return reader->next != produced;
   if (produced - legacy_next > POINTER_HISTORY)
     legacy_next = produced - POINTER_HISTORY;
-  while (legacy_next < produced && history[legacy_next % POINTER_HISTORY].kind != MENIOS_POINTER_MOTION)
+  while (legacy_next < produced) {
+    const menios_pointer_record_t* r = &history[legacy_next % POINTER_HISTORY];
+    if (r->kind == MENIOS_POINTER_MOTION || (r->kind == MENIOS_POINTER_REMOVED && r->event.buttons))
+      break;
     ++legacy_next;
+  }
   return legacy_next < produced;
 }
 
@@ -97,10 +102,11 @@ static int64_t pointer_read(file_t* file, void* buf, size_t len) {
     menios_pointer_record_t record;
     if (produced - *cursor > POINTER_HISTORY) {
       *cursor = produced - POINTER_HISTORY;
-      record = (menios_pointer_record_t){.kind = MENIOS_POINTER_RESYNC};
+      record = (menios_pointer_record_t){.kind = MENIOS_POINTER_RESYNC, .event.time_ns = ns_from_boot()};
     } else {
       record = history[(*cursor)++ % POINTER_HISTORY];
     }
+    if (!reader->tagged && record.kind == MENIOS_POINTER_REMOVED) record.event.buttons = 0;
     if (!(record.event.flags & MENIOS_POINTER_ABSOLUTE_X))
       record.event.x = accelerate(record.event.x, &reader->acceleration);
     if (!(record.event.flags & MENIOS_POINTER_ABSOLUTE_Y))
@@ -160,6 +166,7 @@ pointer_source_t* pointer_attach(const menios_pointer_device_t* info) {
   pointer_source_t* source = kmalloc(sizeof(*source));
   if (!source)
     return NULL;
+  source->buttons = 0;
   source->info = *info;
   uint64_t flags = spinlock_lock_irqsave(&lock);
   if (last_id == UINT32_MAX) {
@@ -170,7 +177,7 @@ pointer_source_t* pointer_attach(const menios_pointer_device_t* info) {
   source->info.id = ++last_id;
   source->next = sources;
   sources = source;
-  publish(source, MENIOS_POINTER_ADDED, (menios_pointer_event_t){0});
+  publish(source, MENIOS_POINTER_ADDED, (menios_pointer_event_t){.time_ns = ns_from_boot()});
   spinlock_unlock_irqrestore(&lock, flags);
   return source;
 }
@@ -184,7 +191,7 @@ void pointer_detach(pointer_source_t* source) {
     link = &(*link)->next;
   if (*link) {
     *link = source->next;
-    publish(source, MENIOS_POINTER_REMOVED, (menios_pointer_event_t){0});
+    publish(source, MENIOS_POINTER_REMOVED, (menios_pointer_event_t){.time_ns = ns_from_boot(), .buttons = source->buttons});
   }
   spinlock_unlock_irqrestore(&lock, flags);
   kfree(source);
@@ -197,6 +204,7 @@ void pointer_motion(pointer_source_t* source, int x, int y, int wheel, int pan,
   menios_pointer_event_t event = {.time_ns = ns_from_boot(), .x = x, .y = y, .wheel = wheel,
       .horizontal = pan, .buttons = buttons, .flags = flags};
   uint64_t saved = spinlock_lock_irqsave(&lock);
+  source->buttons = buttons;
   publish(source, MENIOS_POINTER_MOTION, event);
   spinlock_unlock_irqrestore(&lock, saved);
 }

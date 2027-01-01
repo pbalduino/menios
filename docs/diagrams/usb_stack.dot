@@ -10,7 +10,7 @@ digraph usb {
   bot [label="Bulk-Only Transport\nProbe each SCSI LUN"];
   keyboard [label="Keyboard\nSet 1 → console input", fillcolor="#d7eddf"];
   ps2 [label="8042 auxiliary port\nPS/2 IRQ12"];
-  command [label="/bin/mouse\nActive device and cursor"];
+  command [label="/bin/mouse\nActive device, cursor and event history"];
   mouse [label="Pointer sources and events\n/dev/mouse0", fillcolor="#d7eddf"];
   disk [label="usbN → partitions\n/dev/usbNpM", fillcolor="#d7eddf"];
   inventory [label="/proc/hardware\nlsh | less", fillcolor="#d7eddf"];

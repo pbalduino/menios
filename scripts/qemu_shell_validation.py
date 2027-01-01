@@ -36,6 +36,14 @@ def exercise_mouse(mode, qmp, hmp, log, wait_for, line, key):
         qmp("input-send-event", {"events": [{"type": "rel", "data": {"axis": axis, "value": value}}
                                            for axis, value in (("x", 3), ("y", -2))]})
 
+    def button(name, down):
+        qmp("input-send-event", {"events": [{"type": "btn", "data": {"button": name, "down": down}}]})
+
+    def gesture(action, expected):
+        before = len(log())
+        action()
+        return wait_for(lambda t: expected in t[before:], expected)[before:]
+
     def exercise(index, transport, last):
         hmp(f"mouse_set {index}")
         before = len(log())
@@ -58,6 +66,22 @@ def exercise_mouse(mode, qmp, hmp, log, wait_for, line, key):
         if mode in ("ps2", "both"):
             index = next(m["index"] for m in devices if "ps/2" in m["name"].lower())
             point, _ = exercise(index, "PS/2", point)
+        gesture(lambda: button("left", True), "press left")
+        gesture(lambda: button("left", False), "click left")
+        gesture(lambda: button("right", True), "press right")
+        gesture(move, "drag start right")
+        gesture(lambda: button("right", False), "drag end right")
+        gesture(lambda: button("wheel-up", True), "scroll up +1")
+        button("wheel-up", False)
+        point = (point[0] - 2, point[1] + 3)
+        if mode == "both":
+            # Hold on PS/2, move on USB, then release on PS/2.
+            gesture(lambda: button("middle", True), "press middle")
+            usb_index = next(m["index"] for m in devices if "ps/2" not in m["name"].lower())
+            point, _ = exercise(usb_index, "USB", point)
+            hmp(f"mouse_set {index}")
+            text = gesture(lambda: button("middle", False), "click middle")
+            assert "drag start middle" not in text
         if mode == "usb":
             before = len(log())
             qmp("device_add", {"driver": "usb-mouse", "bus": "hc.0", "id": "second"})
@@ -67,8 +91,10 @@ def exercise_mouse(mode, qmp, hmp, log, wait_for, line, key):
             point, new_id = exercise(second, "USB", point)
             assert new_id != original
             before = len(log())
+            gesture(lambda: button("middle", True), "press middle")
             qmp("device_del", {"id": "second"})
-            wait_for(lambda t: f"USB #{original} " in t[before:], "return to remaining mouse")
+            text = wait_for(lambda t: "disconnected" in t[before:], "return to remaining mouse")
+            assert "click middle" not in text[before:]
             qmp("device_del", {"id": "usbmouse"})
             wait_for(lambda t: "Process mouse exited with status 256" in t[before:], "last disconnect")
             absent()

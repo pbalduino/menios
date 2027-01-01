@@ -175,4 +175,4 @@ for mode in none ps2 usb both; do
 done
 ```
 
-The no-mouse case writes a visible marker and checks for a diagnostic without a screen clear. With a mouse, the guest checks the device label, cursor displacement, keyboard exit, return to the shell and delivery to independent subscribers. USB coverage includes two simultaneous mice and replacement after the last mouse disconnects.
+The no-mouse case writes a visible marker and checks for a diagnostic without a screen clear. With a mouse, the guest checks the device label, cursor displacement, clicks, drags, wheel direction, keyboard exit, return to the shell and delivery to independent subscribers. USB coverage includes two simultaneous mice and replacement after the last mouse disconnects.

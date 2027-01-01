@@ -14,7 +14,6 @@ typedef struct {
   hid_layout_t* layout;
   u8 down[32], leds, repeat;
   uint64_t repeat_at;
-  unsigned buttons;
   bool mouse;
   pointer_source_t* source;
 } hid_t;
@@ -130,14 +129,12 @@ static void hid_input(usb_urb_t* urb, int actual) {
       if (h->layout->keyboard)
         update_keys(h, sample.keys);
       if (sample.pointer) {
-        h->buttons = sample.buttons;
         pointer_motion(h->source, sample.x, sample.y, sample.wheel, sample.pan, sample.buttons,
                           (sample.absolute_x ? MENIOS_POINTER_ABSOLUTE_X : 0) |
                               (sample.absolute_y ? MENIOS_POINTER_ABSOLUTE_Y : 0));
       }
     } else if (h->mouse && n >= 3) {
-      h->buttons = p[0] & 7;
-      pointer_motion(h->source, (int8_t)p[1], (int8_t)p[2], 0, 0, h->buttons, 0);
+      pointer_motion(h->source, (int8_t)p[1], (int8_t)p[2], 0, 0, p[0] & 7, 0);
     } else if (!h->mouse && n >= 8)
       boot_keyboard(h, p);
   }
@@ -155,8 +152,6 @@ static void hid_poll(usbdev_t* dev) {
 static void hid_destroy(usbdev_t* dev) {
   hid_t* h = dev->data;
   update_keys(h, (u8[32]){0});
-  if (h->buttons)
-    pointer_motion(h->source, 0, 0, 0, 0, 0, 0);
   pointer_detach(h->source);
   free(h->layout);
   free(h);

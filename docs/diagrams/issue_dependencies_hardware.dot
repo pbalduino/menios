@@ -43,6 +43,7 @@ digraph Issues {
     issue477 [label="#477  closed\nAdd lsh to list detected hardware\nand driver support", fillcolor="#d7eddf"];
 
     issue516 [label="#516  closed\nDisplay a live cursor and identify\nthe active mouse", fillcolor="#d7eddf"];
+    issue518 [label="#518  closed\nShow coordinates, clicks, drags and\nscrolling in the mouse command", fillcolor="#d7eddf"];
     issue517 [label="#517  closed\nExpose connected pointer devices\nand event source identity", fillcolor="#d7eddf"];
 
     issue22 -> issue477;
@@ -102,6 +103,7 @@ digraph Issues {
     issue517 -> issue143;
     issue517 -> issue144;
     issue517 -> issue516;
+    issue516 -> issue518;
     issue143 -> issue516;
     issue144 -> issue516;
 }

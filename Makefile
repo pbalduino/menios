@@ -835,6 +835,7 @@ endif
 
 $(OBJDIR)/usermode/tcc.elf: $(BUILD_DIR)/ports/tcc-0.9.27/tcc
 $(OBJDIR)/usermode/crond.elf $(OBJDIR)/usermode/crontab.elf: app/cron/schedule.c app/cron/schedule.h
+$(OBJDIR)/usermode/mouse.elf: app/mouse/events.c app/mouse/events.h
 $(SIMPLE_UTIL_ELFS): | sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(dir $@)
@@ -1132,7 +1133,7 @@ ifneq ($(GCOV_ENABLED),)
 	@find . -name '*.gcov' -delete || true
 endif
 
-	$(MAKE) test-dynamic-elf test-locale test-unicode test-usb test-ext2 test-random test-rbtree test-vm-region test-ahci-dma test-scheduler test-percpu test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl test-cron
+	$(MAKE) test-dynamic-elf test-locale test-unicode test-usb test-mouse test-ext2 test-random test-rbtree test-vm-region test-ahci-dma test-scheduler test-percpu test-timer-hardware test-kernel-tls test-exception-log test-block-cache test-workqueue test-irq-entry test-heap-lifecycle test-arena-retirement test-net test-socket test-tcp test-poll test-dns test-ls test-moe test-netctl test-cron
 
 	$(MAKE) test-core-host
 
@@ -2068,6 +2069,16 @@ ifeq ($(OS_NAME),linux)
 	$(BUILD_DIR)/test/test_ls
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-ls"
+endif
+
+.PHONY: test-mouse
+test-mouse:
+ifeq ($(OS_NAME),linux)
+	@mkdir -p $(BUILD_DIR)/test
+	gcc -std=gnu11 -Wall -Wextra -Werror -idirafter ./include test/mouse/events.c app/mouse/events.c -o $(BUILD_DIR)/test/test_mouse
+	$(BUILD_DIR)/test/test_mouse
+else
+	$(DOCKER) run --rm --platform linux/amd64 -v "$$(pwd):/mnt" -w /mnt $(DOCKER_IMAGE) make test-mouse
 endif
 
 .PHONY: test-moe
