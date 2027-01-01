@@ -3,6 +3,7 @@
 #include <kernel/driver.h>
 #include <kernel/drivers/input/ps2kb.h>
 #include <kernel/drivers/input/ps2.h>
+#include <kernel/drivers/input/ps2mouse.h>
 #include <kernel/file.h>
 #include <kernel/fs/devfs/devfs.h>
 #include <kernel/kernel.h>
@@ -266,7 +267,7 @@ void ps2_write_command(uint8_t command) {
   outb(PS2_COMMAND_PORT, command);
 }
 
-static bool ps2_wait_write(void) {
+bool ps2_wait_write(void) {
   uint64_t start = ns_from_boot();
 
   while(inb(PS2_COMMAND_PORT) & 0x02) {
@@ -284,6 +285,7 @@ static void irq_eoi(void) {
 }
 
 void ps2kb_handler() {
+  if ((inb(PS2_COMMAND_PORT) & 0x21) != 1) { irq_eoi(); return; }
   uint8_t scancode = inb(PS2_DATA_PORT);
   serial_printf("ps2kb: scancode=0x%02x extended=%d\n", scancode, extended_code ? 1 : 0);
 
@@ -517,6 +519,17 @@ void ps2kb_start(void) {
     return;
   }
 
+  // Keep keyboard traffic and IRQ-driven reads out of command replies.
+  if (!ps2_wait_write()) return;
+  ps2_write_command(PS2_WRITE_MODE);
+  if (!ps2_wait_write()) return;
+  ps2_write_data((config | 0x10) & ~3u);
+  bool mouse = ps2mouse_start();
+  if (mouse) {
+    config = (config | 2) & ~0x20u;
+  } else {
+    config = (config & ~2u) | 0x20;
+  }
   config |= 0x01;   // Enable first port interrupt
   config &= ~(1 << 4); // Ensure first port clock enabled
 
@@ -558,6 +571,7 @@ void ps2kb_start(void) {
 }
 
 void ps2kb_shutdown(void) {
+  ps2mouse_shutdown();
   if(!ps2_wait_write()) { serial_printf("ps2kb_shutdown: controller busy timeout\n"); return; }
   ps2_write_command(PS2_DISABLE_FIRST_PORT);
   if(ps2kb_device_registered) {

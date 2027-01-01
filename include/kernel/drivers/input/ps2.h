@@ -1,6 +1,10 @@
 #ifndef MENIOS_INCLUDE_KERNEL_DRIVERS_INPUT_PS2_H
 #define MENIOS_INCLUDE_KERNEL_DRIVERS_INPUT_PS2_H
 
+#include <stdbool.h>
+
+bool ps2_wait_write(void);
+
 // PS/2 Controller Ports
 #define PS2_DATA_PORT          0x60
 #define PS2_COMMAND_PORT       0x64

@@ -54,6 +54,9 @@ jobs:
           python3 scripts/qemu_shell_validation.py --unicode-only
           python3 scripts/qemu_shell_validation.py --usb xhci --timeout 120
           python3 scripts/qemu_shell_validation.py --usb ehci --timeout 120
+          for mouse in none ps2 usb both; do
+            python3 scripts/qemu_shell_validation.py --mouse "$mouse" --timeout 120
+          done
           python3 scripts/qemu_shell_validation.py --listings-only
       - name: Measure both filesystems
         run: |

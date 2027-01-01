@@ -1,6 +1,8 @@
 // Guest-side assertions and isolated workspace for scripts/shell_validation.mosh.
 #include <errno.h>
 #include <fcntl.h>
+#include <menios/pointer.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +28,38 @@ static int state_io(int save) {
   if(rc != sizeof(counts)) { return -1; }
   passed = counts[0]; failed = counts[1]; finished = counts[2];
   return 0;
+}
+
+// The QEMU harness injects one movement after both readers have subscribed.
+static int pointer_readers(void) {
+  struct pollfd readers[2];
+  menios_pointer_record_t record[2];
+  for (size_t i = 0; i < 2; ++i) {
+    readers[i] = (struct pollfd){.fd = open("/dev/mouse0", O_RDONLY), .events = POLLIN};
+    if (readers[i].fd < 0 || ioctl(readers[i].fd, MENIOS_POINTER_SUBSCRIBE, NULL) < 0) return 1;
+  }
+  puts("pointer readers ready");
+  fflush(stdout);
+  for (size_t i = 0; i < 2; ++i) {
+    if (poll(&readers[i], 1, 10000) != 1 ||
+        read(readers[i].fd, &record[i], sizeof(record[i])) != sizeof(record[i])) return 1;
+  }
+  close(readers[1].fd);
+  if (!record[0].id || record[0].kind != MENIOS_POINTER_MOTION ||
+      record[0].event.x != 3 || record[0].event.y != -2 ||
+      memcmp(record, record + 1, sizeof(record[0]))) return 1;
+  puts("pointer buttons ready");
+  fflush(stdout);
+  int button = 0, wheel = 0;
+  while (!button || !wheel) {
+    if (poll(readers, 1, 10000) != 1 ||
+        read(readers[0].fd, &record[1], sizeof(record[1])) != sizeof(record[1]) ||
+        record[1].id != record[0].id) return 1;
+    button |= record[1].event.buttons & 1;
+    wheel += record[1].event.wheel;
+  }
+  close(readers[0].fd);
+  return wheel != 1;
 }
 
 static void caught(int signo) { (void)signo; }
@@ -294,6 +328,7 @@ int main(int argc, char** argv) {
   if(!strcmp(argv[1], "absent") && argc == 3) { return getenv(argv[2]) != NULL; }
   if(!strcmp(argv[1], "kill-utility")) { return kill_utility(); }
   if(!strcmp(argv[1], "hardware") && argc == 3) { return check_hardware(argv[2]); }
+  if(!strcmp(argv[1], "pointer-readers")) { return pointer_readers(); }
   if(!strcmp(argv[1], "devices")) { return devices(); }
   if(!strcmp(argv[1], "moe-signals")) { return moe_signals(); }
   if(!strcmp(argv[1], "exec-signals")) { return exec_signals(0); }

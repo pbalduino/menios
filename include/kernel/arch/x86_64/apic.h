@@ -45,6 +45,7 @@ uint64_t lapic_clock_hz(void);
 #define PIT_INPUT_HZ 1193182u
 bool pit_use_as_clock(void);
 uint64_t pit_elapsed_ns(void);
+uint32_t apic_resolve_isa_irq(uint8_t source, uint16_t* flags);
 bool apic_route_isa_timer(uint8_t vector);
 void lapic_timer_deadline_us(uint64_t delay_us);
 void lapic_timer_rearm(void);

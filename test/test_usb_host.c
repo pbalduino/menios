@@ -105,20 +105,42 @@ static void numbered_reports(void) {
   TEST_ASSERT_FALSE(hid_layout_parse(&layout, (u8[]){0xb4}, 1));
 }
 static void absolute_reports(void) {
-  static const u8 descriptor[] = {0x05, 1, 0x09, 0x30, 0x09, 0x31, 0x75, 16, 0x95, 2, 0x81, 2};
+  static const u8 descriptor[] = {0x05, 1, 0x09, 0x30, 0x09, 0x31, 0x15, 0, 0x26, 0xff, 0x7f, 0x75, 16, 0x95, 2, 0x81, 2};
   hid_layout_t layout;
   hid_sample_t sample;
   TEST_ASSERT_TRUE(hid_layout_parse(&layout, descriptor, sizeof(descriptor)));
   TEST_ASSERT_TRUE(hid_layout_read(&layout, (u8[]){0xff, 0x7f, 0x12, 0x34}, 4, &sample));
+  TEST_ASSERT_EQUAL_INT(32767, layout.max_x);
+  TEST_ASSERT_EQUAL_INT(32767, layout.max_y);
   TEST_ASSERT_TRUE(sample.absolute_x && sample.absolute_y);
   TEST_ASSERT_EQUAL_INT(32767, sample.x);
   TEST_ASSERT_EQUAL_INT(0x3412, sample.y);
 }
+static void extended_mouse_report(void) {
+  /* Three vendor feature bits, a two-bit wheel resolution selector and padding.
+   * Input has button 8 and a signed 16-bit wheel (counts beyond boot format). */
+  const u8 desc[] = {0x85, 6, 0x75, 64, 0x95, 1, 0xb1, 1,
+      0x05, 1, 0x85, 7, 0x75, 3, 0x95, 1, 0xb1, 1,
+      0x09, 0x48, 0x15, 0, 0x25, 3, 0x75, 2, 0xb1, 2, 0x75, 3, 0xb1, 1,
+      0x05, 9, 0x19, 1, 0x29, 8, 0x75, 1, 0x95, 8, 0x81, 2,
+      0x05, 1, 0x09, 0x38, 0x16, 0, 0x80, 0x75, 16, 0x95, 1, 0x81, 6};
+  hid_layout_t layout;
+  TEST_ASSERT_TRUE(hid_layout_parse(&layout, desc, sizeof(desc)));
+  u8 feature[] = {7, 0xa5};
+  TEST_ASSERT_TRUE(hid_max_resolution(&layout, &layout.features[1], feature, sizeof(feature)));
+  TEST_ASSERT_EQUAL_UINT(0xbd, feature[1]);
+  hid_sample_t sample;
+  TEST_ASSERT_TRUE(hid_layout_read(&layout, (u8[]){7, 128, 0xfe, 0xfe}, 4, &sample));
+  TEST_ASSERT_EQUAL_UINT(128, sample.buttons);
+  TEST_ASSERT_EQUAL_INT(-258, sample.wheel);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(request_lifecycle);
   RUN_TEST(segmented_transfer);
   RUN_TEST(numbered_reports);
   RUN_TEST(absolute_reports);
+  RUN_TEST(extended_mouse_report);
   return UNITY_END();
 }

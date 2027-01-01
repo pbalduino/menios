@@ -359,18 +359,22 @@ bool apic_configure_irq_on(uint32_t gsi, uint8_t vector, bool level_triggered,
   return true;
 }
 
-bool apic_route_isa_timer(uint8_t vector) {
-  uint32_t gsi = 0;
-  uint16_t flags = 0;
+uint32_t apic_resolve_isa_irq(uint8_t source, uint16_t* flags) {
+  *flags = 0;
   for(size_t i = 0; i < overridecount; ++i) {
     struct acpi_madt_interrupt_source_override* iso =
         getentry(ACPI_MADT_ENTRY_TYPE_INTERRUPT_SOURCE_OVERRIDE, i);
-    if(iso && iso->bus == 0 && iso->source == 0) {
-      gsi = iso->gsi;
-      flags = iso->flags;
-      break;
+    if(iso && iso->bus == 0 && iso->source == source) {
+      *flags = iso->flags;
+      return iso->gsi;
     }
   }
+  return source;
+}
+
+bool apic_route_isa_timer(uint8_t vector) {
+  uint16_t flags;
+  uint32_t gsi = apic_resolve_isa_irq(0, &flags);
   return apic_configure_irq(gsi,vector,(flags & 12) == 12,(flags & 3) == 3);
 }
 

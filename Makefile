@@ -122,7 +122,7 @@ KERNEL_SRC = $(USB_SOURCES) src/libc/qsort.c src/kernel/fs/ext2/ext2.c $(EXT2_SO
 	src/kernel/drivers/bus/pciroot/pci.c \
 	src/kernel/drivers/bus/pciroot/pciroot.c \
 	src/kernel/drivers/core/driver.c \
-	src/kernel/drivers/input/ps2kb/ps2kb.c src/kernel/drivers/input/ps2kb/keytext.c \
+	src/kernel/drivers/input/pointer.c src/kernel/drivers/input/ps2mouse.c src/kernel/drivers/input/ps2kb/ps2kb.c src/kernel/drivers/input/ps2kb/keytext.c \
 	src/kernel/drivers/net/e1000.c \
 	src/kernel/drivers/net/netdev.c \
 	src/kernel/drivers/net/selftest.c \
@@ -266,7 +266,7 @@ NET_CHECK_ELF = $(OBJDIR)/usermode/net_check.elf
 NETCTL_ELF = $(OBJDIR)/usermode/netctl.elf
 NET_STACK_CHECK_ELF = $(OBJDIR)/usermode/net_stack_check.elf
 
-SIMPLE_UTILS = unicode-demo mount umount ln readlink lsh less grep xargs motd gzip tar uptime crond crontab date tzselect tcc tlsclock
+SIMPLE_UTILS = mouse unicode-demo mount umount ln readlink lsh less grep xargs motd gzip tar uptime crond crontab date tzselect tcc tlsclock
 SIMPLE_UTIL_ELFS = $(addprefix $(OBJDIR)/usermode/,$(addsuffix .elf,$(SIMPLE_UTILS)))
 USER_PROGRAM_ELFS = $(SIMPLE_UTIL_ELFS) $(MOE_ELF) $(NETCTL_ELF) $(NET_STACK_CHECK_ELF) $(NET_CHECK_ELF) $(SHELL_CHECK_ELF) $(MOSH_ELF) $(ECHO_ELF) $(CAT_ELF) $(ENV_ELF) $(TRUE_ELF) $(FALSE_ELF) $(LS_ELF) $(KILL_ELF) $(PS_ELF) $(STAT_ELF) $(REALPATH_ELF) $(MALLOC_STRESS_ELF) $(MEM_ELF) $(ALARM_DEMO_ELF) $(TOUCH_ELF) $(MKNOD_ELF) $(SHUTDOWN_ELF)
 USERLAND_BINS = jq curl $(SIMPLE_UTILS) moe netctl net_stack_check net_check shell_check mosh echo cat env true false ls kill ps stat realpath malloc_stress mem alarm_demo touch mknod shutdown

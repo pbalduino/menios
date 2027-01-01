@@ -1,5 +1,6 @@
 #include <kernel/console.h>
 #include <kernel/driver.h>
+#include <kernel/drivers/input/pointer.h>
 #include <kernel/drivers/input/ps2kb.h>
 #include <kernel/drivers/bus/pciroot.h>
 #include <kernel/heap.h>
@@ -13,6 +14,7 @@ void driver_registry_init() {
   serial_line("Initing driver lookup table");
   driver_list = NULL;
 
+  pointer_initialize();
   ps2kb_register_driver();
   pciroot_register_driver();
 }

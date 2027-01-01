@@ -5,6 +5,7 @@ typedef struct {
   uint32_t page, width, count;
   uint8_t id;
   bool negative;
+  int32_t minimum, maximum;
 } globals_t;
 typedef struct {
   uint32_t usages[32], first, last;
@@ -62,6 +63,10 @@ static bool fields(hid_layout_t* l, const globals_t* g, const locals_t* u, unsig
                                           .negative = g->negative,
                                           .relative = (flags & 4) != 0,
                                           .output = output};
+    if (pointer && axis && !(flags & 4)) {
+      if (usage == 0x30) { l->min_x = g->minimum; l->max_x = g->maximum; }
+      if (usage == 0x31) { l->min_y = g->minimum; l->max_y = g->maximum; }
+    }
     l->keyboard |= keyboard;
     l->pointer |= pointer;
     if (array)
@@ -69,6 +74,55 @@ static bool fields(hid_layout_t* l, const globals_t* g, const locals_t* u, unsig
   }
   return true;
 }
+/* Track feature offsets independently of the input and LED reports. */
+static void feature_fields(hid_layout_t* l, const globals_t* g, const locals_t* u, unsigned flags) {
+  /* Unrelated vendor features may be wider or use other IDs than the input
+   * reports. An unsupported feature must not disable pointer input. */
+  unsigned i = 0;
+  while (i < l->feature_count && l->features[i].id != g->id) ++i;
+  if (i == l->feature_count) {
+    if (i == sizeof(l->features) / sizeof(l->features[0])) return;
+    ++l->feature_count;
+    l->features[i].id = g->id;
+  }
+  hid_feature_t* r = &l->features[i];
+  if (r->oversized || (uint64_t)g->width * g->count > 8192u - r->bits) {
+    r->oversized = true;
+    r->has_multiplier = false;
+    return;
+  }
+  unsigned start = r->bits;
+  r->bits += g->width * g->count;
+  if ((flags & 7) != 2 || !g->width || g->width > 32 || g->minimum < 0 || g->maximum <= g->minimum ||
+      (g->width < 32 && (uint32_t)g->maximum >= (1u << g->width)))
+    return;
+  for (unsigned i = 0; i < g->count; ++i) {
+    if (usage_at(u, i) != 0x10048 || l->multiplier_count == 8) continue;
+    unsigned m = l->multiplier_count++;
+    l->multipliers[m].bit = start + i * g->width;
+    l->multipliers[m].width = g->width;
+    l->multipliers[m].id = g->id;
+    l->multipliers[m].maximum = g->maximum;
+    r->has_multiplier = true;
+  }
+}
+
+bool hid_max_resolution(const hid_layout_t* l, const hid_feature_t* r, uint8_t* p, size_t n) {
+  if (!r->has_multiplier || n != (size_t)((r->bits + 7) / 8) + l->numbered)
+    return false;
+  if (l->numbered && *p++ != r->id) return false;
+  for (unsigned i = 0; i < l->multiplier_count; ++i) {
+    if (l->multipliers[i].id != r->id) continue;
+    for (unsigned j = 0; j < l->multipliers[i].width; ++j) {
+      unsigned bit = l->multipliers[i].bit + j;
+      uint8_t mask = 1u << (bit % 8);
+      if (l->multipliers[i].maximum & (1u << j)) p[bit / 8] |= mask;
+      else p[bit / 8] &= ~mask;
+    }
+  }
+  return true;
+}
+
 bool hid_layout_parse(hid_layout_t* l, const uint8_t* d, size_t len) {
   memset(l, 0, sizeof(*l));
   globals_t g = {0}, stack[4];
@@ -91,12 +145,19 @@ bool hid_layout_parse(hid_layout_t* l, const uint8_t* d, size_t len) {
     for (unsigned j = 0; j < n; ++j)
       v |= (uint32_t)d[i++] << (8 * j);
     uint32_t usage = n == 4 ? v : (g.page << 16) | v;
+    int32_t signed_value = v;
+    if (n && n < 4 && (v & (1u << (8 * n - 1))))
+      signed_value = (int32_t)(v | (~0u << (8 * n)));
     switch (tag & 0xfc) {
     case 0x04:
       g.page = v;
       break;
     case 0x14:
-      g.negative = n && (v & (1u << (8 * n - 1)));
+      g.minimum = signed_value;
+      g.negative = signed_value < 0;
+      break;
+    case 0x24:
+      g.maximum = g.negative ? signed_value : (int32_t)v;
       break;
     case 0x74:
       g.width = v;
@@ -132,13 +193,16 @@ bool hid_layout_parse(hid_layout_t* l, const uint8_t* d, size_t len) {
     case 0x28:
       u.last = usage;
       break;
+    case 0xb0:
+      feature_fields(l, &g, &u, v);
+      u = (locals_t){0};
+      break;
     case 0x80:
     case 0x90:
       if (!fields(l, &g, &u, v, (tag & 0xfc) == 0x90))
         return false;
       /* fall through */
     case 0xa0:
-    case 0xb0:
     case 0xc0:
       u = (locals_t){0};
       break;

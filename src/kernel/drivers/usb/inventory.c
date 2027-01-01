@@ -1,7 +1,7 @@
 #include <kernel/hw.h>
 #include <kernel/console.h>
 #include <string.h>
-#include <usb/usb.h>
+#include "inventory.h"
 
 static int string_descriptor(usbdev_t* dev, unsigned index, unsigned language, u8 data[255]) {
   dev_req_t request = {.bmRequestType = 0x80,
@@ -38,13 +38,23 @@ static void read_name(usbdev_t* dev, unsigned index, unsigned lang, char out[100
   }
   out[used] = 0;
 }
+static unsigned device_language(usbdev_t* dev) {
+  u8 languages[255];
+  return string_descriptor(dev, 0, 0, languages) >= 4 ? word(languages + 2) : 0;
+}
+
+void usb_product_name(usbdev_t* dev, char out[100]) {
+  read_name(dev, dev->descriptor->iProduct, device_language(dev), out);
+  if (!out[0])
+    vprintk(out, "%04x:%04x", dev->descriptor->idVendor, dev->descriptor->idProduct);
+}
+
 static void usb_address(usbdev_t* dev, char out[32]) {
   vprintk(out, "%u-%d.%u", dev->controller->bus_number, dev->address, dev->interface->bInterfaceNumber);
 }
 void usb_device_publish(usbdev_t* dev) {
   char address[32], product[100], manufacturer[100], serial[100];
-  u8 languages[255];
-  unsigned lang = string_descriptor(dev, 0, 0, languages) >= 4 ? word(languages + 2) : 0;
+  unsigned lang = device_language(dev);
   read_name(dev, dev->descriptor->iProduct, lang, product);
   read_name(dev, dev->descriptor->iManufacturer, lang, manufacturer);
   read_name(dev, dev->descriptor->iSerialNumber, lang, serial);

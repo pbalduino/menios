@@ -3,8 +3,8 @@
 #include <usb/urb.h>
 #include "report.h"
 
-void usb_mouse_register(void);
-void usb_pointer_event(int x, int y, int wheel, int pan, unsigned buttons, unsigned flags);
+#include <kernel/drivers/input/pointer.h>
+#include "inventory.h"
 
 typedef struct {
   endpoint_t* ep;
@@ -16,6 +16,7 @@ typedef struct {
   uint64_t repeat_at;
   unsigned buttons;
   bool mouse;
+  pointer_source_t* source;
 } hid_t;
 
 /* USB keyboard page usages to Set 1. Bit 7 denotes the E0 prefix. */
@@ -35,12 +36,26 @@ static void key(hid_t* h, unsigned usage, bool pressed) {
     keyboard_set1(&h->keyboard, code & 127, code >> 7, pressed);
 }
 static int hid_request(usbdev_t* dev, u8 request, u16 value, u8* data, u16 size) {
-  dev_req_t setup = {.bmRequestType = 0x21,
+  bool get = request == 1; /* HID GET_REPORT */
+  dev_req_t setup = {.bmRequestType = get ? 0xa1 : 0x21,
                      .bRequest = request,
                      .wValue = value,
                      .wIndex = dev->interface->bInterfaceNumber,
                      .wLength = size};
-  return dev->controller->control(dev, OUT, sizeof(setup), &setup, size, data);
+  return dev->controller->control(dev, get ? IN : OUT, sizeof(setup), &setup, size, data);
+}
+static void set_wheel_resolution(hid_t* h) {
+  for (unsigned i = 0; i < h->layout->feature_count; ++i) {
+    hid_feature_t* r = &h->layout->features[i];
+    if (!r->has_multiplier) continue;
+    size_t len = (r->bits + 7) / 8 + h->layout->numbered;
+    u8 data[1025];
+    u16 feature = 0x300 | r->id;
+    /* Preserve vendor and unrelated fields sharing this report. */
+    if (hid_request(h->ep->dev, 1, feature, data, len) == (int)len &&
+        hid_max_resolution(h->layout, r, data, len))
+      hid_request(h->ep->dev, 9, feature, data, len);
+  }
 }
 static void set_leds(hid_t* h) {
   if (!h->layout) {
@@ -116,13 +131,13 @@ static void hid_input(usb_urb_t* urb, int actual) {
         update_keys(h, sample.keys);
       if (sample.pointer) {
         h->buttons = sample.buttons;
-        usb_pointer_event(sample.x, sample.y, sample.wheel, sample.pan, sample.buttons,
+        pointer_motion(h->source, sample.x, sample.y, sample.wheel, sample.pan, sample.buttons,
                           (sample.absolute_x ? MENIOS_POINTER_ABSOLUTE_X : 0) |
                               (sample.absolute_y ? MENIOS_POINTER_ABSOLUTE_Y : 0));
       }
     } else if (h->mouse && n >= 3) {
       h->buttons = p[0] & 7;
-      usb_pointer_event((int8_t)p[1], (int8_t)p[2], 0, 0, h->buttons, 0);
+      pointer_motion(h->source, (int8_t)p[1], (int8_t)p[2], 0, 0, h->buttons, 0);
     } else if (!h->mouse && n >= 8)
       boot_keyboard(h, p);
   }
@@ -141,7 +156,8 @@ static void hid_destroy(usbdev_t* dev) {
   hid_t* h = dev->data;
   update_keys(h, (u8[32]){0});
   if (h->buttons)
-    usb_pointer_event(0, 0, 0, 0, 0, 0);
+    pointer_motion(h->source, 0, 0, 0, 0, 0, 0);
+  pointer_detach(h->source);
   free(h->layout);
   free(h);
 }
@@ -177,7 +193,7 @@ void usb_hid_init(usbdev_t* dev) {
   bool boot = dev->interface->bInterfaceSubClass == 1 && (protocol == 1 || protocol == 2);
   for (int i = 1; i < dev->num_endp; ++i) {
     endpoint_t* ep = &dev->endpoints[i];
-    if (ep->type != INTERRUPT || ep->direction != IN)
+    if (ep->type != INTERRUPT || ep->direction != IN || ep->maxpacketsize > sizeof(((hid_t*)0)->packet))
       continue;
     hid_t* h = calloc(1, sizeof(*h));
     if (!h)
@@ -201,13 +217,24 @@ void usb_hid_init(usbdev_t* dev) {
     }
     h->urb = (usb_urb_t){
         .ep = ep, .data = h->packet, .size = ep->maxpacketsize, .complete = hid_input, .context = h};
-    if (usb_urb_submit(&h->urb)) {
+    if (h->mouse) {
+      menios_pointer_device_t info = {.transport = MENIOS_POINTER_USB};
+      usb_product_name(dev, info.name);
+      if (h->layout) {
+        set_wheel_resolution(h);
+        info.min_x = h->layout->min_x;
+        info.max_x = h->layout->max_x;
+        info.min_y = h->layout->min_y;
+        info.max_y = h->layout->max_y;
+      }
+      h->source = pointer_attach(&info);
+    }
+    if ((h->mouse && !h->source) || usb_urb_submit(&h->urb)) {
+      pointer_detach(h->source);
       free(h->layout);
       free(h);
       return;
     }
-    if (h->mouse)
-      usb_mouse_register();
     dev->data = h;
     dev->poll = hid_poll;
     dev->destroy = hid_destroy;

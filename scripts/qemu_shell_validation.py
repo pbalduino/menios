@@ -12,12 +12,96 @@ import tempfile
 import time
 
 
+def exercise_mouse(mode, qmp, hmp, log, wait_for, line, key):
+    cursor = r"\x1b\[(\d+);(\d+)H\+"
+    identity = r"(USB|PS/2) #(\d+)  ([^\n\x1b]+?)  \[q quit\]"
+
+    def absent():
+        before = len(log())
+        line("echo screen-marker")
+        wait_for(lambda t: re.search(r"^screen-marker.*$", t[before:], re.M), "console marker")
+        start = len(log())
+        line("mouse")
+        text = wait_for(lambda t: "Process mouse exited with status 256" in t[start:], "diagnostic exit")
+        assert "mouse: no mouse detected" in text[start:]
+        assert "\x1b[2J" not in text[start:], "cleared the console without a mouse"
+
+    def launch():
+        start = len(log())
+        line("mouse")
+        text = wait_for(lambda t: re.search(cursor, t[start:]), "initial cursor")[start:]
+        return start, tuple(map(int, re.search(cursor, text).groups()))
+
+    def move():
+        qmp("input-send-event", {"events": [{"type": "rel", "data": {"axis": axis, "value": value}}
+                                           for axis, value in (("x", 3), ("y", -2))]})
+
+    def exercise(index, transport, last):
+        hmp(f"mouse_set {index}")
+        before = len(log())
+        move()
+        text = wait_for(lambda t: re.search(cursor, t[before:]), "cursor movement")
+        point = tuple(map(int, re.findall(cursor, text[before:])[-1]))
+        assert point == (last[0] - 2, last[1] + 3), (transport, point, last)
+        kind, source, name = re.findall(identity, text[start:])[-1]
+        assert kind == transport and name, (kind, transport, name)
+        return point, source
+
+    if mode == "none":
+        absent()
+    else:
+        start, point = launch()
+        devices = qmp("query-mice")
+        if mode in ("usb", "both"):
+            index = next(m["index"] for m in devices if "ps/2" not in m["name"].lower())
+            point, original = exercise(index, "USB", point)
+        if mode in ("ps2", "both"):
+            index = next(m["index"] for m in devices if "ps/2" in m["name"].lower())
+            point, _ = exercise(index, "PS/2", point)
+        if mode == "usb":
+            before = len(log())
+            qmp("device_add", {"driver": "usb-mouse", "bus": "hc.0", "id": "second"})
+            wait_for(lambda t: "mouse ready" in t[before:], "second USB mouse")
+            known = {m["index"] for m in devices}
+            second = next(m["index"] for m in qmp("query-mice") if m["index"] not in known)
+            point, new_id = exercise(second, "USB", point)
+            assert new_id != original
+            before = len(log())
+            qmp("device_del", {"id": "second"})
+            wait_for(lambda t: f"USB #{original} " in t[before:], "return to remaining mouse")
+            qmp("device_del", {"id": "usbmouse"})
+            wait_for(lambda t: "Process mouse exited with status 256" in t[before:], "last disconnect")
+            absent()
+            before = len(log())
+            qmp("device_add", {"driver": "usb-mouse", "bus": "hc.0", "id": "replacement"})
+            wait_for(lambda t: "mouse ready" in t[before:], "USB HID reattach")
+            start, _ = launch()
+            assert re.search(identity, log()[start:])[2] not in (original, new_id)
+        before = len(log())
+        key("q")
+        wait_for(lambda t: "Process mouse exited with status 0" in t[before:], "keyboard exit")
+        before = len(log())
+        line("shell_check pointer-readers")
+        wait_for(lambda t: "pointer readers ready" in t[before:], "two independent subscribers")
+        move()
+        wait_for(lambda t: "pointer buttons ready" in t[before:], "button and wheel reader")
+        qmp("input-send-event", {"events": [{"type": "btn", "data": {"down": True, "button": btn}}
+                                            for btn in ("left", "wheel-up")]})
+        qmp("input-send-event", {"events": [{"type": "btn", "data": {"down": False, "button": btn}}
+                                            for btn in ("left", "wheel-up")]})
+        wait_for(lambda t: "Process shell_check exited with status 0" in t[before:], "independent delivery")
+    line("echo mouse-done > /dev/ttyS0")
+    wait_for(lambda t: "\nmouse-done\n" in t, "usable shell")
+    print(f"PASS mouse {mode}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", type=Path, default=Path("menios.hdd"))
     parser.add_argument("--cpus", type=int, choices=(1, 2), default=2)
     parser.add_argument("--timeout", type=float, default=600)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--mouse", choices=("none", "ps2", "usb", "both"), help="verify the interactive mouse command")
     mode.add_argument("--usb", choices=("xhci","ehci"), help="verify USB storage, hotplug and input")
     mode.add_argument("--unicode-only", action="store_true", help="exercise the international PS/2 layout through Mosh")
     mode.add_argument("--interactive-only", action="store_true", help="skip the guest script suite")
@@ -42,6 +126,14 @@ def main():
                    "-drive", f"file={args.image.resolve()},format=raw,if=none,id=hd0",
                    "-serial", f"file:{serial}", "-qmp", f"unix:{qmp_path},server=on,wait=off",
                    "-rtc", "base=utc,clock=host"]
+        if args.mouse:
+            if args.mouse in ("none", "usb"):
+                command[command.index("q35,hpet=on")] += ",i8042=off"
+                command.extend(["-device", "qemu-xhci,id=hc", "-device", "usb-kbd,bus=hc.0"])
+            elif args.mouse == "both":
+                command.extend(["-device", "qemu-xhci,id=hc"])
+            if args.mouse in ("usb", "both"):
+                command.extend(["-device", "usb-mouse,bus=hc.0,id=usbmouse"])
         if args.usb:
             hc = "qemu-xhci" if args.usb == "xhci" else "usb-ehci"
             command.extend(["-device", hc + ",id=usb"])
@@ -121,6 +213,9 @@ def main():
                 qmp("qmp_capabilities")
                 wait_for(lambda t: "[mosh] entering main loop" in t or "[mosh] main entry" in t, "shell boot")
                 time.sleep(2)
+                if args.mouse:
+                    exercise_mouse(args.mouse, qmp, hmp, log, wait_for, line, key)
+                    return
                 if args.usb:
                     # Named block nodes outlive device_del. A fresh attachment must
                     # see the on-disk contents through a new kernel device identity.
@@ -172,6 +267,9 @@ def main():
                     line("cat /home/home/usb-check > /dev/ttyS0")
                     wait_for(lambda t: "\nusb-persist\n" in t[start:], "persisted USB file after reconnect")
                     if args.usb == "xhci":
+                        usb_index = next(m["index"] for m in qmp("query-mice")
+                                         if "ps/2" not in m["name"].lower())
+                        hmp(f"mouse_set {usb_index}")
                         start = len(serial.read_bytes())
                         qmp("input-send-event", {"events":[{"type":"rel","data":{"axis":"x","value":5}},
                                                           {"type":"rel","data":{"axis":"y","value":-3}}]})
