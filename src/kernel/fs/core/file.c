@@ -461,7 +461,17 @@ int64_t file_read(file_t* file, void* buffer, size_t length) {
     set_errno(EINVAL);
     return -EINVAL;
   }
-  if(length == 0 && !(file->ops && file->ops->packet_empty)) {
+  // Descriptor access is checked first, as on Linux, so even a zero-length
+  // read of a write-only descriptor returns EBADF.
+  if((file->mode & FILE_MODE_READ) == 0 || file->ops == NULL || file->ops->read == NULL) {
+    serial_printf("file_read: denied file=%p mode=0x%x ops=%p\n",
+                  (void*)file,
+                  file ? file->mode : 0u,
+                  file ? (void*)file->ops : NULL);
+    set_errno(EBADF);
+    return -EBADF;
+  }
+  if(length == 0 && !file->ops->packet_empty) {
     if(current) {
       current->err_no = 0;
     }
@@ -471,18 +481,12 @@ int64_t file_read(file_t* file, void* buffer, size_t length) {
     set_errno(EFAULT);
     return -EFAULT;
   }
-  if((file->mode & FILE_MODE_READ) == 0 || file->ops == NULL || file->ops->read == NULL) {
-    serial_printf("file_read: denied file=%p mode=0x%x ops=%p\n",
-                  (void*)file,
-                  file ? file->mode : 0u,
-                  file ? (void*)file->ops : NULL);
-    set_errno(EBADF);
-    return -EBADF;
-  }
   bool user = current && current->user_mode;
   int64_t result;
   if(file->ops->packet_max || file->ops->stream_max) {
     result = file_bounded_io(file, buffer, length, false, user);
+  } else if(user && file->ops->read_user) {
+    result = user_io_span_fits(buffer, length) ? file->ops->read_user(file, buffer, length) : -EFAULT;
   } else if(user) {
     result = file_user_read(file, buffer, length);
   } else {
@@ -497,18 +501,24 @@ int64_t file_read(file_t* file, void* buffer, size_t length) {
 }
 
 static int64_t file_write_common(file_t* file, const void* buffer, size_t length, bool user) {
-  if(file && file->ops && file->ops->packet_max && length == 0 && !file->ops->packet_empty) { return 0; }
-  if(file && buffer == NULL && length && (user || (file->ops && file->ops->packet_max))) {
-    set_errno(EFAULT);
-    return -EFAULT;
-  }
-  if(file == NULL || (buffer == NULL && !(length == 0 && file->ops && file->ops->packet_empty))) {
+  if(file == NULL) {
     set_errno(EINVAL);
     return -EINVAL;
   }
+  // As in file_read, descriptor access comes first. A zero-length transfer
+  // then inspects no buffer; only empty datagrams carry a message without one.
   if((file->mode & FILE_MODE_WRITE) == 0 || file->ops == NULL || file->ops->write == NULL) {
     set_errno(EBADF);
     return -EBADF;
+  }
+  if(length == 0 && !file->ops->packet_empty) {
+    if(current) { current->err_no = 0; }
+    return 0;
+  }
+  if(buffer == NULL && length) {
+    int error = user || file->ops->packet_max ? EFAULT : EINVAL;
+    set_errno(error);
+    return -error;
   }
   int64_t result;
   if(file->ops->packet_max || file->ops->stream_max) {

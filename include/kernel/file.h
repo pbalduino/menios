@@ -35,6 +35,9 @@ typedef struct file_ops_t {
   size_t stream_max; // Nonzero: one bounded partial stream operation, never wait to fill a large read.
   size_t packet_max; // Nonzero: one read/write is one packet, never chunked.
   int64_t (*read)(file_t* file, void* buffer, size_t length);
+  // Optional user-destination read. It must copy before consuming, so a fault
+  // leaves the data queued. Without it, reads bounce through a kernel buffer.
+  int64_t (*read_user)(file_t* file, void* user_buffer, size_t length);
   // Kernel-buffer positional read; never changes the shared descriptor offset.
   int64_t (*read_at)(file_t* file, void* buffer, size_t length, size_t offset);
   int64_t (*write)(file_t* file, const void* buffer, size_t length);

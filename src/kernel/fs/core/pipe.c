@@ -76,19 +76,33 @@ static void pipe_shared_write(pipe_shared_t* shared, const uint8_t* data, size_t
   if(was_empty && length) { poll_file_notify(shared->read_file, POLLIN); }
 }
 
-static size_t pipe_shared_read(pipe_shared_t* shared, uint8_t* buffer, size_t length) {
+static void pipe_shared_consume(pipe_shared_t* shared, size_t length) {
   bool was_full = shared->count == PIPE_BUFFER_SIZE;
-  size_t consumed = 0;
-  while(consumed < length && shared->count > 0) {
-    buffer[consumed++] = shared->buffer[shared->head];
-    shared->head = (shared->head + 1) % PIPE_BUFFER_SIZE;
-    shared->count--;
-  }
-  if(was_full && consumed) { poll_file_notify(shared->write_file, POLLOUT); }
-  return consumed;
+  shared->head = (shared->head + length) % PIPE_BUFFER_SIZE;
+  shared->count -= length;
+  if(was_full && length) { poll_file_notify(shared->write_file, POLLOUT); }
 }
 
-static int64_t pipe_read_impl(file_t* file, void* buffer, size_t length) {
+// Copies up to length queued bytes in order without consuming them. A user
+// destination may stop short at a fault; the return value counts the bytes
+// that reached it.
+static size_t pipe_shared_copy(pipe_shared_t* shared, uint8_t* out, size_t length, bool user) {
+  size_t copied = 0;
+  while(copied < length) {
+    size_t at = (shared->head + copied) % PIPE_BUFFER_SIZE;
+    size_t piece = PIPE_BUFFER_SIZE - at;
+    if(piece > length - copied) { piece = length - copied; }
+    if(!user) {
+      memcpy(out + copied, shared->buffer + at, piece);
+    } else if(!proc_user_copy_out(current, (virt_addr_t)(uintptr_t)(out + copied), shared->buffer + at, piece)) {
+      break;
+    }
+    copied += piece;
+  }
+  return copied;
+}
+
+static int64_t pipe_read_common(file_t* file, void* buffer, size_t length, bool user) {
   if(length == 0) {
     return 0;
   }
@@ -99,42 +113,44 @@ static int64_t pipe_read_impl(file_t* file, void* buffer, size_t length) {
   }
 
   pipe_shared_t* shared = endpoint->shared;
-  uint8_t* out = (uint8_t*)buffer;
-  size_t total = 0;
-
   kmutex_lock(&shared->lock);
-  for(;;) {
-    while(shared->count == 0) {
-      if(proc_signal_has_unblocked(current)) { kmutex_unlock(&shared->lock); return -EINTR; }
-      if(shared->writers == 0) {
-        kmutex_unlock(&shared->lock);
-        return (int64_t)total;
-      }
-      if(__atomic_load_n(&endpoint->status_flags, __ATOMIC_ACQUIRE) & O_NONBLOCK) {
-        kmutex_unlock(&shared->lock);
-        return -EAGAIN;
-      }
-      serial_printf("pipe_read: waiting (writers=%u)\n", shared->writers);
-      kcondvar_wait(&shared->readable, &shared->lock);
+  while(shared->count == 0) {
+    if(proc_signal_has_unblocked(current)) { kmutex_unlock(&shared->lock); return -EINTR; }
+    if(shared->writers == 0) {
+      kmutex_unlock(&shared->lock);
+      return 0;
     }
-
-    size_t available = shared->count;
-    size_t remaining = length - total;
-    size_t chunk = available < remaining ? available : remaining;
-    chunk = pipe_shared_read(shared, out + total, chunk);
-    total += chunk;
-    if(chunk > 0) {
-      shared->atime = pipe_now();
+    if(__atomic_load_n(&endpoint->status_flags, __ATOMIC_ACQUIRE) & O_NONBLOCK) {
+      kmutex_unlock(&shared->lock);
+      return -EAGAIN;
     }
-    kcondvar_signal(&shared->writable);
-
-    if(total > 0) {
-      break;
-    }
+    kcondvar_wait(&shared->readable, &shared->lock);
   }
+
+  // The destination is checked only now, after any wait, and bytes leave the
+  // queue only once they are in it. A destination revoked during the wait
+  // returns EFAULT with the data still queued, in order, for the next read.
+  size_t chunk = shared->count < length ? shared->count : length;
+  size_t copied = pipe_shared_copy(shared, (uint8_t*)buffer, chunk, user);
+  if(copied) {
+    pipe_shared_consume(shared, copied);
+    shared->atime = pipe_now();
+    kcondvar_signal(&shared->writable);
+  }
+  // A write wakes one reader. Pass that wakeup on if a short read or a
+  // failed copy left data for another reader already asleep on this pipe.
+  if(shared->count) { kcondvar_signal(&shared->readable); }
   kmutex_unlock(&shared->lock);
 
-  return (int64_t)total;
+  return copied ? (int64_t)copied : -EFAULT;
+}
+
+static int64_t pipe_read_impl(file_t* file, void* buffer, size_t length) {
+  return pipe_read_common(file, buffer, length, false);
+}
+
+static int64_t pipe_read_user(file_t* file, void* buffer, size_t length) {
+  return pipe_read_common(file, buffer, length, true);
 }
 
 static int64_t pipe_write_impl(file_t* file, const void* buffer, size_t length) {
@@ -304,6 +320,7 @@ static short pipe_poll(file_t* file) {
 static const file_ops_t pipe_file_ops = {
   .poll = pipe_poll,
   .read = pipe_read_impl,
+  .read_user = pipe_read_user,
   .write = pipe_write_impl,
   .close = pipe_close_impl,
   .seek = NULL,

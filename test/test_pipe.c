@@ -14,8 +14,23 @@ static void reset_current(void) {
   memset(&kernel_process_info, 0, sizeof(kernel_process_info));
 }
 
-void setUp(void) {}
+/* A user range the simulated address space refuses; empty accepts all. */
+static uintptr_t denied_start, denied_end;
+
+bool proc_user_touch_range(proc_info_p proc, virt_addr_t addr, size_t length, bool write) {
+  (void)proc;
+  (void)write;
+  return !length || addr + length <= denied_start || addr >= denied_end;
+}
+
+void setUp(void) { denied_start = denied_end = 0; }
 void tearDown(void) {}
+
+static void enter_user(void) {
+  reset_current();
+  current = &kernel_process_info;
+  current->user_mode = true;
+}
 
 void test_pipe_roundtrip(void) {
   file_t* reader = NULL;
@@ -109,11 +124,73 @@ void test_pipe_nonblocking_flags_and_backpressure(void) {
   file_unref(reader);
 }
 
+void test_pipe_zero_length_checks_the_descriptor_end(void) {
+  file_t *reader, *writer;
+  TEST_ASSERT_EQUAL_INT(0, pipe_create(&reader, &writer));
+  TEST_ASSERT_EQUAL_INT(-EBADF, file_write(reader, NULL, 0));
+  TEST_ASSERT_EQUAL_INT(-EBADF, file_read(writer, NULL, 0));
+  TEST_ASSERT_EQUAL_INT(0, file_write(writer, NULL, 0));
+  TEST_ASSERT_EQUAL_INT(0, file_read(reader, NULL, 0));
+  file_unref(writer);
+  file_unref(reader);
+}
+
+// A destination that faults after the reader was woken leaves the bytes queued.
+void test_pipe_user_read_fault_consumes_nothing(void) {
+  file_t *reader, *writer;
+  TEST_ASSERT_EQUAL_INT(0, pipe_create(&reader, &writer));
+  TEST_ASSERT_EQUAL_INT(8, file_write(writer, "blockedx", 8));
+  enter_user();
+  char out[16] = {0};
+  denied_start = (uintptr_t)out + 4;
+  denied_end = (uintptr_t)out + sizeof(out);
+  TEST_ASSERT_EQUAL_INT(-EFAULT, file_read(reader, out, 8));
+  TEST_ASSERT_EACH_EQUAL_CHAR(0, out, sizeof(out));
+  denied_start = denied_end = 0;
+  TEST_ASSERT_EQUAL_INT(8, file_read(reader, out, sizeof(out)));
+  TEST_ASSERT_EQUAL_MEMORY("blockedx", out, 8);
+  reset_current();
+  file_unref(writer);
+  file_unref(reader);
+}
+
+// Only queued bytes are validated, and a wrapped ring is copied in two pieces:
+// a fault in the second returns the first and keeps the rest in order.
+void test_pipe_user_read_wrapped_ring(void) {
+  file_t *reader, *writer;
+  static char fill[4096];
+  TEST_ASSERT_EQUAL_INT(0, pipe_create(&reader, &writer));
+  TEST_ASSERT_EQUAL_INT(4090, file_write(writer, fill, 4090));
+  TEST_ASSERT_EQUAL_INT(4090, file_read(reader, fill, 4090));
+  TEST_ASSERT_EQUAL_INT(16, file_write(writer, "0123456789abcdef", 16));
+  enter_user();
+  char out[32] = {0};
+  denied_start = (uintptr_t)out + 8;
+  denied_end = (uintptr_t)out + sizeof(out);
+  TEST_ASSERT_EQUAL_INT(6, file_read(reader, out, 16));
+  TEST_ASSERT_EQUAL_MEMORY("012345", out, 6);
+  denied_start = denied_end = 0;
+  TEST_ASSERT_EQUAL_INT(10, file_read(reader, out, sizeof(out)));
+  TEST_ASSERT_EQUAL_MEMORY("6789abcdef", out, 10);
+  TEST_ASSERT_EQUAL_INT(1, file_write(writer, "q", 1));
+  // One queued byte fits before the denied range, so the read succeeds.
+  denied_start = (uintptr_t)out + 1;
+  denied_end = (uintptr_t)out + sizeof(out);
+  TEST_ASSERT_EQUAL_INT(1, file_read(reader, out, 16));
+  TEST_ASSERT_EQUAL_CHAR('q', out[0]);
+  reset_current();
+  file_unref(writer);
+  file_unref(reader);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_pipe_roundtrip);
   RUN_TEST(test_pipe_write_after_reader_closed_returns_epipe);
   RUN_TEST(test_pipe_syscall_roundtrip);
   RUN_TEST(test_pipe_nonblocking_flags_and_backpressure);
+  RUN_TEST(test_pipe_zero_length_checks_the_descriptor_end);
+  RUN_TEST(test_pipe_user_read_fault_consumes_nothing);
+  RUN_TEST(test_pipe_user_read_wrapped_ring);
   return UNITY_END();
 }
