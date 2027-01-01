@@ -89,15 +89,16 @@ timer tick so a permission change during a wait has deterministic ordering.
 | --- | --- | --- |
 | File I/O | `write` reads the caller's bytes. `read` writes to the destination. | `file-buffer-permissions` checks rejected buffers and the next read on the same descriptor. `copy-to-untouched-bss` covers lazy destination pages. |
 | File metadata | `stat` reads a pathname and writes a structure. | `stat-buffer-permissions` checks a structure spanning two pages, a read-only destination and success after write access is restored. |
+| Directories | `SYS_LISTDIR` reads a path and writes newline-delimited names. | `listdir-output` queries the byte count, checks `ENOSPC` for a short buffer, verifies the exact-fit boundary and checks the optional trailing NUL and the `null` entry in a cross-page listing of `/dev`. |
 | Execution | `execve` reads a path, pointer vectors and NUL-terminated strings. | `exec-user-page-boundaries` exercises page-end strings and vectors. Host exec tests check copy failures and argument cleanup. |
-| Descriptor readiness | `poll` reads descriptor interests and writes readiness. | `poll-buffer-permissions` spans two pages, checks readiness on each side of a pipe and calls `poll(NULL, 0, 0)`. The host test `test_poll_copy_out_after_wait` checks `EFAULT` at completion, waiter cleanup and a successful retry. |
+| Descriptor readiness | `poll` reads descriptor interests and writes readiness. | `poll-buffer-permissions` spans two pages, checks readiness on each side of a pipe and calls `poll(NULL, 0, 0)`. `poll-timeout-writeback` waits on an empty pipe, checks the deadline against the guest monotonic clock, and verifies that the same descriptor reports a subsequent write. The host test `test_poll_copy_out_after_wait` checks `EFAULT` at completion, waiter cleanup and a successful retry. |
 | Terminal and framebuffer | A query writes geometry or updates a request header and a nested array. | `tty-window-size` and `framebuffer-mode-queries` exercise the public ABI. The host ioctl test independently controls the write permission of each output. |
 | Time and signals | Clock queries write timespecs. Signal delivery writes a frame which sigreturn reads. | `extended-clocks`, `signal-handler-mask`, `sigsuspend-handler-mask` and `signal-fp-state` cover ordinary queries, masks and handler return. |
 | Futexes and shared memory | Futex calls read aligned words. Shared mappings also have a lifetime across waits, forks and descriptor closure. | `futex-wait-requeue`, `futex-cancel-fork-unmap`, `user-shared-remap` and `shared-surface-permissions` run in the guest. |
-| Unix sockets | `sendmsg` reads message data and control records. `recvmsg` returns data and descriptor information. | The guest IPC payload transfers buffers and file descriptors over Unix sockets. |
+| Unix sockets | `sendmsg` reads message data and control records. `recvmsg` returns data and descriptor information. | The guest IPC payload transfers buffers and file descriptors. Its datagram test sends two segments of two and three bytes, receives them in segments of three and two bytes, and checks that the queue is empty after one receive. |
 
 Guest coverage of a mapping changing during a blocking I/O call, broader
-per-argument coverage for directory results and socket message vectors, and the
+per-argument error coverage for directory results and socket message vectors, and the
 remaining isolation tests are tracked in [#507](https://github.com/pbalduino/menios/issues/507).
 
 After building the disk image and VM test payload, exercise the four feature

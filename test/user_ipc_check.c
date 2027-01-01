@@ -62,6 +62,20 @@ static int resize_and_permissions(void) {
   return close(fd);
 }
 
+static int datagram_vectors(int src, int dst) {
+  // Different send and receive boundaries must preserve the single datagram.
+  struct iovec input[] = {{"ab", 2}, {"cde", 3}};
+  struct msghdr message = {.msg_iov = input, .msg_iovlen = 2};
+  if(sendmsg(src, &message, 0) != 5) { return 0; }
+
+  char first[4] = {0}, second[3] = {0};
+  struct iovec output[] = {{first, 3}, {second, 2}};
+  struct msghdr received = {.msg_iov = output, .msg_iovlen = 2};
+  return recvmsg(dst, &received, MSG_DONTWAIT) == 5 && received.msg_flags == 0 &&
+         !memcmp(first, "abc", sizeof(first)) && !memcmp(second, "de", sizeof(second)) &&
+         recvmsg(dst, &received, MSG_DONTWAIT) == -1 && errno == EAGAIN;
+}
+
 static int datagrams(void) {
   struct sockaddr_un a = {.sun_family=AF_UNIX, .sun_path={0,'a',0,'b'}};
   socklen_t alen = offsetof(struct sockaddr_un, sun_path) + 4;
@@ -81,6 +95,7 @@ static int datagrams(void) {
   CHECK(size == alen - 1 && !memcmp(&sender, &a, size) && !memcmp(buf, "he", 2));
   CHECK(read(dst, buf, 2) == 2 && read(dst, buf, 8) == 0);
   CHECK(connect(src, ADDR(a), alen) == 0);
+  CHECK(datagram_vectors(src, dst));
   CHECK(write(src, "z", 1) == 1 && read(dst, buf, 1) == 1 && buf[0] == 'z');
   close(dst);
   CHECK(recv(src, buf, 1, MSG_DONTWAIT) < 0 && errno == EAGAIN);

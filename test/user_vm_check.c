@@ -14,6 +14,8 @@
 #include <sys/ioctl.h>
 #include <menios/fb.h>
 #include <menios/image.h>
+#include <menios/syscall.h>
+#include <menios/syscall_user.h>
 #include <sys/wait.h>
 #include <signal.h>
 #include <time.h>
@@ -417,6 +419,43 @@ static int poll_buffer_permissions(void) {
   close(ends[0]);
   close(ends[1]);
   return ok;
+}
+
+static int poll_timeout_writeback(void) {
+  int ends[2];
+  if(pipe(ends) < 0) { return 0; }
+  struct pollfd fd = {.fd = ends[0], .events = POLLIN, .revents = -1};
+  struct timespec start, finish;
+  const int timeout_ms = 20;
+  int ok = clock_gettime(CLOCK_MONOTONIC, &start) == 0 &&
+           poll(&fd, 1, timeout_ms) == 0 && fd.revents == 0 &&
+           clock_gettime(CLOCK_MONOTONIC, &finish) == 0;
+  if(ok) {
+    long long elapsed_ns = (finish.tv_sec - start.tv_sec) * 1000000000LL +
+                           finish.tv_nsec - start.tv_nsec;
+    ok = elapsed_ns >= timeout_ms * 1000000LL && write(ends[1], "p", 1) == 1 &&
+         poll(&fd, 1, 0) == 1 && fd.revents == POLLIN;
+  }
+  close(ends[0]);
+  close(ends[1]);
+  return ok;
+}
+
+static int listdir_output(void) {
+  const char* directory = "/dev";
+  long length = __menios_syscall3(SYS_LISTDIR, (long)directory, 0, 0);
+  if(length <= 2 || (size_t)length > SIZE_MAX - PAGE) { return 0; }
+  size_t span = PAGE + (size_t)length;
+  char* pages = mmap(NULL, span, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  if(pages == MAP_FAILED) { return 0; }
+  char* output = pages + PAGE - 2;
+  output[length] = '?';
+  int ok = __menios_syscall3(SYS_LISTDIR, (long)directory, (long)output, length - 1) == -ENOSPC &&
+           __menios_syscall3(SYS_LISTDIR, (long)directory, (long)output, length) == length &&
+           output[length - 1] == '\n' && output[length] == '?' &&
+           __menios_syscall3(SYS_LISTDIR, (long)directory, (long)output, length + 1) == length &&
+           output[length] == '\0' && (strncmp(output, "null\n", 5) == 0 || strstr(output, "\nnull\n"));
+  return munmap(pages, span) == 0 && ok;
 }
 
 static int stat_buffer_permissions(void) {
@@ -828,6 +867,8 @@ int main(int argc, char** argv) {
   check(file_buffer_permissions(), "file-buffer-permissions");
   check(poll_buffer_permissions(), "poll-buffer-permissions");
   check(stat_buffer_permissions(), "stat-buffer-permissions");
+  check(poll_timeout_writeback(), "poll-timeout-writeback");
+  check(listdir_output(), "listdir-output");
   check(child_check(user_signal_mask_check), "signal-handler-mask");
   check(child_check(user_sigsuspend_mask_check), "sigsuspend-handler-mask");
   check(child_check(user_signal_fp_check), "signal-fp-state");
