@@ -1,6 +1,6 @@
 # Project diagrams
 
-The project map covers the 492 issues through #518. The 2026-12-31 update records the delivery of the dynamic linker (#346), per-module TLS (#496), shared SDK (#497), plugin API (#498) and memory-sharing and lazy-binding optimizations (#499). The compiler view follows SDK prerequisites. The libc and full views include all nine phases.
+The project map covers the 492 issues through #518. The full view records the v0.2.0 source release (#515). [Release history](../CHANGELOG.md) The 2026-12-31 update records the delivery of the dynamic linker (#346), per-module TLS (#496), shared SDK (#497), plugin API (#498) and memory-sharing and lazy-binding optimizations (#499). The compiler view follows SDK prerequisites. The libc and full views include all nine phases.
 [Interpreter ABI and regressions](userspace/dynamic_linker.md)
 
 The hardware and full views record the USB host, transfer, enumeration, hub, HID and storage work (#121–#126). The libc and full views show the seven prerequisites of the Unicode regression suite (#134). The hardware and full views show how the pointer registry (#517) feeds the PS/2 and USB mouse drivers (#143 and #144) and the console command and event display (#516 and #518). The storage diagram shows removable LUNs and their partitions. [USB architecture and validation](architecture/usb.md)

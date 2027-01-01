@@ -444,3 +444,11 @@ All contributors retain copyright to their contributions while granting the proj
 Whether you're fixing a small bug or implementing a major feature for the Road to Doom, every contribution helps make meniOS better. Don't hesitate to ask questions, and remember that learning is part of the journey in OS development.
 
 For questions about contributing, feel free to open an issue or reach out to the maintainers. We're here to help you succeed!
+
+## Changelog and releases
+
+For a user-visible change, add a short entry under **Unreleased** in [CHANGELOG.md](CHANGELOG.md) in the same change. Describe what users can do or what behavior changed. Include compatibility or migration steps and link the issue or pull request when it helps explain the change. Internal refactors and formatting-only changes can skip an entry.
+
+For a release, move the accumulated entries under the new version and UTC release date. Start a fresh Unreleased section, advance its comparison link and write concise notes under `docs/releases/`. Update the kernel greeting, boot menu, README and milestones. Historical tag names and release snapshots are preserved.
+
+Validate the release commit on `trunk` with the documented build and CI. Check the exact SHA and confirm the version tag is unused locally and on the remote. Create an annotated tag on that SHA, push it, then publish the notes using that existing tag. Verify the remote tag target, release visibility and source downloads. For releases distributing binaries, build from the tag and verify the published checksums.

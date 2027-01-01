@@ -493,7 +493,7 @@ digraph Issues {
     issue513 [label="#513  open\nEvaluate and add bounded per-CPU\nkernel slab caches for SMP\nscalability", fillcolor="#fff0c5"];
     issue514 [label="#514  closed\nFix Filesystems workflow failure\non the /proc/tls_clock listing", fillcolor="#d7eddf"];
 
-    issue515 [label="#515  open\nRelease v0.2.0: tag, release notes\nand comprehensive changelog", fillcolor="#fff0c5"];
+    issue515 [label="#515  closed\nRelease v0.2.0: tag, release notes\nand comprehensive changelog", fillcolor="#d7eddf"];
     issue516 [label="#516  closed\nDisplay a live cursor and identify\nthe active mouse", fillcolor="#d7eddf"];
     issue518 [label="#518  closed\nShow coordinates, clicks, drags and\nscrolling in the mouse command", fillcolor="#d7eddf"];
     issue517 [label="#517  closed\nExpose connected pointer devices\nand event source identity", fillcolor="#d7eddf"];

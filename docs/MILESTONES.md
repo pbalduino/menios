@@ -1,5 +1,9 @@
 # meniOS Milestones
 
+## v0.2.0 (2027-01-01 UTC)
+
+The x86-64 QEMU system combines a writable ext2 root, USB and PS/2 input diagnostics, e1000 IPv4 networking, authenticated HTTPS, jq and native C tools. SMP pthreads, shared memory, Unix descriptor passing and the dynamic ELF runtime are available to SDK applications. Physical hardware and the GUI remain development milestones. [Release notes](releases/v0.2.0.md) · [Change history](../CHANGELOG.md)
+
 ## Ext2 root and persistence (2026-12-17)
 
 The default QEMU image mounts ext2 at `/` and the FAT32 ESP at `/boot`

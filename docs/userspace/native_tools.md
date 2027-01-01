@@ -61,7 +61,7 @@ python3 scripts/qemu_iso_validation.py --https unseeded --timeout 180
 
 The HTTP fixture also checks DNS, NXDOMAIN, cancellation by signal, uploads from a pipe and a saved download after reboot. Twenty transfers on one easy handle reused a single connection in QEMU. The first free descriptor stayed at 6 and the allocator reserved 128 MiB throughout.
 
-The HTTPS fixture generates its own CA, requires SNI, exercises servers that select only ChaCha20-Poly1305 or only AES-128-GCM, follows redirects, compares a 1 MiB binary download byte-for-byte and verifies its upload. It checks rejected chains, hostname and validity dates, progress-callback cancellation, timeouts, truncated responses and TLS closure. The x86-64 Linux SDK produced a 1,269,000-byte unstripped CLI and a 1,375,226-byte libcurl archive. The default image includes zero bytes of CA certificates. The disposable single-root PEM in the reference run occupied 518 bytes. The operator's bundle is copied verbatim up to 256 KiB.
+The HTTPS fixture generates its own CA, requires SNI, exercises servers that select only ChaCha20-Poly1305 or only AES-128-GCM, follows redirects, compares a 1 MiB binary download byte-for-byte and verifies its upload. It checks rejected chains, hostname and validity dates, progress-callback cancellation, timeouts, truncated responses and TLS closure. The x86-64 Linux SDK produced a 1,269,000-byte unstripped CLI and a 1,375,226-byte libcurl archive. The default image includes Amazon Root CA 1. The disposable single-root PEM in the reference run occupied 518 bytes. The operator's bundle is copied verbatim up to 256 KiB.
 
 ## jq
 

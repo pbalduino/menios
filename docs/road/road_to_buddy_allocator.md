@@ -332,7 +332,7 @@ Once buddy allocator is stable, consider:
 
 **Last Updated:** 2025-10-20
 **Status**: ✅ **MILESTONE COMPLETE - 20/20 issues (100%)**
-**Current Release**: v0.1.666 "DOOM READY" includes production-ready buddy allocator
+**Historical snapshot**: v0.1.666 "DOOM READY" includes production-ready buddy allocator
 **Achievement**: Complete migration from first-fit to buddy allocator with comprehensive testing and security hardening
 **Milestone:** [Buddy Allocator](https://github.com/pbalduino/menios/milestone/4)
 **See Also:**

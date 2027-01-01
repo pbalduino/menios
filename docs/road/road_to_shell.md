@@ -132,5 +132,5 @@ Keep this document updated whenever shell-related PRs merge or new blockers appe
 
 **Last Updated**: 2026-12-08
 **Status**: ✅ **MILESTONE COMPLETE - 27/27 issues (100%)**
-**Current Release**: v0.1.666 "DOOM READY" includes all shell features plus enhanced stability and .moshrc support
+**Historical snapshot**: v0.1.666 "DOOM READY" includes all shell features plus enhanced stability and .moshrc support
 **Achievement**: Delivered in v0.1.0, refined through v0.1.666 with robust process lifecycle management

@@ -1,4 +1,5 @@
-GIT_BRANCH = $(shell git branch --show-current)
+# Tagged checkouts and source archives also need a valid Docker image tag.
+GIT_BRANCH := $(or $(shell git symbolic-ref -q --short HEAD 2>/dev/null),$(shell git describe --tags --exact-match HEAD 2>/dev/null),source)
 IMAGE_NAME = menios
 
 DOCKER = $(shell which docker)

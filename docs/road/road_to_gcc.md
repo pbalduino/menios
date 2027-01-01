@@ -344,5 +344,5 @@ See [MILESTONES.md](../MILESTONES.md) for detailed milestone tracking across all
 
 **Last Updated**: 2025-10-20
 **Status**: 🚀 **Phase 4 Ready - 7/9 issues complete (77.8%)**
-**Current Release**: v0.1.666 "DOOM READY" includes complete cross-compiler toolchain and comprehensive libc
+**Historical snapshot**: v0.1.666 "DOOM READY" includes complete cross-compiler toolchain and comprehensive libc
 TCC uses the optional native GNU linker for programs that link the SDK libc.

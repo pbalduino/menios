@@ -4,6 +4,8 @@
 
 > A hobby x86-64 operating system written in C and Assembly. Doom runs in userland today; the long-term target is reliable boots on real hardware.
 
+**Current release: v0.2.0.** [Release notes](docs/releases/v0.2.0.md) · [Changelog](CHANGELOG.md)
+
 ## Overview
 
 - Limine-based boot, SMP-ready kernel, and uACPI hardware discovery.
