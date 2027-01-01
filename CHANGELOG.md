@@ -45,6 +45,7 @@ Dates use UTC. Historical entries follow version tags in Git. The 2024-10-29 ent
 ### Known limitations
 
 - QEMU is the validated target. Physical controller routing, laptop trackpads, trusted entropy and clock behavior still need hardware tests. EHCI companion devices may require UHCI/OHCI. Network support targets IPv4 and e1000. Multiuser access enforcement remains future work.
+- Preservation of floating-point and SIMD registers across asynchronous signal handlers remains under investigation. [Signal ABI tracking issue](https://github.com/pbalduino/menios/issues/482)
 - The framebuffer and Doom port are available. Pixman 0.46.4 has test-only scalar and SSE2 builds and a guarded upstream row regression. Installing a supported Pixman SDK package, validating accelerated rendering, porting Cairo, and delivering a compositor/window manager remain open. Native GCC and its C++ runtime also remain separate work. [Pixman status](https://github.com/pbalduino/menios/issues/481) · [Graphics architecture](docs/architecture/gui.md)
 
 [Full changes since v0.1.666](https://github.com/pbalduino/menios/compare/v0.1.666...v0.2.0)

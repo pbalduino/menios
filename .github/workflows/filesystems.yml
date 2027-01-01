@@ -58,6 +58,7 @@ jobs:
             python3 scripts/qemu_shell_validation.py --mouse "$mouse" --timeout 120
           done
           python3 scripts/qemu_shell_validation.py --listings-only
+          python3 scripts/qemu_shell_validation.py --interactive-only
       - name: Measure both filesystems
         run: |
           mkdir -p build/fs-report

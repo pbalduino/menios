@@ -466,7 +466,7 @@ def main():
                 time.sleep(2)
                 stopped_start = len(log())
                 line("ps > /dev/ttyS0")
-                wait_for(lambda t: re.search(rf"(?m)^\s*{pid}\s+T\s+cat\s*$", t[stopped_start:]), "stopped cat in ps")
+                wait_for(lambda t: re.search(rf"(?m)^[ \t]*{pid}[ \t]+\d+[ \t]+T[ \t]+cat[ \t]*$", t[stopped_start:]), "stopped cat in ps")
                 capture("stopped")
                 line("jobs")
                 line("bg")
