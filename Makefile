@@ -2205,3 +2205,7 @@ ifeq ($(OS_NAME),linux)
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) --platform linux/amd64 -v "$$(pwd):/mnt" -w /mnt $(DOCKER_IMAGE) make test-usb
 endif
+
+.PHONY: check-uaccess
+check-uaccess:
+	python3 scripts/check_kernel_uaccess.py

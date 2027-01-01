@@ -11,6 +11,7 @@
 - Limine-based boot, SMP-ready kernel, and uACPI hardware discovery.
 - Preemptive scheduler with fork/exec/wait, signals and fast syscalls.
 - The x86-64 SDK builds static binaries by default. Set `MENIOS_LINK_MODE=dynamic` to use shared libc and libm. The native interpreter supports per-thread data, runtime plugins through `dlopen`, eager binding with RELRO and opt-in lazy PLT binding. [Dynamic linking ABI](docs/userspace/dynamic_linker.md)
+- The kernel heap can grow using scattered physical pages. First-fit remains the default, with optional small-object caches for measured workloads. [Allocator measurements](docs/architecture/allocator_diagnostics.md)
 - Each address space allocates VM regions on demand. The default ceiling is 4,096 reservations and the guest regression touches 1,024 independent mappings. [Process address spaces](docs/architecture/per_process_vm.md#ordered-region-map)
 - Processes can share a virtually contiguous buffer backed by scattered physical pages and pass its POSIX shared-memory descriptor over a Unix socket. [Shared memory](docs/design/shared_memory.md) · [Local sockets](docs/architecture/network.md#unix-domain-sockets)
 - Writable ext2 root (`/`) for programs, configuration and home directories. The FAT32 EFI System Partition is mounted read-only at `/boot`. [Disk layout and filesystem support](docs/architecture/filesystem.md)

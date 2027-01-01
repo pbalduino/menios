@@ -6,9 +6,16 @@ Dates use UTC. Historical entries follow version tags in Git. The 2024-10-29 ent
 
 ### Added
 
+- Added optional kernel allocation profiling, page-backed object caches, small allocation classes and a typed VM region cache. [Measurements and build options](docs/architecture/allocator_diagnostics.md)
+
 ### Changed
 
+- Kernel heap growth maps individual physical frames into contiguous virtual ranges. [Heap lifecycle](docs/architecture/kmalloc_vm.md)
+- Syscalls share checked user-memory transfers with x86 exception recovery. A Clang check enforces common access rules in CI. [Transfer contract](docs/architecture/per_process_vm.md#supervisor-access-to-user-pages)
+
 ### Fixed
+
+- Signal handlers now preserve the interrupted thread’s x87, XMM and MXCSR state, including across nested delivery. [Signal frame](docs/diagrams/signal_stack_frame.png)
 
 ## [v0.2.0] — 2027-01-01
 

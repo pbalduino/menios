@@ -46,8 +46,11 @@ accesses through user mappings while the access-control flag (AC) is clear.
 See the paging access-rights section in volume 3A of the
 [Intel system programming guide](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
 
-Kernel code transfers user data through `proc_user_copy_in` and
-`proc_user_copy_out`. They check the region and effective page-table permissions
+Syscall code imports data with `uaccess_read` and exports it with `uaccess_write`.
+Use `uaccess_string` for a bounded NUL-terminated string and `uaccess_pointer_at`
+for each element in an argument vector. Pointer fields in copied structures still
+belong to the caller. Zero-length transfers inspect neither operand. The underlying
+`proc_user_copy_in` and `proc_user_copy_out` check the region and effective page-table permissions
 in the requested direction, resolving demand faults before copying. With
 interrupts masked and the target page tables active, the copy routine sets AC
 with `stac`, copies the bytes with `rep movsb`, and immediately clears AC with
@@ -55,6 +58,28 @@ with `stac`, copies the bytes with `rep movsb`, and immediately clears AC with
 The fast syscall masks AC on entry. Interrupt, exception and compatibility
 syscall handlers clear live AC before calling C. The interrupt return frame
 retains the flags for the interrupted context.
+
+If the transfer faults at the registered copy instruction, the x86 handler checks
+the active transfer context and the remaining byte count before using its recovery
+entry. The caller regains its original page tables and interrupt state. Discard the
+kernel snapshot after a failed read. A failed write can have modified a prefix
+of the destination. The syscall defines whether the caller sees an error or a
+short result. File and socket helpers in `user_buffer.h` also support trusted
+kernel callers. Their user-mode path goes through the same checked transfers.
+
+When changing a syscall, trace its arguments through delegated helpers and driver
+callbacks. Check the direction and byte count before transferring, validate vector
+bounds before multiplying and copy nested data before retaining it across a wait.
+`make check-uaccess` runs Clang on kernel C units using syscall frames or checked
+access and verifies the architecture transfer boundary in kernel source and headers.
+It checks local aliases, direct calls within the same translation unit, pointer
+fields of imported structures, memory operations and callback arguments. It also
+checks compile-only fixtures in `test/uaccess`. Review cross-unit forwarding,
+integer encodings, pointer lifetimes and assembly manually. Architecture and VM
+maintainers should review the instruction and raw-copy allowlist whenever the
+transfer interface changes. Runtime coverage includes file permissions, exec
+vectors, framebuffer ioctls, signals, futexes and shared mappings. The broader
+coverage matrix is tracked in [#507](https://github.com/pbalduino/menios/issues/507).
 
 After building the disk image and VM test payload, exercise the four feature
 combinations with QEMU. The runner reads CR4 on every vCPU and then runs the

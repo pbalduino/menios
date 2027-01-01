@@ -7,9 +7,10 @@ access, but the normal heap is not a raw HHDM allocation range.
 
 ## Region Lifecycle
 
-`heap_grow()` obtains physical pages, then `heap_map_region()` finds a virtual range and maps those pages.
-Region descriptors track the mapping and its ownership. Failure paths roll back
-partial allocations and mappings.
+The heap reserves a contiguous virtual span and maps separately allocated PMM
+frames into its pages. A region descriptor records ownership. A failed install
+unwinds only the new mappings and releases their frames. The caller can use a
+single contiguous virtual allocation even when free physical frames are scattered.
 
 When a managed region becomes entirely free, `heap_release_region_if_unused()`
 unlinks its allocation metadata before unmapping it, returns its virtual range
@@ -33,4 +34,6 @@ in the host environment. The broader allocator tests run through `make test`.
 The heap lock serializes callers across CPUs. Unmapping waits for remote TLB
 acknowledgements before backing frames can be reused. See the [SMP lock order](../road/road_to_smp.md#ownership-and-lock-order).
 
-_Last updated: 2026-12-09_
+Generic 16-, 32- and 64-byte slab classes and a typed VM region cache are
+optional build configurations. First-fit remains the default. [Workload,
+measurements and selection criteria](allocator_diagnostics.md)
