@@ -1563,7 +1563,7 @@ endif
 vm-check-payload: sdk
 ifeq ($(OS_NAME),linux)
 	@mkdir -p $(OUTPUT_DIR)
-	$(SDK_BIN_DIR)/menios-gcc -g -fno-omit-frame-pointer test/user_vm_check.c test/user_fs_bench.c test/user_signal_red_zone.S test/user_signal_fp.S test/user_signal_mask.c test/user_random_check.c test/user_futex_check.c test/user_sync_check.c test/user_thread_debug.c test/user_pthread_check.c test/user_libc_threads.c -o $(OUTPUT_DIR)/vm_check.elf
+	$(SDK_BIN_DIR)/menios-gcc -g -fno-omit-frame-pointer test/user_vm_check.c test/user_uaccess_check.c test/user_fs_bench.c test/user_signal_red_zone.S test/user_signal_fp.S test/user_signal_mask.c test/user_random_check.c test/user_futex_check.c test/user_sync_check.c test/user_thread_debug.c test/user_pthread_check.c test/user_libc_threads.c -o $(OUTPUT_DIR)/vm_check.elf
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make vm-check-payload"
 endif
@@ -1791,6 +1791,7 @@ HOST_TEST_SRCS = \
 	test/test_shm_cleanup.c \
 	test/test_shm_manager.c \
 	test/test_shutdown_command.c \
+	test/test_uaccess_contract.c \
 	test/test_uaccess_window.c \
 	test/test_signal_syscalls.c \
 	test/test_signal.c \

@@ -749,6 +749,10 @@ static int ext2_remount(void) {
 
 int user_fs_bench(unsigned files);
 int user_random_check(const char* mode);
+int uaccess_table_check(void);
+int uaccess_random_check(uint64_t seed, unsigned iterations);
+int uaccess_churn_check(void);
+int uaccess_stress_main(int argc, char** argv);
 
 #define SCALE_HINT ((void*)0x61001000ul)
 static unsigned char* scale_pages[1024];
@@ -850,6 +854,7 @@ int main(int argc, char** argv) {
     printf("STORAGE_CHECK %s\n", failures ? "FAIL" : "PASS");
     return !!failures;
   }
+  if(argc >= 2 && !strcmp(argv[1], "uaccess-stress")) { return uaccess_stress_main(argc, argv); }
   if(argc == 2) { return user_random_check(argv[1]); }
   int online = online_cpu_count();
   printf("VM_CPUS online=%d\n", online);
@@ -869,6 +874,9 @@ int main(int argc, char** argv) {
   check(stat_buffer_permissions(), "stat-buffer-permissions");
   check(poll_timeout_writeback(), "poll-timeout-writeback");
   check(listdir_output(), "listdir-output");
+  check(uaccess_table_check(), "syscall-invalid-pointers");
+  check(uaccess_random_check(0x507, 512), "syscall-pointer-random");
+  check(uaccess_churn_check(), "syscall-mapping-churn");
   check(child_check(user_signal_mask_check), "signal-handler-mask");
   check(child_check(user_sigsuspend_mask_check), "sigsuspend-handler-mask");
   check(child_check(user_signal_fp_check), "signal-fp-state");
