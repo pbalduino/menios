@@ -31,11 +31,20 @@ typedef struct menios_signal_context {
   uint64_t ss;
 } __attribute__((packed)) menios_signal_context_t;
 
+/* Version zero is the original GPR-only frame. Version one appends the
+ * architectural FXSAVE64 fields, excluding hardware padding and MXCSR_MASK. */
+#define MENIOS_SIGNAL_FP_V1 1
+typedef struct {
+  uint8_t environment[28];
+  uint8_t st[8][10];
+  uint8_t xmm[16][16];
+} menios_signal_fp_t;
+
 typedef struct menios_signal_frame {
   menios_signal_context_t context;
   uint64_t signal_mask;
   int32_t  signo;
-  int32_t  reserved;
+  int32_t  version;
 } __attribute__((packed)) menios_signal_frame_t;
 
 #ifdef __cplusplus

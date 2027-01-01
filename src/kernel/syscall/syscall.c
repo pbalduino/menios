@@ -1,3 +1,4 @@
+#include <kernel/signal_fp.h>
 #include <kernel/futex.h>
 #include <kernel/arch/x86_64/gdt.h>
 #include <kernel/vm_layout.h>
@@ -564,7 +565,7 @@ static uint64_t syscall_finalize(syscall_frame_t* frame) {
     current->cancel_point = false;
   }
   proc_signal_delivery_t delivery =
-      proc_signal_handle_pending(current, (cpu_state_t*)frame);
+      proc_signal_handle_pending(current, (cpu_state_t*)frame, true);
   if(current) { current->preserve_wait_result = false; }
   if(current && current->masked_wait_interrupted) {
     proc_signal_set_blocked(current,current->masked_wait_oldmask);
@@ -2527,6 +2528,15 @@ static uint64_t syscall_sigreturn_handler(syscall_frame_t* frame) {
   user_frame.context.cs = USER_CODE_SEGMENT;
   user_frame.context.ss = USER_DATA_SEGMENT;
   user_frame.context.rflags = (user_frame.context.rflags & user_flags) | 0x202;
+  if(user_frame.version == MENIOS_SIGNAL_FP_V1) {
+    menios_signal_fp_t fp;
+    if(!proc_user_copy_in(current, &fp, user_frame_addr + sizeof(user_frame), sizeof(fp))) {
+      return (frame->rax = (uint64_t)-EFAULT);
+    }
+    if(!signal_fp_restore(&fp)) return (frame->rax = (uint64_t)-EINVAL);
+  } else if(user_frame.version != 0) {
+    return (frame->rax = (uint64_t)-EINVAL);
+  }
   proc_signal_set_blocked(current, (uint32_t)user_frame.signal_mask);
 
 #if SYSCALL_TRACE_ENABLED

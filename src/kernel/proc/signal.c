@@ -1,6 +1,7 @@
 #include <kernel/signal.h>
 #include <kernel/proc.h>
 #include <kernel/serial.h>
+#include <kernel/signal_fp.h>
 
 #include <menios/signal_frame.h>
 
@@ -26,6 +27,7 @@ enum { AMD64_RED_ZONE_SIZE = 128, AMD64_STACK_ALIGNMENT = 16 };
 typedef struct {
   uint64_t restorer;
   menios_signal_frame_t saved;
+  menios_signal_fp_t fp;
   siginfo_t info;
 } signal_stack_frame_t;
 
@@ -343,7 +345,7 @@ int proc_signal_send(proc_info_p proc, int signo) {
 }
 
 proc_signal_delivery_t proc_signal_handle_pending(proc_info_p proc,
-                                                  struct cpu_state_t* frame) {
+                                                  struct cpu_state_t* frame, bool fp_live) {
   if(proc == NULL || frame == NULL) {
     return PROC_SIGNAL_DELIVERY_NONE;
   }
@@ -410,6 +412,8 @@ proc_signal_delivery_t proc_signal_handle_pending(proc_info_p proc,
     if(!proc->preserve_wait_result) { delivery.saved.context.rax = (uint64_t)(-EINTR); }
     delivery.saved.signal_mask = proc->masked_wait_interrupted ? proc->masked_wait_oldmask : proc->signal_blocked;
     delivery.saved.signo = signo;
+    delivery.saved.version = MENIOS_SIGNAL_FP_V1;
+    signal_fp_export(proc, fp_live, &delivery.fp);
 
     size_t delivery_size = offsetof(signal_stack_frame_t, info);
     if(use_siginfo) {

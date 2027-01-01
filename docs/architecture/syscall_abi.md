@@ -187,6 +187,16 @@ arena entirely in userspace.
   points to the saved frame. `sigreturn` restores the interrupted stack pointer.
   [Stack layout](../diagrams/signal_stack_frame.png) · [AMD64 System V ABI, §3.2.2](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex)
 
+  Frame version 1 appends x87 environment, occupied 80-bit registers, MXCSR
+  and XMM0–15 after the original context and mask. Each delivery snapshots
+  the recipient's state, including nested delivery and a ready thread being
+  selected by the scheduler. The restorer still passes the original frame
+  pointer. The kernel copies the extension first, validates MXCSR against the
+  processor's supported mask and restores from aligned kernel storage.
+  Version zero supports the original GPR-only frame. Guest tests keep FP
+  values live across ordinary and SA_SIGINFO handlers, nested timer delivery
+  and signals from another pthread.
+
   The handler starts with the interrupted thread's mask plus `sa_mask`. The
   kernel also blocks the delivered signal until the handler returns. With
   `SA_NODEFER`, that signal can enter the handler again unless it is explicitly

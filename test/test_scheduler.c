@@ -124,7 +124,7 @@ static useconds_t test_us;
 useconds_t unix_time_us(void) { ++clock_reads; return 10000 + test_us; }
 bool proc_signal_has_unblocked(proc_info_p p) { return p->signal_pending != 0; }
 int proc_signal_send(proc_info_p proc, int signo) { signaled_process=proc; signaled_number=signo; return 0; }
-proc_signal_delivery_t proc_signal_handle_pending(proc_info_p proc, cpu_state_p frame) {
+proc_signal_delivery_t proc_signal_handle_pending(proc_info_p proc, cpu_state_p frame, bool fp_live) {
   if(proc == &second) { second_signal_deliveries++; }
   (void)frame;
   return PROC_SIGNAL_DELIVERY_NONE;

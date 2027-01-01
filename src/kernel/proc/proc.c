@@ -621,7 +621,7 @@ cpu_state_p proc_switch(cpu_state_p frame) {
     }
     if(frame != NULL && (frame->cs & 3u) == 3u) {
       if(!previous->syscall_gs_active) { proc_deliver_cancel(previous, frame); }
-      if(!previous->syscall_defer_signals) { proc_signal_handle_pending(previous, frame); }
+      if(!previous->syscall_defer_signals) { proc_signal_handle_pending(previous, frame, true); }
     }
   }
 
@@ -734,7 +734,7 @@ cpu_state_p proc_switch(cpu_state_p frame) {
     // A suspended socket wait must unwind its buffers and file references
     // before user handlers or termination can run. syscall_finalize delivers it.
     proc_signal_delivery_t delivery = next->syscall_defer_signals ? PROC_SIGNAL_DELIVERY_NONE :
-      proc_signal_handle_pending(next, next->cpu_state);
+      proc_signal_handle_pending(next, next->cpu_state, previous == next);
 
     if(delivery == PROC_SIGNAL_DELIVERY_STOPPED &&
        next != &kernel_process_info) {

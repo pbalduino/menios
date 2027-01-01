@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <pthread.h>
 #include <signal.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -65,4 +66,52 @@ int user_sigsuspend_mask_check(void) {
        sigprocmask(SIG_SETMASK, NULL, &restored) || restored != original) { return 0; }
   }
   return 1;
+}
+
+extern void signal_fp_clobber(void);
+extern int signal_fp_probe(volatile int* delivered, pid_t sender, int signo);
+static volatile int fp_inner_done, fp_outer_done;
+static int nested_fp_ok;
+
+static void fp_plain_handler(int signo) {
+  (void)signo;
+  signal_fp_clobber();
+  fp_inner_done = 1;
+}
+
+static void fp_timer_handler(int signo, siginfo_t* info, void* context) {
+  (void)signo;
+  signal_fp_clobber();
+  fp_inner_done = 0;
+  nested_fp_ok = info && context && signal_fp_probe(&fp_inner_done, getpid(), SIGTERM);
+  signal_fp_clobber();
+  fp_outer_done = 1;
+}
+
+volatile unsigned signal_fp_armed;
+static pthread_t fp_target;
+static void* fp_sender(void* unused) {
+  (void)unused;
+  while(!__atomic_load_n(&signal_fp_armed, __ATOMIC_ACQUIRE)) usleep(1000);
+  int error = pthread_kill(fp_target, SIGTERM);
+  if(error) fp_inner_done = 1;
+  return (void*)(uintptr_t)error;
+}
+
+int user_signal_fp_check(void) {
+  struct sigaction plain = {.sa_handler=fp_plain_handler};
+  struct sigaction nested = {.sa_sigaction=fp_timer_handler, .sa_flags=SA_SIGINFO | SA_NODEFER};
+  if(sigaction(SIGTERM, &plain, NULL) || sigaction(SIGALRM, &nested, NULL)) return 0;
+  if(!signal_fp_probe(&fp_inner_done, getpid(), SIGTERM)) return 0;
+  struct itimerval timer = {.it_value={.tv_usec=30000}};
+  if(setitimer(ITIMER_REAL, &timer, NULL) || !signal_fp_probe(&fp_outer_done, 0, 0) ||
+     !nested_fp_ok) return 0;
+  pthread_t sender;
+  void* error;
+  fp_target = pthread_self();
+  fp_inner_done = 0;
+  __atomic_store_n(&signal_fp_armed, 0, __ATOMIC_RELEASE);
+  if(pthread_create(&sender, NULL, fp_sender, NULL)) return 0;
+  int ok = signal_fp_probe(&fp_inner_done, 0, 0);
+  return !pthread_join(sender, &error) && !error && ok;
 }

@@ -40,7 +40,7 @@ typedef enum {
 } proc_signal_delivery_t;
 
 proc_signal_delivery_t proc_signal_handle_pending(proc_info_p proc,
-                                                  struct cpu_state_t* frame);
+                                                  struct cpu_state_t* frame, bool fp_live);
 int  proc_signal_configure_action(proc_info_p proc,
                                   int signo,
                                   const struct sigaction* new_action,

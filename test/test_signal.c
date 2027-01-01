@@ -135,7 +135,7 @@ void test_signal_send_validates_signo(void) {
 }
 
 static void check_handler_stack(bool with_info, size_t offset) {
-  uint8_t storage[768] __attribute__((aligned(16)));
+  uint8_t storage[1536] __attribute__((aligned(16)));
   memset(storage, 0xa5, sizeof(storage));
   uintptr_t top = (uintptr_t)storage + sizeof(storage) - offset;
   cpu_state_t frame = {.rsp=top, .rip=0x1234};
@@ -146,7 +146,7 @@ static void check_handler_stack(bool with_info, size_t offset) {
                              .sa_flags=with_info ? SA_SIGINFO : 0};
   proc.signal_actions[SIGTERM] = action;
   proc_signal_enqueue(&proc, SIGTERM);
-  TEST_ASSERT_EQUAL_INT(PROC_SIGNAL_DELIVERY_HANDLED, proc_signal_handle_pending(&proc, &frame));
+  TEST_ASSERT_EQUAL_INT(PROC_SIGNAL_DELIVERY_HANDLED, proc_signal_handle_pending(&proc, &frame, true));
 
   TEST_ASSERT_TRUE(frame.rsp >= (uintptr_t)storage);
   TEST_ASSERT_TRUE(frame.rsp + sizeof(uint64_t) + sizeof(menios_signal_frame_t) <= top - 128);
@@ -182,7 +182,7 @@ void test_signal_handle_pending_invokes_handler(void) {
 
 static void check_handler_mask(unsigned flags, sigset_t action_mask, bool masked_wait,
                                sigset_t expected_additions) {
-  uint8_t storage[768] __attribute__((aligned(16)));
+  uint8_t storage[1536] __attribute__((aligned(16)));
   cpu_state_t frame = {.rsp=(uintptr_t)(storage + sizeof(storage)), .rip=0x1234};
   current = &proc;
   proc_signal_state_initialize(&proc);
@@ -194,7 +194,7 @@ static void check_handler_mask(unsigned flags, sigset_t action_mask, bool masked
   proc.masked_wait_interrupted = masked_wait;
   proc.masked_wait_oldmask = sigbit(SIGALRM);
   proc_signal_enqueue(&proc, SIGTERM);
-  TEST_ASSERT_EQUAL_INT(PROC_SIGNAL_DELIVERY_HANDLED, proc_signal_handle_pending(&proc, &frame));
+  TEST_ASSERT_EQUAL_INT(PROC_SIGNAL_DELIVERY_HANDLED, proc_signal_handle_pending(&proc, &frame, true));
   menios_signal_frame_t* saved = (menios_signal_frame_t*)(frame.rsp + sizeof(uint64_t));
   TEST_ASSERT_EQUAL_UINT64(masked_wait ? sigbit(SIGALRM) : sigbit(SIGPIPE), saved->signal_mask);
   TEST_ASSERT_EQUAL_UINT32(sigbit(SIGPIPE) | expected_additions, proc.signal_blocked);
@@ -216,7 +216,7 @@ void test_signal_handle_pending_honors_block_mask(void) {
   proc_signal_enqueue(&proc, SIGINT);
   proc_signal_set_blocked(&proc, sigbit(SIGINT));
 
-  proc_signal_delivery_t result = proc_signal_handle_pending(&proc, &frame);
+  proc_signal_delivery_t result = proc_signal_handle_pending(&proc, &frame, true);
 
   TEST_ASSERT_EQUAL_INT(PROC_SIGNAL_DELIVERY_NONE, result);
   TEST_ASSERT_TRUE(proc_signal_pending(&proc));
@@ -230,7 +230,7 @@ void test_signal_handle_pending_default_terminates(void) {
 
   proc_signal_enqueue(&proc, SIGTERM);
 
-  proc_signal_delivery_t result = proc_signal_handle_pending(&proc, &frame);
+  proc_signal_delivery_t result = proc_signal_handle_pending(&proc, &frame, true);
 
   TEST_ASSERT_EQUAL_INT(PROC_SIGNAL_DELIVERY_TERMINATED, result);
   TEST_ASSERT_EQUAL_INT(PROC_STATE_ZOMBIE, proc.state);
@@ -246,7 +246,7 @@ void test_signal_handle_pending_default_stops_process(void) {
 
   proc_signal_enqueue(&proc, SIGSTOP);
 
-  proc_signal_delivery_t result = proc_signal_handle_pending(&proc, &frame);
+  proc_signal_delivery_t result = proc_signal_handle_pending(&proc, &frame, true);
 
   TEST_ASSERT_EQUAL_INT(PROC_SIGNAL_DELIVERY_STOPPED, result);
   TEST_ASSERT_EQUAL_INT(PROC_STATE_STOPPED, proc.state);
@@ -265,7 +265,7 @@ void test_signal_handle_pending_default_continues_process(void) {
 
   proc_signal_enqueue(&proc, SIGCONT);
 
-  proc_signal_delivery_t result = proc_signal_handle_pending(&proc, &frame);
+  proc_signal_delivery_t result = proc_signal_handle_pending(&proc, &frame, true);
 
   TEST_ASSERT_EQUAL_INT(PROC_SIGNAL_DELIVERY_HANDLED, result);
   TEST_ASSERT_FALSE(proc.stopped);

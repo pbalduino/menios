@@ -441,6 +441,7 @@ static int framebuffer_map_cycle(void) {
 }
 
 int user_signal_mask_check(void);
+int user_signal_fp_check(void);
 int user_sigsuspend_mask_check(void);
 
 static int child_check(int (*run)(void)) {
@@ -786,6 +787,7 @@ int main(int argc, char** argv) {
   check(file_buffer_permissions(), "file-buffer-permissions");
   check(child_check(user_signal_mask_check), "signal-handler-mask");
   check(child_check(user_sigsuspend_mask_check), "sigsuspend-handler-mask");
+  check(child_check(user_signal_fp_check), "signal-fp-state");
   check(signal_red_zone_check(), "signal-red-zone");
   check(process_memory_over_32_mib(), "process-memory-40-mib");
   check(exec_page_boundaries(), "exec-user-page-boundaries");
