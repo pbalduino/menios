@@ -1943,6 +1943,13 @@ ifeq ($(OS_NAME),linux)
 		-DMENIOS_ALLOC_PROFILE -DMENIOS_HEAP_VERIFY_POINTERS -ffunction-sections -fdata-sections \
 		test/test_heap_lifecycle.c test/unity.c -Wl,--gc-sections -o $(BUILD_DIR)/test/test_heap_profile
 	$(BUILD_DIR)/test/test_heap_profile
+	gcc -std=gnu11 -pthread -c test/host_sync.c -o $(BUILD_DIR)/test/heap_host_sync.o
+	for mode in "" "-DMENIOS_ALLOC_PROFILE"; do \
+		gcc -std=gnu11 -DMENIOS_HOST_TEST -DMENIOS_NO_DEBUG -DUNITY_EXCLUDE_SETJMP_H -DMENIOS_KERNEL_SLAB $$mode \
+		-I./include -ffunction-sections -fdata-sections test/test_heap_lifecycle.c test/unity.c \
+		$(BUILD_DIR)/test/heap_host_sync.o -pthread -Wl,--gc-sections -o $(BUILD_DIR)/test/test_kernel_slab && \
+		$(BUILD_DIR)/test/test_kernel_slab || exit 1; \
+	done
 else
 	$(DOCKER) run --rm $(DOCKER_RUN_FLAGS) $(DOCKER_ENV) --mount type=bind,source=$$(pwd),target=/mnt $(DOCKER_IMAGE) /bin/sh -c "cd /mnt && make test-heap-lifecycle"
 endif

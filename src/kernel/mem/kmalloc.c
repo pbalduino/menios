@@ -212,7 +212,24 @@ static inline size_t align_up(size_t value, size_t alignment) {
   return (value + (alignment - 1)) & ~(alignment - 1);
 }
 
+static void heap_record_allocation(void* ptr, size_t requested, size_t actual, uintptr_t caller);
+
 #include "slab_internal.h"
+
+#ifdef MENIOS_KERNEL_SLAB
+static object_cache_t small_caches[3];
+
+static object_cache_t* heap_size_class(size_t bytes) {
+  for(size_t i = 0; i < 3; ++i) {
+    if(bytes <= small_caches[i].stride) return &small_caches[i];
+  }
+  return NULL;
+}
+
+static bool heap_generic_cache(const object_cache_t* cache) {
+  return cache == &small_caches[0] || cache == &small_caches[1] || cache == &small_caches[2];
+}
+#endif
 
 static heap_region_t* heap_allocate_region_entry(void) {
   for(size_t idx = 0; idx < HEAP_REGION_CAP; idx++) {
@@ -704,7 +721,11 @@ void heap_initialize(void* addr, size_t size) {
   heap_released_pages = 0;
   page_ranges = 0;
   memset(slab_index, 0, sizeof(slab_index));
-  slab_page_count = slab_live_count = slab_slot_bytes = 0;
+  slab_page_count = slab_live_count = slab_slot_bytes = slab_capacity_bytes = 0;
+#ifdef MENIOS_KERNEL_SLAB
+  memset(small_caches, 0, sizeof(small_caches));
+  for(size_t i = 0; i < 3; ++i) object_cache_init(&small_caches[i], 16u << i, HEAP_ALIGNMENT);
+#endif
   heap = NULL;
   heap_tail = NULL;
   heap_reset_regions();
@@ -774,6 +795,16 @@ HEAP_INSPECT_RESULT inspect_heap(uint32_t node_index, heap_node_p* node) {
   return HEAP_INSPECT_OK;
 }
 
+static void heap_record_allocation(void* ptr, size_t requested, size_t actual, uintptr_t caller) {
+  HEAP_MEASURE(alloc_count(&metrics.counts.allocs);
+               metrics.counts.live_requested += requested; metrics.block_bytes += actual;
+               heap_peak(&metrics.counts.peak_requested, metrics.counts.live_requested);
+               heap_peak(&metrics.counts.peak_block_bytes, metrics.block_bytes);
+               alloc_observe(&metrics.scan, metrics.scan_steps);
+               alloc_observe(&metrics.alloc_ticks, alloc_ticks() - metrics.lock_start));
+  menios_profile_add(&heap_profiler, ptr, requested, caller);
+}
+
 /**
  * Returns null if size == 0 or if there's no memory
  */
@@ -801,6 +832,17 @@ static void* heap_allocate(size_t size, uintptr_t caller) {
   uint64_t irq_flags = heap_lock_acquire();
 
   HEAP_MEASURE(metrics.scan_steps = 0);
+#ifdef MENIOS_KERNEL_SLAB
+  object_cache_t* cache = heap_size_class(size);
+  if(cache) {
+    void* ptr = slab_alloc_locked(cache, requested);
+    if(ptr) {
+      heap_record_allocation(ptr, requested, cache->stride, caller);
+      heap_lock_release(irq_flags);
+      return ptr;
+    }
+  }
+#endif
   heap_node_p node = heap_find_suitable_node(size);
 
   if(node == NULL) {
@@ -826,14 +868,8 @@ static void* heap_allocate(size_t size, uintptr_t caller) {
   }
 
   heap_split_node(node, size);
-  HEAP_MEASURE(node->requested = requested; alloc_count(&metrics.counts.allocs);
-               metrics.counts.live_requested += requested;
-               metrics.block_bytes += node->size + HEAP_HEADER_SIZE;
-               heap_peak(&metrics.counts.peak_requested, metrics.counts.live_requested);
-               heap_peak(&metrics.counts.peak_block_bytes, metrics.block_bytes);
-               alloc_observe(&metrics.scan, metrics.scan_steps);
-               alloc_observe(&metrics.alloc_ticks, alloc_ticks() - metrics.lock_start));
-  menios_profile_add(&heap_profiler, node->data, requested, caller);
+  HEAP_MEASURE(node->requested = requested);
+  heap_record_allocation(node->data, requested, node->size + HEAP_HEADER_SIZE, caller);
 
   heap_lock_release(irq_flags);
 
@@ -884,18 +920,39 @@ void* krealloc(void* ptr, size_t size) {
 
   uint64_t irq_flags = heap_lock_acquire();
 
-  node = heap_validate_pointer(ptr);
-  if(node == NULL || node->status != HEAP_USED) {
-    heap_report_invalid(HEAP_DIAG_INVALID_REALLOC, ptr, (uintptr_t)__builtin_return_address(0));
-    heap_lock_release(irq_flags);
-    heap_set_errno(EINVAL);
-    return NULL;
+#ifdef MENIOS_ALLOC_PROFILE
+  uint32_t* first_fit_request = NULL;
+#endif
+#ifdef MENIOS_KERNEL_SLAB
+  slab_page_t* page = slab_lookup(ptr);
+  int slot = page ? slab_slot(page, ptr) : -1;
+  if(page) {
+    if(!heap_generic_cache(page->cache) || !slab_allocated(page, slot)) {
+      heap_report_invalid(HEAP_DIAG_INVALID_REALLOC, ptr, (uintptr_t)__builtin_return_address(0));
+      heap_lock_release(irq_flags);
+      return NULL;
+    }
+    old_size = page->cache->stride;
+    HEAP_MEASURE(if(size <= old_size) {
+      metrics.counts.live_requested -= page->requested[slot]; page->requested[slot] = size;
+    });
+  } else
+#endif
+  {
+    node = heap_validate_pointer(ptr);
+    if(node == NULL || node->status != HEAP_USED) {
+      heap_report_invalid(HEAP_DIAG_INVALID_REALLOC, ptr, (uintptr_t)__builtin_return_address(0));
+      heap_lock_release(irq_flags);
+      return NULL;
+    }
+    old_size = node->size;
+    HEAP_MEASURE(first_fit_request = &node->requested);
   }
-
-  old_size = node->size;
   if(size <= old_size) {
-    HEAP_MEASURE(metrics.counts.live_requested -= node->requested;
-                 node->requested = size; metrics.counts.live_requested += size;
+    HEAP_MEASURE(if(first_fit_request) {
+                   metrics.counts.live_requested -= *first_fit_request; *first_fit_request = size;
+                 }
+                 metrics.counts.live_requested += size;
                  heap_peak(&metrics.counts.peak_requested, metrics.counts.live_requested));
     menios_profile_add(&heap_profiler, ptr, size, (uintptr_t)__builtin_return_address(0));
   }
@@ -938,6 +995,25 @@ void kfree(void* ptr) {
   }
 
   uint64_t irq_flags = heap_lock_acquire();
+#ifdef MENIOS_KERNEL_SLAB
+  slab_page_t* page = slab_lookup(ptr);
+  if(page) {
+    int slot = slab_slot(page, ptr);
+    if(!heap_generic_cache(page->cache) || slot < 0) {
+      heap_report_invalid(HEAP_DIAG_INVALID_FREE, ptr, (uintptr_t)__builtin_return_address(0));
+    } else if(!slab_allocated(page, slot)) {
+      heap_report_invalid(HEAP_DIAG_DOUBLE_FREE, ptr, (uintptr_t)__builtin_return_address(0));
+    } else {
+      HEAP_MEASURE(alloc_count(&metrics.counts.frees); metrics.counts.live_requested -= page->requested[slot];
+                   metrics.block_bytes -= page->cache->stride);
+      menios_profile_remove(&heap_profiler, ptr);
+      slab_free_locked(page, (unsigned)slot);
+      HEAP_MEASURE(alloc_observe(&metrics.free_ticks, alloc_ticks() - metrics.lock_start));
+    }
+    heap_lock_release(irq_flags);
+    return;
+  }
+#endif
   heap_node_p node = heap_validate_pointer(ptr);
 
   if(node == NULL) {
@@ -986,6 +1062,11 @@ void heap_compactor() {
   serial_printf("heap_compactor: initing\n");
   uint64_t irq_flags = heap_lock_acquire();
 
+#ifdef MENIOS_KERNEL_SLAB
+  for(size_t i = 0; i < 3; ++i) {
+    if(small_caches[i].spare) slab_retire(small_caches[i].spare);
+  }
+#endif
   if(!heap_freed) {
     heap_lock_release(irq_flags);
     serial_printf("heap_compactor: nothing to do here.\n");
@@ -1052,6 +1133,13 @@ heap_stats_t heap_get_stats(void) {
     cursor = cursor->next;
   }
 
+  stats.slab_pages = slab_page_count;
+  stats.slab_live = slab_live_count;
+  stats.slab_used_bytes = slab_slot_bytes;
+  stats.slab_capacity = slab_capacity_bytes;
+  stats.committed_bytes += slab_page_count * PAGE_SIZE;
+  stats.total_bytes += slab_capacity_bytes;
+  stats.free_bytes += slab_capacity_bytes - slab_slot_bytes;
   if(stats.total_bytes >= stats.free_bytes) {
     stats.used_bytes = stats.total_bytes - stats.free_bytes;
   } else {

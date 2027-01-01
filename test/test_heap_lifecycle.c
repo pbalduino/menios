@@ -1,4 +1,5 @@
 #include <unity.h>
+#include "host_sync.h"
 #include <string.h>
 
 // Use the real heap implementation; replace only physical mapping operations.
@@ -13,24 +14,25 @@ static unsigned released_pages;
 static unsigned duplicate_releases;
 static proc_info_t test_process;
 proc_info_p current = &test_process;
-static bool irq_enabled;
+static _Thread_local bool irq_enabled;
+static bool concurrent;
 static bool check_irqs;
 static unsigned irq_saves;
 static unsigned irq_restores;
 
 uint64_t interrupts_save_disable(void) {
-  TEST_ASSERT_FALSE(spinlock_is_locked(&heap_lock));
+  if(!concurrent) TEST_ASSERT_FALSE(spinlock_is_locked(&heap_lock));
   uint64_t flags = irq_enabled ? (1ull << 9) : 0;
   irq_enabled = false;
-  irq_saves++;
+  __atomic_fetch_add(&irq_saves, 1, __ATOMIC_RELAXED);
   return flags;
 }
 
 void interrupts_restore(uint64_t flags) {
-  TEST_ASSERT_FALSE(spinlock_is_locked(&heap_lock));
+  if(!concurrent) TEST_ASSERT_FALSE(spinlock_is_locked(&heap_lock));
   TEST_ASSERT_FALSE(irq_enabled);
   irq_enabled = (flags & (1ull << 9)) != 0;
-  irq_restores++;
+  __atomic_fetch_add(&irq_restores, 1, __ATOMIC_RELAXED);
 }
 
 void memzero(void* ptr, uint64_t size) {
@@ -433,9 +435,85 @@ void test_full_profile_table_does_not_limit_heap_allocations(void) {
 }
 #endif
 
+static void test_many_small_allocations(void) {
+  void* live[1024];
+  for(size_t i = 0; i < 1024; ++i) {
+    live[i] = kmalloc(16);
+    TEST_ASSERT_NOT_NULL(live[i]);
+    memset(live[i], i, 16);
+  }
+  heap_stats_t stats = heap_get_stats();
+  printf("small1024 requested=16384 committed=%lu slab_pages=%lu capacity=%lu\n",
+         (unsigned long)stats.committed_bytes, (unsigned long)stats.slab_pages,
+         (unsigned long)stats.slab_capacity);
+#ifdef MENIOS_KERNEL_SLAB
+  TEST_ASSERT_EQUAL_UINT(1024, stats.slab_live);
+  TEST_ASSERT_TRUE(stats.committed_bytes < 8 * PAGE_SIZE);
+#endif
+  for(size_t i = 0; i < 1024; ++i) {
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)i, ((uint8_t*)live[i])[15]);
+    kfree(live[i]);
+  }
+  heap_compactor();
+  TEST_ASSERT_EQUAL_UINT(0, heap_get_stats().committed_bytes);
+}
+
+#ifdef MENIOS_KERNEL_SLAB
+static void test_generic_class_transitions_and_fallback(void) {
+  const size_t sizes[] = {1,15,16,17,31,32,33,63,64,65};
+  for(size_t i = 0; i < sizeof(sizes)/sizeof(sizes[0]); ++i) {
+    uint8_t* p = kcalloc(1, sizes[i]);
+    TEST_ASSERT_NOT_NULL(p);
+    for(size_t j = 0; j < sizes[i]; ++j) TEST_ASSERT_EQUAL_UINT8(0, p[j]);
+    memset(p, 0x5a, sizes[i]);
+    uint8_t* moved = krealloc(p, 80);
+    TEST_ASSERT_NOT_NULL(moved);
+    TEST_ASSERT_NULL(krealloc(moved, SIZE_MAX));
+    for(size_t j = 0; j < sizes[i]; ++j) TEST_ASSERT_EQUAL_HEX8(0x5a, moved[j]);
+    kfree(moved);
+  }
+  uint8_t* p = kmalloc(17);
+  kfree(p+1);
+  kfree(p);
+  kfree(p);
+  TEST_ASSERT_EQUAL_UINT64(1, heap_get_diagnostics().invalid_frees);
+  TEST_ASSERT_EQUAL_UINT64(1, heap_get_diagnostics().double_frees);
+  heap_compactor();
+  fail_map = map_calls + 1;
+  p = kmalloc(16);
+  TEST_ASSERT_NOT_NULL(p);
+  TEST_ASSERT_NULL(slab_lookup(p));
+  kfree(p);
+}
+
+static void* release_batch(void* ptr) {
+  void** slots = ptr;
+  for(unsigned i = 0; i < 64; ++i) kfree(slots[i]);
+  return NULL;
+}
+
+static void test_cross_thread_slab_reclamation(void) {
+  void* slots[256];
+  for(unsigned i = 0; i < 256; ++i) slots[i] = kmalloc(32);
+  void* workers[4];
+  concurrent = true;
+  for(unsigned i = 0; i < 4; ++i) workers[i] = host_start(release_batch, slots + 64*i);
+  for(unsigned i = 0; i < 4; ++i) host_join(workers[i]);
+  concurrent = false;
+  TEST_ASSERT_EQUAL_UINT(0, heap_get_stats().slab_live);
+  heap_compactor();
+  TEST_ASSERT_EQUAL_UINT(0, page_ranges);
+}
+#endif
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_many_small_allocations);
   RUN_TEST(test_cache_alignment_ownership_and_drain);
+#ifdef MENIOS_KERNEL_SLAB
+  RUN_TEST(test_generic_class_transitions_and_fallback);
+  RUN_TEST(test_cross_thread_slab_reclamation);
+#else
   RUN_TEST(test_scattered_growth_and_mapping_rollback);
   RUN_TEST(test_descriptor_exhaustion_releases_frames_once_and_reuses_span);
   RUN_TEST(test_free_does_not_merge_across_region_boundaries);
@@ -452,6 +530,7 @@ int main(void) {
 #endif
 #ifdef MENIOS_HEAP_VERIFY_POINTERS
   RUN_TEST(test_debug_validation_rejects_forged_interior_header);
+#endif
 #endif
   return UNITY_END();
 }

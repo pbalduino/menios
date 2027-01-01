@@ -6,7 +6,7 @@
 struct slab_page;
 typedef struct {
   size_t object_size, stride, alignment;
-  size_t pages, live, slots;
+  size_t pages, live, slots, peak_live;
   uint64_t failures, invalid_frees;
   struct slab_page* available;
   struct slab_page* spare;
