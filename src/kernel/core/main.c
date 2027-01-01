@@ -196,6 +196,9 @@ void _start() {
   serial_printf("POLL_COPY_OUT_SELFTEST %s\n", poll_copy_out_selftest() ? "PASS" : "FAIL");
   serial_printf("UACCESS_SELFTEST %s\n", x86_user_copy_selftest() ? "PASS" : "FAIL");
 #endif
+#ifdef MENIOS_UACCESS_FATAL_SELFTEST
+  x86_user_copy_fatal_selftest();
+#endif
   workqueue_start();
 
   random_initialize();

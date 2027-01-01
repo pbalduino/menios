@@ -35,6 +35,9 @@ static inline bool x86_copy_fault_matches(const x86_copy_window_t* window,
 #ifdef MENIOS_UACCESS_SELFTEST
 bool x86_user_copy_selftest(void);
 #endif
+#ifdef MENIOS_UACCESS_FATAL_SELFTEST
+void x86_user_copy_fatal_selftest(void);
+#endif
 void x86_user_fault_counts(uint64_t* recovered, uint64_t* unmatched);
 struct idt_exception_t;
 bool x86_fixup_user_fault(struct idt_exception_t* regs, uint64_t* trap, uintptr_t cr2);

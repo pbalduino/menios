@@ -7,6 +7,7 @@
 #include <kernel/percpu.h>
 #include <kernel/pmm.h>
 #include <kernel/proc.h>
+#include <kernel/serial.h>
 
 #define CR4_SMEP (1ull << 20)
 #define CR4_SMAP (1ull << 21)
@@ -130,5 +131,31 @@ bool x86_user_copy_selftest(void) {
   if(root) pmm_free_pages(root, 1);
   interrupts_restore(flags);
   return ok;
+}
+#endif
+
+#ifdef MENIOS_UACCESS_FATAL_SELFTEST
+/* Negative boot fixture for a disposable VM. The fault happens at a registered
+ * copy instruction in the same private-root layout as the recovery fixture,
+ * but without a published copy window. The fixup must reject it, so the
+ * kernel reports the fault and halts. Never returns. */
+void x86_user_copy_fatal_selftest(void) {
+  interrupts_save_disable();
+  phys_addr_t root = pmm_clone_kernel_address_space();
+  phys_addr_t page = root ? pmm_alloc_pages(1) : 0;
+  if(!page || !pmm_map_page_in_root(root, VM_TEXT_BASE, page, true, true)) {
+    serial_printf("UACCESS_FATAL_SELFTEST SETUP_FAIL\n");
+    halt();
+  }
+  unsigned char output[16];
+  uint64_t recovered, unmatched;
+  x86_user_fault_counts(&recovered, &unmatched);
+  serial_printf("UACCESS_FATAL_SELFTEST fault=0x%016lx recovered=%lu unmatched=%lu\n",
+                (unsigned long)(VM_TEXT_BASE + PAGE_SIZE), (unsigned long)recovered, (unsigned long)unmatched);
+  write_cr3(root);
+  x86_copy_user_bytes(output, (const void*)(VM_TEXT_BASE + PAGE_SIZE - 8), sizeof(output),
+                      !!(read_cr4() & CR4_SMAP));
+  serial_printf("UACCESS_FATAL_SELFTEST SURVIVED\n");
+  halt();
 }
 #endif

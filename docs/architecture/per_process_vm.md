@@ -97,6 +97,142 @@ timer tick so a permission change during a wait has deterministic ordering.
 | Futexes and shared memory | Futex calls read aligned words. Shared mappings also have a lifetime across waits, forks and descriptor closure. | `futex-wait-requeue`, `futex-cancel-fork-unmap`, `user-shared-remap` and `shared-surface-permissions` run in the guest. |
 | Unix sockets | `sendmsg` reads message data and control records. `recvmsg` returns data and descriptor information. | The guest IPC payload transfers buffers and file descriptors. Its datagram test sends two segments of two and three bytes, receives them in segments of three and two bytes, and checks that the queue is empty after one receive. |
 
+### Adversarial user-pointer suite
+
+`test/user_uaccess_check.c` adds three guest cases to the VM suite. Each table
+row names one pointer argument, its direction (input, output, both or a
+NUL-terminated string) and the bytes the kernel transfers through it. A new
+syscall adds a row, plus prepare/after hooks when it consumes queued state.
+
+| Family | Rows |
+| --- | --- |
+| File and pipe data | `read`, `write`, pipe `read` |
+| Pathnames and exec | `open`, `stat`, `chdir`, `mkdir`, `unlink`, `readlink`, `SYS_LISTDIR`, `shm_open`, `execve` path, `argv`, `argv[0]` and `envp` |
+| Results | `fstat`, `stat`, `readlink`, directory listing, `getcwd`, `pipe`, `getrandom`, `shmctl(IPC_STAT)` |
+| Time and signals | `nanosleep`, `clock_gettime`, `clock_getres`, `gettimeofday`, `time`, `setitimer` (new and old), `getitimer`, `sigprocmask` (set and old), `sigaction` (new and old), `sigpending` |
+| Readiness and waits | `poll`, `ppoll` timeout and mask, `select` set and timeout, `epoll_ctl`, `epoll_wait`, futex word, `TIOCGWINSZ`, `waitpid` status |
+| Unix sockets | `sendto`, `sendmsg` header, vector array, vector base, control and name, `bind`, `setsockopt`, `recvfrom` data, address and length, `recvmsg` header, vector array, vector base, name and control, `getsockname` address and length, `getsockopt` value and length |
+| UDP over loopback | `sendto` data and address, `recvfrom` data and address, `bind`, `getsockname` |
+
+Every row runs against these address classes:
+
+| Class | Placement | Expected result |
+| --- | --- | --- |
+| `null` | 0 | `EFAULT`, unless the row documents an optional argument or another errno |
+| `unmapped` | below the ELF text base, where no region is created | `EFAULT` |
+| `guard` | the lower guard page of an anonymous mapping | `EFAULT` |
+| `prot-none` | a `PROT_NONE` page | `EFAULT` |
+| `readonly` | a read-only page | the row's valid result for input, `EFAULT` for output |
+| `valid-prefix` | a writable page followed by `PROT_NONE` | exact result if the required bytes fit, otherwise `EFAULT` with the prefix unchanged except for complete directory entries |
+| `kernel`, `noncanonical` | `0xffffffff80000000`, `0x8000000000000000` | `EFAULT` |
+| `user-limit`, `wrap` | spans crossing `VM_USER_LIMIT` or the top of the address space | `EFAULT` |
+| `lazy` | untouched anonymous pages crossing a page boundary | the row's valid result |
+| `final-nul` | a string whose terminator is the last readable byte | the row's valid result |
+
+A row's valid result is one exact return value, such as a byte count, a pid
+or 0, or one specific errno, for example `ENOENT` for a path that names a
+missing file or `ENOEXEC` for an image that is not ELF. Rows that produce data
+also check it: file and datagram bytes, the link target, the working
+directory, the reference listing, stat fields, socket names and the child's
+exit status. `getrandom` returns 16 bytes when the VM has entropy and `EAGAIN`
+otherwise, and the suite probes which applies. A misaligned futex word returns
+`EINVAL` before the word is read; in the `lazy` class the word starts the second
+untouched page. Documented exceptions:
+
+- `readlink`, `getcwd`, `SYS_LISTDIR` and pipe reads validate only the bytes
+  they produce within the user address window. The test computes the required
+  size before inspecting memory. When the result fits, the case counts as
+  positive and must succeed with the exact value and data, leaving the rest
+  untouched. On a listing fault, the prefix must contain every complete
+  newline-terminated entry that fits and no fragment of the next one. The
+  trailing NUL needs one more accessible byte.
+- NULL is an optional argument for old-value outputs, `clock_getres`,
+  `gettimeofday`, `time`, `select` sets, `ppoll` masks and socket addresses. It
+  returns `EINVAL` for `getcwd`, `SYS_LISTDIR` paths, `TIOCGWINSZ` and other
+  device ioctls. A connected Unix socket ignores a missing destination name.
+- Hooks check that a failed transfer moves no file offset, consumes no queued
+  pipe byte or datagram and installs no descriptor. A successful send queues
+  exactly one datagram with the expected bytes and length. A failed `waitpid` status copy
+  still reaps the child, as on Linux.
+- A zero-length `read`, `write`, `getrandom`, `poll`, `send`, `recv` or
+  `sendmsg` inspects no buffer, even at an invalid address. Descriptor access
+  is checked first, so a zero-length write to a read-only descriptor, or read
+  from a write-only one, returns `EBADF`. `select` reads each supplied set in
+  full even when its count is zero.
+- Regular-file writes validate the whole span before writing anything.
+  Regular-file reads validate and fill one 16 KiB bounce chunk at a time and
+  return the completed chunks when a later chunk faults, a short read like
+  Linux's. A pipe read copies straight from the 4 KiB ring; when the queued
+  data wraps and the second piece faults, it returns the first piece and keeps
+  the rest. Bounded streams such as `getrandom`, and `epoll_wait`, clamp the
+  request to one kernel chunk (256 bytes, 64 events) and validate only that
+  span. `poll` and `select` reject counts above their limits with `EINVAL`,
+  and `sendmsg` rejects vector counts and length sums with `EMSGSIZE`.
+
+`syscall-invalid-pointers` runs complete cycles of fixture setup, every
+applicable row and class, size and chunk-boundary checks, and teardown.
+After two warm-up cycles, the third checks free pages and open descriptors
+across the entire cycle. It also verifies the signal mask, SIGPIPE handler,
+interval timer and working directory. Cleanup failures fail the test.
+
+`syscall-pointer-random` executes 512 cases with seed 1287 (0x507). It redraws
+inapplicable pairs and prints the seed and iteration of any failure. It takes
+resource counts before setup and after teardown. Standalone stress warms up
+with a deterministic cycle first. The seed and count are decimal, including
+when written with leading zeros. The seed must be a nonzero 64-bit unsigned
+integer and the count must be between 4 and 1,000,000.
+
+`syscall-mapping-churn` runs in disposable children. Three threads issue
+`read`, `clock_gettime`, `stat`, `getrandom`, pipe transfers, `FUTEX_WAKE` and
+2 ms `FUTEX_WAIT` calls on a shared buffer. Meanwhile the main thread changes
+its protection and replaces the mapping with a fresh, untouched one. Each call
+must return its exact successful result or `EFAULT` (`EAGAIN` only without
+entropy, `ETIMEDOUT` for a wait). Every worker must observe both outcomes. With
+several CPUs online the workers must run on more than one and migrate between
+them; each reads its APIC id with `cpuid`. A worker that does not finish within
+five seconds fails the child instead of hanging the suite.
+
+Two readers wait on one pipe before a single eight-byte write. A failed
+copy leaves all eight bytes for the next reader. A four-byte read leaves
+four bytes for the next reader. In both cases the second reader must finish
+while the writer stays open. The parent checks completion with `WNOHANG`.
+Recovery reads in the boundary tests use nonblocking pipes.
+
+In the following rounds the process leader blocks. A helper waits until
+`/proc/processes` shows the leader in state `S` and changes the mapping.
+The leader publishes its return before joining the helper. The helper
+rejects a change after that return or after the earliest futex deadline.
+
+| Call | Change while it sleeps | Expected result |
+| --- | --- | --- |
+| pipe `read`, 4 rounds | none, then 8 bytes arrive | 8, with the data |
+| pipe `read`, 4 rounds | destination made read-only, then 8 bytes arrive | `EFAULT`; the next read returns the same 8 bytes |
+| `FUTEX_WAIT`, 2 rounds | none, then `FUTEX_WAKE` | wake returns 1, wait returns 0 |
+| `FUTEX_WAIT`, 2 rounds | word made `PROT_NONE`, `FUTEX_WAKE`, access restored, `FUTEX_WAKE` | first wake `EFAULT`, second wake 1, wait returns 0 |
+| `FUTEX_WAIT`, 2 rounds | word unmapped, then `FUTEX_WAKE` | wake `EFAULT`, wait `ETIMEDOUT` after 300 ms |
+
+A pipe read copies queued bytes to the destination before consuming them, so
+a destination revoked during the wait loses no data. `FUTEX_WAKE` reads the
+word before waking, unlike Linux, which keys private futexes by address alone.
+A waiter whose word is revoked is therefore woken only after access returns,
+or ends at its timeout. The pipe, the thread and the free page count must
+remain as they were.
+
+`test/test_uaccess_contract.c` checks the primitives in `<kernel/uaccess.h>` on
+the host against a simulated address space. Window, wrap and element-offset
+arithmetic must reject a span before any page is inspected, and a rejected
+transfer must copy nothing. It also covers the terminator in the final readable
+byte. `test/test_pipe.c` covers the pipe's user reads with a denied range: a
+fault consumes nothing, a wrapped ring returns its first piece, and only the
+queued bytes are validated.
+
+To repeat the randomized pass with another seed and a longer run, together
+with the churn rounds:
+
+```sh
+python3 scripts/qemu_vm_validation.py --cpus 2 --cpu-protection both --uaccess-stress 1287:20000 --timeout 600
+```
+
 The diagnostic kernel runs `POLL_COPY_OUT_SELFTEST` at boot. It gives a private
 task a pipe and one writable user page for its poll descriptor. Once the waiter
 is registered, a boot-only event changes the page to read-only, verifies its
@@ -111,17 +247,50 @@ CI builds this image with `MENIOS_UACCESS_SELFTEST`. The VM runner requires both
 boot markers when passed `--uaccess-selftest` and runs the regular userspace suite
 afterwards. To repeat against the diagnostic disk produced by the workflow, run
 `python3 scripts/qemu_vm_validation.py --image build/test/uaccess.hdd --uaccess-selftest --cpus 2 --cpu-protection both`.
-The standard kernel omits the fixture. Broader syscall error coverage and the
-remaining isolation checks are tracked in [#507](https://github.com/pbalduino/menios/issues/507).
+The standard kernel omits the fixture.
+
+A separate diagnostic build adds `MENIOS_UACCESS_FATAL_SELFTEST`. After the
+recoverable cases pass, it faults at the annotated copy instruction in the same
+private-root layout, but without publishing a copy window. The fixup must
+reject the fault, so the kernel prints its page-fault report and halts before
+userspace starts. `--expect-kernel-fault` requires the recoverable markers
+first, exactly two recovered faults and zero unmatched faults before injection.
+The address must match the announcement and RIP must identify the exact
+`rep movsb` instruction registered in `.menios_ex_table`. Pass the matching ELF
+with `--kernel` if it differs from `build/bin/kernel.elf`. The runner checks CR4
+on every vCPU when a protection mode is selected and requires the report
+to end in `System halted.` with no further output.
+
+CI sets `MENIOS_VM_ARTIFACTS` to keep each run's `serial.log` and `command.json`
+in the `vm-logs` artifact even on failure. The following example uses a disposable
+VM and restores the standard kernel on exit.
+
+```sh
+(
+    set -e
+    set -- src/kernel/core/main.o src/kernel/arch/x86_64/cpu.o src/kernel/fs/core/poll.o
+    trap 'make -B "$@" && make build' EXIT
+    make -B "$@" EXTRA_CFLAGS="-DMENIOS_UACCESS_SELFTEST -DMENIOS_UACCESS_FATAL_SELFTEST"
+    make build vm-check-payload IMAGE_NAME=build/test/uaccess-fatal
+    python3 scripts/qemu_vm_validation.py --expect-kernel-fault --image build/test/uaccess-fatal.hdd --cpu-protection both
+)
+```
+
+The suite is not an exhaustive fuzzer and does not claim that every syscall
+is memory-safe. Mapping changes and syscalls from other threads run
+concurrently, but the interleavings are scheduled, not enumerated. Physical
+hardware is tracked in [#511](https://github.com/pbalduino/menios/issues/511).
 
 After building the disk image and VM test payload, exercise the four feature
-combinations with QEMU. The runner reads CR4 on every vCPU and then runs the
+combinations with one and several vCPUs. The runner reads CR4 on every vCPU and then runs the
 guest VM suite, including cross-page copies, terminal I/O and worker migration.
 
 ```sh
 make build vm-check-payload
-for mode in none smep smap both; do
-    python3 scripts/qemu_vm_validation.py --cpus 4 --cpu-protection "$mode" || exit 1
+for cpus in 1 4; do
+    for mode in none smep smap both; do
+        python3 scripts/qemu_vm_validation.py --cpus "$cpus" --cpu-protection "$mode" || exit 1
+    done
 done
 ```
 

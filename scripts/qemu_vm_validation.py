@@ -12,6 +12,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from check_usercopy_elf import copy_instruction
 from qemu_network_image import network_image
 from qemu_root_image import edit, make_storage_fixture, partitions, root_slice, verify_storage_fixture
 
@@ -64,12 +65,70 @@ def record_benchmark(args, disk, serial):
     print(f'PASS {layout} filesystem benchmark: {args.fs_bench}', flush=True)
 
 
+def validate_fault_report(text, instruction, serial):
+    """Check both recovery and fatal markers in order, against the linked fixup."""
+    announced = re.search(r'UACCESS_FATAL_SELFTEST fault=0x([0-9a-f]+) recovered=(\d+) unmatched=(\d+)', text)
+    if not announced:
+        raise AssertionError(f'fatal fixture did not start; inspect {serial}')
+    boot = text[:announced.start()].splitlines()
+    for marker in ('POLL_COPY_OUT_SELFTEST PASS', 'UACCESS_SELFTEST PASS'):
+        if marker not in boot:
+            raise AssertionError(f'missing {marker} before the fatal case in {serial}')
+    if (int(announced[2]), int(announced[3])) != (2, 0):
+        raise AssertionError(f'unexpected fault counts before injection: {announced[0]}')
+    report = text[announced.end():]
+    address = re.search(r'Faulting address: 0x([0-9a-f]+)', report)
+    rip = re.search(r'Fault RIP: 0x([0-9a-f]+)', report)
+    if '= Page fault caught =' not in report or not address or not rip:
+        raise AssertionError(f'expected a fatal page fault report; inspect {serial}')
+    if int(address[1], 16) != int(announced[1], 16):
+        raise AssertionError(f'fault at {address[1]}, expected {announced[1]}')
+    if int(rip[1], 16) != instruction:
+        raise AssertionError(f'fault RIP {rip[1]}, expected annotated rep movsb at {instruction:x}')
+    if 'user=no' not in report or 'SURVIVED' in report or '[mosh]' in report:
+        raise AssertionError(f'kernel continued after the unmatched copy fault; inspect {serial}')
+    # The report must end in halt(), which announces itself; any other output
+    # would mean execution continued.
+    if 'Saved RFLAGS snapshot' not in report:
+        raise AssertionError(f'incomplete page fault report in {serial}')
+    tail = [line for line in report[report.index('Saved RFLAGS snapshot'):].splitlines()[1:] if line.strip()]
+    if len(tail) != 1 or not tail[0].endswith('System halted.'):
+        raise AssertionError(f'expected only "System halted." after the fatal report, got {tail[:3]}')
+    return address[1], rip[1], announced[2], announced[3]
+
+
+def expect_kernel_fault(args, serial, process, verify_cr4):
+    """A fault at the copy instruction without a published window must stay fatal."""
+    instruction = copy_instruction(args.kernel)
+    deadline = time.monotonic() + args.timeout
+    text = ''
+    while time.monotonic() < deadline:
+        text = serial.read_text(errors='replace') if serial.exists() else ''
+        if any(marker in text for marker in ('System halted.', 'SURVIVED', 'SETUP_FAIL', '[mosh]')):
+            break
+        if process.poll() is not None:
+            raise RuntimeError('QEMU exited')
+        time.sleep(.2)
+    else:
+        raise TimeoutError('expected fatal kernel page fault')
+    time.sleep(2)  # Anything after the report would mean execution continued.
+    text = serial.read_text(errors='replace')
+    address, rip, recovered, unmatched = validate_fault_report(text, instruction, serial)
+    verify_cr4()
+    print(f'PASS unmatched copy fault at 0x{address} rip=0x{rip} is fatal '
+          f'(recovered={recovered} unmatched_before={unmatched})', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', type=Path, default=Path('menios.hdd'))
     parser.add_argument('--payload', type=Path, default=Path('build/bin/vm_check.elf'))
     parser.add_argument('--cpus', type=int, choices=(1, 2, 4, 8, 16), default=2)
     parser.add_argument('--uaccess-selftest', action='store_true', help='require the private-root user-copy and poll fixtures at boot')
+    parser.add_argument('--expect-kernel-fault', action='store_true',
+                        help='require the fatal unmatched copy fault from MENIOS_UACCESS_FATAL_SELFTEST')
+    parser.add_argument('--uaccess-stress', metavar='SEED:ITERATIONS',
+                        help='run the randomized user-pointer suite and mapping churn instead of the VM suite')
     parser.add_argument('--cpu-protection', choices=('none', 'smep', 'smap', 'both'),
                         help='select SMEP/SMAP support and verify CR4 on every vCPU')
     parser.add_argument('--mutex-timing', action='store_true', help='check the 1 ms error budget with TIMER_SELFTEST=1')
@@ -84,6 +143,23 @@ def main():
     parser.add_argument('--fs-bench', type=Path, metavar='JSON', help='record guest filesystem benchmarks')
     parser.add_argument('--bench-files', type=int, default=256, help='directory workload size (1 to 100000)')
     args = parser.parse_args()
+    if args.uaccess_stress is not None:
+        match = re.fullmatch(r'([0-9]{1,20}):([0-9]{1,7})', args.uaccess_stress)
+        if not match or int(match[1]) == 0 or not 4 <= int(match[2]) <= 1000000 or int(match[1]) >= 1 << 64:
+            parser.error('--uaccess-stress takes SEED:ITERATIONS with a nonzero 64-bit seed and 4 to 1000000 '
+                         'iterations, for example 1287:20000')
+        args.uaccess_stress = f'{int(match[1])}:{int(match[2])}'
+    # Each of these replaces the regular guest suite, so at most one applies.
+    exclusive = [name for name, chosen in (('--expect-kernel-fault', args.expect_kernel_fault),
+                                           ('--uaccess-stress', args.uaccess_stress),
+                                           ('--storage', args.storage), ('--fs-bench', args.fs_bench),
+                                           ('--rng', args.rng)) if chosen]
+    if len(exclusive) > 1:
+        parser.error(f'{" and ".join(exclusive)} select different runs; choose one')
+    if (args.expect_kernel_fault or args.uaccess_stress) and (args.gdb_check or args.mutex_timing):
+        parser.error('--gdb-check and --mutex-timing inspect the regular guest suite')
+    if args.expect_kernel_fault and args.uaccess_selftest:
+        parser.error('--expect-kernel-fault already requires the recoverable selftest markers')
     if args.fs_bench and (not 1 <= args.bench_files <= 100000 or args.storage or args.rng):
         parser.error('--fs-bench needs 1 to 100000 files and a dedicated run')
     if args.storage:
@@ -98,7 +174,10 @@ def main():
 
 
 def run_guest(args, scratch=None, storage_mode=None):
-    out = Path(tempfile.mkdtemp(prefix='menios-vm-')).resolve()
+    artifacts = os.environ.get('MENIOS_VM_ARTIFACTS')
+    if artifacts:
+        Path(artifacts).mkdir(parents=True, exist_ok=True)
+    out = Path(tempfile.mkdtemp(prefix='menios-vm-', dir=artifacts or None)).resolve()
     serial = out / 'serial.log'
     print(f'Artifacts: {out}', flush=True)
     with tempfile.TemporaryDirectory(prefix='mvm-', dir='/tmp') as temporary:
@@ -205,13 +284,10 @@ def run_guest(args, scratch=None, storage_mode=None):
                     raise TimeoutError(pattern)
 
                 qmp('qmp_capabilities')
-                boot = wait_for(r'\[mosh\] entering main loop|\[mosh\] main entry')
-                if args.uaccess_selftest:
-                    for marker in ('UACCESS_SELFTEST', 'POLL_COPY_OUT_SELFTEST'):
-                        if f'{marker} PASS' not in boot.splitlines():
-                            raise AssertionError(f'missing successful {marker} in {serial}')
-                        print(f'PASS {marker}', flush=True)
-                if args.cpu_protection:
+
+                def verify_cr4():
+                    if not args.cpu_protection:
+                        return
                     expected = (int(smep) << 20) | (int(smap) << 21)
                     cpus = qmp('query-cpus-fast')
                     if len(cpus) != args.cpus:
@@ -223,6 +299,17 @@ def run_guest(args, scratch=None, storage_mode=None):
                         if not cr4 or int(cr4[1], 16) & (3 << 20) != expected:
                             raise AssertionError(f'CPU {index}: expected {args.cpu_protection}, got {cr4 and cr4[0]}')
                         print(f'PASS CPU {index} {cr4[0]} ({args.cpu_protection})', flush=True)
+
+                if args.expect_kernel_fault:
+                    expect_kernel_fault(args, serial, process, verify_cr4)
+                    return
+                boot = wait_for(r'\[mosh\] entering main loop|\[mosh\] main entry')
+                if args.uaccess_selftest:
+                    for marker in ('UACCESS_SELFTEST', 'POLL_COPY_OUT_SELFTEST'):
+                        if f'{marker} PASS' not in boot.splitlines():
+                            raise AssertionError(f'missing successful {marker} in {serial}')
+                        print(f'PASS {marker}', flush=True)
+                verify_cr4()
                 reference = 'PIT' if args.no_hpet else 'HPET'
                 if not re.search(rf'timer: LAPIC [1-9]\d* Hz reference={reference} reload=[1-9]', boot):
                     raise AssertionError(f'Missing calibrated LAPIC using {reference}')
@@ -252,8 +339,10 @@ def run_guest(args, scratch=None, storage_mode=None):
                         if debugger.poll() is not None or time.monotonic() >= until:
                             raise RuntimeError(f'GDB startup failed; see {out / "gdb.log"}')
                         time.sleep(.1)
-                keys = {'/': 'slash', '_': 'shift-minus', ' ': 'spc', '>': 'shift-dot'}
+                keys = {'/': 'slash', '-': 'minus', '_': 'shift-minus', ' ': 'spc', '>': 'shift-dot'}
                 payload_args = ' ' + storage_mode if args.storage else (' ' + args.rng if args.rng else '')
+                if args.uaccess_stress:
+                    payload_args = ' uaccess-stress ' + args.uaccess_stress.replace(':', ' ')
                 if args.fs_bench:
                     payload_args = f' fsbench {args.bench_files}' + (' fat' if legacy_bench else '')
                 for char in f'/bin/vm_check{payload_args} > /dev/ttyS0\n':
@@ -271,6 +360,19 @@ def run_guest(args, scratch=None, storage_mode=None):
                         raise AssertionError(serial.read_text(errors='replace')[-2000:])
                     qmp('quit')
                     process.wait(timeout=10)
+                    return
+                if args.uaccess_stress:
+                    result = wait_for(r'UACCESS_STRESS (?:PASS|FAIL)[^\n]*\n')
+                    for line in result.splitlines():
+                        if line.startswith('VM_UACCESS '):
+                            print(line, flush=True)
+                    seed, count = args.uaccess_stress.split(':')
+                    summary = f'UACCESS_STRESS PASS seed={seed} iterations={count}'
+                    stats = f'VM_UACCESS random seed={seed} iterations={count} cases={count} '
+                    if summary not in result.splitlines() or not any(
+                            line.startswith(stats) and ' failed=0 ' in line for line in result.splitlines()):
+                        raise AssertionError(f'User-pointer stress failed; inspect {serial}')
+                    print(f'PASS user-pointer stress ({args.uaccess_stress})', flush=True)
                     return
                 if args.fs_bench:
                     result = wait_for(r'FS_BENCH (PASS|FAIL)')
@@ -303,12 +405,12 @@ def run_guest(args, scratch=None, storage_mode=None):
                 for result, name in cases:
                     print(result, name, flush=True)
                 for line in text.splitlines():
-                    if line.startswith(('VM_PAGES ', 'VM_MAP ', 'VM_BENCH ', 'VM_USER_CPU ')):
+                    if line.startswith(('VM_PAGES ', 'VM_MAP ', 'VM_BENCH ', 'VM_USER_CPU ', 'VM_UACCESS ')):
                         print(line, flush=True)
                 if any(result != 'PASS' for result, _ in cases) or 'VM_CHECK PASS failures=0' not in text:
                     raise AssertionError('VM regression failed; inspect serial.log')
                 names = [name for _, name in cases]
-                for required in (('ext2-symbolic-links', 'boot-files-on-esp', 'ext2-bin-programs') if root_slice(disk) else ()) + ('mount-lifetime', 'tmpfs-symbolic-links', 'process-memory-40-mib', 'signal-handler-mask', 'sigsuspend-handler-mask', 'signal-fp-state', 'signal-red-zone', 'exec-user-page-boundaries', 'framebuffer-mode-queries', 'tty-window-size', 'tmpfs-zero-filled-gap', 'framebuffer-map-lifetime', 'file-buffer-permissions', 'poll-buffer-permissions', 'stat-buffer-permissions', 'poll-timeout-writeback', 'listdir-output', 'user-cpu-migration', 'user-shared-remap', 'shared-surface-permissions', 'private-page-protections', 'sibling-page-revocation', 'elf-image-mappings', 'dynamic-region-scale', 'futex-cancel-fork-unmap', 'extended-clocks', 'pthread-debug-profile', 'pthread-sync-phases', 'pthread-sync-condition', 'pthread-robust-shared',
+                for required in (('ext2-symbolic-links', 'boot-files-on-esp', 'ext2-bin-programs') if root_slice(disk) else ()) + ('mount-lifetime', 'tmpfs-symbolic-links', 'process-memory-40-mib', 'signal-handler-mask', 'sigsuspend-handler-mask', 'signal-fp-state', 'signal-red-zone', 'exec-user-page-boundaries', 'framebuffer-mode-queries', 'tty-window-size', 'tmpfs-zero-filled-gap', 'framebuffer-map-lifetime', 'file-buffer-permissions', 'poll-buffer-permissions', 'stat-buffer-permissions', 'poll-timeout-writeback', 'listdir-output', 'syscall-invalid-pointers', 'syscall-pointer-random', 'syscall-mapping-churn', 'user-cpu-migration', 'user-shared-remap', 'shared-surface-permissions', 'private-page-protections', 'sibling-page-revocation', 'elf-image-mappings', 'dynamic-region-scale', 'futex-cancel-fork-unmap', 'extended-clocks', 'pthread-debug-profile', 'pthread-sync-phases', 'pthread-sync-condition', 'pthread-robust-shared',
                                  'canonical-image-and-stack', 'image-guard-sigsegv', 'elf-rodata-write-sigsegv',
                                  'init-reaps-orphans', 'futex-wait-requeue', 'libc-threads', 'pthread-lifecycle', 'stack-overflow-sigsegv', 'kernel-text-isolated', 'rapid-heap-growth-and-exit'):
                     if required not in names:

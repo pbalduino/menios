@@ -6,9 +6,10 @@ permissions:
 jobs:
   filesystem:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       PYTHONDONTWRITEBYTECODE: '1'
+      MENIOS_VM_ARTIFACTS: build/vm-logs
     steps:
       - uses: actions/checkout@v4
       - name: Install build and inspection tools
@@ -21,7 +22,9 @@ jobs:
           make -C "$RUNNER_TEMP/limine"
           echo "LIMINE_PATH=$RUNNER_TEMP/limine/limine" >> "$GITHUB_ENV"
       - name: Check kernel user-memory access
-        run: make check-uaccess
+        run: |
+          make check-uaccess
+          PYTHONPATH=scripts python3 test/test_uaccess_runner.py
       - name: Build and run host regressions
         run: |
           make -j"$(nproc)" binutils
@@ -80,12 +83,31 @@ jobs:
         run: |
           make -B src/kernel/core/main.o src/kernel/arch/x86_64/cpu.o src/kernel/fs/core/poll.o EXTRA_CFLAGS=-DMENIOS_UACCESS_SELFTEST
           make build IMAGE_NAME=build/test/uaccess DISK_SIZE_MIB=288
-          for protection in none smep smap both; do
-            python3 scripts/qemu_vm_validation.py --uaccess-selftest --image build/test/uaccess.hdd --cpu-protection "$protection" --cpus 2 --timeout 180
+          # The VM suite includes the user-pointer table, the seeded random pass and mapping churn.
+          for cpus in 1 2; do
+            for protection in none smep smap both; do
+              python3 scripts/qemu_vm_validation.py --uaccess-selftest --image build/test/uaccess.hdd --cpu-protection "$protection" --cpus "$cpus" --timeout 240
+            done
           done
-          python3 scripts/qemu_vm_validation.py --uaccess-selftest --image build/test/uaccess.hdd --cpu-protection both --cpus 1 --timeout 180
+          python3 scripts/qemu_vm_validation.py --image build/test/uaccess.hdd --cpu-protection both --cpus 2 --uaccess-stress 1287:20000 --timeout 600
+      - name: Check that an unmatched user-copy fault stays fatal
+        run: |
+          set -- src/kernel/core/main.o src/kernel/arch/x86_64/cpu.o src/kernel/fs/core/poll.o
+          trap 'make -B "$@" && make build DISK_SIZE_MIB=288' EXIT
+          make -B "$@" EXTRA_CFLAGS="-DMENIOS_UACCESS_SELFTEST -DMENIOS_UACCESS_FATAL_SELFTEST"
+          make build IMAGE_NAME=build/test/uaccess-fatal DISK_SIZE_MIB=288
+          for protection in none both; do
+            python3 scripts/qemu_vm_validation.py --expect-kernel-fault --image build/test/uaccess-fatal.hdd --cpu-protection "$protection" --cpus 2 --timeout 120
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: filesystem-results
           path: build/fs-report/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vm-logs
+          path: |
+            build/vm-logs/*/serial.log
+            build/vm-logs/*/command.json
